@@ -6,6 +6,7 @@ package ui
 
 import (
 	"io"
+	"os"
 	"strings"
 	"testing"
 
@@ -14,14 +15,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// runText feeds raw terminal input to a phrase field, without bracketed paste unless the input has it.
+// runForm feeds raw terminal input to a form, without bracketed paste unless the input has it.
+// Accessible mode is off because huh turns it on for TERM=dumb, and it reads stdin instead.
+func runForm(t *testing.T, group *huh.Group, in io.Reader) *huh.Form {
+	t.Helper()
+	form := newForm(group).WithAccessible(false).WithInput(in).WithOutput(io.Discard)
+	require.NoError(t, form.Run())
+	return form
+}
+
 func runText(t *testing.T, in string) string {
 	t.Helper()
-	form := newForm(huh.NewGroup(huh.NewText().Key("phrase"))).
-		WithInput(strings.NewReader(in)).
-		WithOutput(io.Discard)
-	require.NoError(t, form.Run())
-	return form.GetString("phrase")
+	return runForm(t, huh.NewGroup(huh.NewText().Key("phrase")), strings.NewReader(in)).GetString("phrase")
 }
 
 // BIP39 words that are also key names must be entered as text, not acted on as key presses.
@@ -48,10 +53,8 @@ func (r *readsReader) Read(p []byte) (int, error) {
 
 // A read can end inside a word, so the start of "endorse" arrives on its own as "end".
 func TestNewForm_WordSplitAcrossReads(t *testing.T) {
-	form := newForm(huh.NewGroup(huh.NewText().Key("phrase"))).
-		WithInput(&readsReader{parts: []string{"abandon end", "orse ability", "\r"}}).
-		WithOutput(io.Discard)
-	require.NoError(t, form.Run())
+	form := runForm(t, huh.NewGroup(huh.NewText().Key("phrase")),
+		&readsReader{parts: []string{"abandon end", "orse ability", "\r"}})
 	assert.Equal(t, "abandon endorse ability", form.GetString("phrase"))
 }
 
@@ -79,21 +82,52 @@ func TestNewForm_InputKeepsKeyNameWords(t *testing.T) {
 	const want = "/keys/vault home key.pem"
 	for _, in := range []string{want + "\r", "\x1b[200~" + want + "\x1b[201~\r"} {
 		var path string
-		form := newForm(huh.NewGroup(huh.NewInput().Value(&path))).
-			WithInput(strings.NewReader(in)).
-			WithOutput(io.Discard)
-		require.NoError(t, form.Run())
+		runForm(t, huh.NewGroup(huh.NewInput().Value(&path)), strings.NewReader(in))
 		assert.Equal(t, want, path)
 	}
 }
 
 func TestNewForm_SelectNavigation(t *testing.T) {
 	var chosen string
-	form := newForm(huh.NewGroup(huh.NewSelect[string]().
+	runForm(t, huh.NewGroup(huh.NewSelect[string]().
 		Options(huh.NewOption("a", "a"), huh.NewOption("b", "b"), huh.NewOption("c", "c")).
-		Value(&chosen))).
-		WithInput(strings.NewReader("j\x1b[B\r")).
-		WithOutput(io.Discard)
-	require.NoError(t, form.Run())
+		Value(&chosen)), strings.NewReader("j\x1b[B\r"))
 	assert.Equal(t, "c", chosen)
+}
+
+// Forms render to stderr like huh's default, so redirecting stdout neither hides the prompt nor
+// captures the typed phrase.
+func TestNewForm_RendersToStderr(t *testing.T) {
+	stderrR, stderrW, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = stderrR.Close() })
+	stdoutR, stdoutW, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = stdoutR.Close() })
+	origStderr, origStdout := os.Stderr, os.Stdout
+	os.Stderr, os.Stdout = stderrW, stdoutW
+	defer func() { os.Stderr, os.Stdout = origStderr, origStdout }()
+
+	readAll := func(r *os.File) <-chan string {
+		ch := make(chan string, 1)
+		go func() {
+			b, _ := io.ReadAll(r)
+			ch <- string(b)
+		}()
+		return ch
+	}
+	gotStderr, gotStdout := readAll(stderrR), readAll(stdoutR)
+
+	form := newForm(huh.NewGroup(huh.NewText().Key("phrase"))).
+		WithAccessible(false).
+		WithInput(strings.NewReader("abandon ability\r"))
+	runErr := form.Run()
+	os.Stderr, os.Stdout = origStderr, origStdout
+	require.NoError(t, stderrW.Close())
+	require.NoError(t, stdoutW.Close())
+	require.NoError(t, runErr)
+
+	// The form can finish before its first frame, so only the terminal setup it writes is certain.
+	assert.NotEmpty(t, <-gotStderr)
+	assert.Empty(t, <-gotStdout)
 }

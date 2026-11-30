@@ -5,15 +5,19 @@
 package ui
 
 import (
+	"os"
+
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/huh"
 )
 
 // newForm builds a huh form whose text is never mistaken for a key press. huh's WithProgramOptions
-// replaces the form's tea options rather than adding to them: calling it on the result drops the
-// filter, so set any further options with WithInput, WithOutput and the like.
+// replaces the form's tea options rather than adding to them, including huh's default of rendering
+// to stderr, so that default is set again here: with stdout redirected, the prompt must stay on the
+// terminal and the phrase must stay out of the redirected output. Calling WithProgramOptions on the
+// result drops both, so set any further options with WithInput, WithOutput and the like.
 func newForm(groups ...*huh.Group) *huh.Form {
-	return huh.NewForm(groups...).WithProgramOptions(tea.WithFilter(runesAsText))
+	return huh.NewForm(groups...).WithProgramOptions(tea.WithFilter(runesAsText), tea.WithOutput(os.Stderr))
 }
 
 // runesAsText marks multi-rune key events as pastes. Without bracketed paste, Bubble Tea on Unix
