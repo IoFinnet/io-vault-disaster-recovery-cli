@@ -20,7 +20,7 @@ func PromptXRPLTransaction() (TransactionDetails, error) {
 	var details TransactionDetails
 	var testnet string
 
-	form := huh.NewForm(
+	form := newForm(
 		huh.NewGroup(
 			huh.NewInput().
 				Title("Destination Address").
@@ -58,7 +58,7 @@ func PromptBittensorTransaction() (TransactionDetails, error) {
 	// Set default endpoint
 	details.Endpoint = "wss://entrypoint-finney.opentensor.ai:443"
 
-	form := huh.NewForm(
+	form := newForm(
 		huh.NewGroup(
 			huh.NewInput().
 				Title("Destination Address").
@@ -85,7 +85,7 @@ func PromptBittensorTransaction() (TransactionDetails, error) {
 func PromptSolanaTransaction() (TransactionDetails, error) {
 	var details TransactionDetails
 
-	form := huh.NewForm(
+	form := newForm(
 		huh.NewGroup(
 			huh.NewInput().
 				Title("Destination Address").

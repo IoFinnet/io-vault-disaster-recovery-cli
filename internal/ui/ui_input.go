@@ -103,14 +103,14 @@ func (m *MnemonicsFormModel) Run() (*VaultsDataFiles, error) {
 
 		// Show the list of files added if there are more than one
 		if len(filesWithMnemonics) > 0 {
-			form = huh.NewForm(
+			form = newForm(
 				huh.NewGroup(
 					huh.NewNote().Description(m.fileList(filesWithMnemonics)),
 					input,
 				),
 			).WithTheme(huh.ThemeBase16())
 		} else {
-			form = huh.NewForm(huh.NewGroup(input)).WithTheme(huh.ThemeBase16())
+			form = newForm(huh.NewGroup(input)).WithTheme(huh.ThemeBase16())
 		}
 
 		err := form.Run()
@@ -187,7 +187,7 @@ func (m *MnemonicsFormModel) ensurePrivateKeyFile(files VaultsDataFiles) error {
 			}
 			return nil
 		})
-	form := huh.NewForm(huh.NewGroup(field)).WithTheme(huh.ThemeBase16())
+	form := newForm(huh.NewGroup(field)).WithTheme(huh.ThemeBase16())
 	if err := form.Run(); err != nil {
 		return err
 	}
@@ -260,7 +260,7 @@ func RunVaultPickerForm(vaultsData []VaultPickerItem) (string, error) {
 	for i, vault := range vaultsData {
 		vaultSelectOptions[i] = huh.NewOption(PlainTextf("%s (%d/%d)", vault.Name, vault.NumberOfShares, vault.Quorum), vault.VaultID)
 	}
-	form := huh.NewForm(
+	form := newForm(
 		huh.NewGroup(
 			huh.NewSelect[string]().
 				Title("Select a vault").
