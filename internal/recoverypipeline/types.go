@@ -26,6 +26,7 @@ const (
 	WarningBundleFileProblem    WarningCode = "bundle.file-problem"  // kept; manifest flags it
 	WarningBundleFileMismatch   WarningCode = "bundle.file-mismatch" // kept anyway, or declared-but-absent
 	WarningDuplicateArtifact    WarningCode = "input.duplicate-artifact"
+	WarningDuplicateShare       WarningCode = "input.duplicate-share"
 	WarningCleanupFailed        WarningCode = "cleanup.failed"
 	WarningReshareAmbiguousRoot WarningCode = "reshare.ambiguous-root"
 	WarningReshareFallback      WarningCode = "reshare.fallback-older"
@@ -114,6 +115,10 @@ type (
 		RequestID string // which reshare the mobile shares belong to, "" if none
 		ECDSA     int    // ECDSA shares already in the pool
 		EdDSA     int    // EdDSA shares already in the pool
+		// ShareIDs behind the counts, so a signer that also appears in a .dr reshare is not
+		// counted twice. Nil when unknown; the counts are then taken as is.
+		ECDSAShareIDs map[string]bool
+		EdDSAShareIDs map[string]bool
 	}
 
 	SaveData interface{}

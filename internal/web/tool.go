@@ -99,7 +99,8 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 	vssSharesECDSA := make(vss.Shares, len(vaultAllSharesECDSA[vaultID]))
 	vssSharesEDDSA := make(vss.Shares, len(vaultAllSharesEDDSA[vaultID]))
 	if len(vaultAllSharesECDSA[vaultID]) < tPlus1 {
-		welp = fmt.Errorf("⚠ not enough shares to recover the key for vault %s (need %d, have %d)", vaultID, tPlus1, len(vaultAllSharesECDSA[vaultID]))
+		welp = fmt.Errorf("⚠ not enough shares to recover the key for vault %s (need %d, have %d)%s",
+			vaultID, tPlus1, len(vaultAllSharesECDSA[vaultID]), duplicateShareNote(res.Warnings, vaultID))
 		return
 	}
 	var share0ECDSAPubKey, share0EDDSAPubKey *crypto.ECPoint
@@ -232,6 +233,17 @@ func getTSSPubKeyForEthereum(x, y *big.Int) (*secp256k1.PublicKey, string, error
 	// render the address in "checksum" format (mix of uppercase and lowercase chars)
 	addr = common.HexToAddress(addr).Hex()
 	return pubKey, addr, nil
+}
+
+// duplicateShareNote explains a share count cut short by duplicate inputs. The browser UI shows
+// no pipeline warnings, so without it the user sees fewer shares than files and no reason why.
+func duplicateShareNote(warnings []recoverypipeline.Warning, vaultID string) string {
+	for _, w := range warnings {
+		if w.Code == recoverypipeline.WarningDuplicateShare && w.VaultID == vaultID {
+			return "; " + w.Message
+		}
+	}
+	return ""
 }
 
 // leftPadTo32Bytes pads the byte representation of a big.Int to 32 bytes with leading zeros.

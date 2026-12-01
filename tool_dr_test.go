@@ -1242,3 +1242,99 @@ func TestTool_BundleZip_CleanupFailure_RecoversAndWarnsOnce(t *testing.T) {
 	require.Equal(t, hex.EncodeToString(leftPadTo32Bytes(secret)), hex.EncodeToString(ecSK))
 	require.Equal(t, 1, strings.Count(out, "failed to remove temporary recovery files"), "output:\n%s", out)
 }
+
+// writeECDSADRShare writes one device's ECDSA .dr file. Every call encrypts afresh, so writing the
+// same share twice yields two files with different bytes, as a re-exported backup would.
+func writeECDSADRShare(t *testing.T, dir, name string, priv *mlkem.DecapsulationKey768, vaultID, requestID, previousRequestID string,
+	threshold int, share *vss.Share, pub *crypto.ECPoint) ui.VaultsDataFile {
+	t.Helper()
+	payload := &dr.ECDSASharesAndVaultId{
+		Data:      []*dr.ECDSAShare{{Xi: share.Share, ShareID: share.ID, ECDSAPub: ecPointMirror("secp256k1", pub)}},
+		VaultId:   vaultID,
+		Threshold: threshold,
+	}
+	meta := dr.FileEnvelope{VaultId: vaultID, RequestId: requestID, PreviousRequestId: previousRequestID, Algo: "ECDSA", Curve: "secp256k1"}
+	return ui.VaultsDataFile{File: writeDRFile(t, dir, name, priv.EncapsulationKey(), meta, payload)}
+}
+
+// BONY-3496: one device's .dr file supplied twice used to panic inside VSS reconstruction.
+func TestTool_DR_SameSignerTwice(t *testing.T) {
+	dirTmp := t.TempDir()
+	priv, privPEM := genMLKEMKeyPEM(t)
+	vaultID := "dr-test-vault-dup"
+	const threshold, n = 2, 3
+
+	secret, pub, shares := makeVSSSharesS256(t, threshold, n)
+	files := []ui.VaultsDataFile{
+		writeECDSADRShare(t, dirTmp, "device0.ecdsa.secp256k1.dr", priv, vaultID, "keygen-1", "", threshold, shares[0], pub),
+		writeECDSADRShare(t, dirTmp, "device0-again.ecdsa.secp256k1.dr", priv, vaultID, "keygen-1", "", threshold, shares[0], pub),
+		writeECDSADRShare(t, dirTmp, "device1.ecdsa.secp256k1.dr", priv, vaultID, "keygen-1", "", threshold, shares[1], pub),
+	}
+	first, err := os.ReadFile(files[0].File)
+	require.NoError(t, err)
+	again, err := os.ReadFile(files[1].File)
+	require.NoError(t, err)
+	require.NotEqual(t, first, again, "the repeated file must differ byte-wise to bypass file-level dedup")
+
+	var ecSK []byte
+	var vaultsFormData []ui.VaultPickerItem
+	var recoverErr error
+	out := captureStdout(t, func() {
+		_, ecSK, _, vaultsFormData, _, recoverErr = runToolFiles(files, vaultID, 0, false, "", 0, "", "", [][]byte{privPEM})
+	})
+	require.NoError(t, recoverErr)
+	require.Len(t, vaultsFormData, 1)
+	require.Equal(t, 2, vaultsFormData[0].NumberOfShares)
+	require.Equal(t, hex.EncodeToString(leftPadTo32Bytes(secret)), hex.EncodeToString(ecSK))
+	require.Contains(t, out, "ignored 1 duplicate share(s)")
+}
+
+// A device repeated at the chain head must not make that reshare look viable: the walk has to
+// fall back to the older reshare that really has quorum.
+func TestTool_DR_ChainWalk_DuplicateAtHeadFallsBack(t *testing.T) {
+	dirTmp := t.TempDir()
+	priv, privPEM := genMLKEMKeyPEM(t)
+	vaultID := "dr-test-vault-dup-chain"
+	const threshold, n = 2, 2
+
+	oldSecret, oldPub, oldShares := makeVSSSharesS256(t, threshold, n)
+	_, newPub, newShares := makeVSSSharesS256(t, threshold, n)
+
+	files := []ui.VaultsDataFile{
+		writeECDSADRShare(t, dirTmp, "old-device0.ecdsa.secp256k1.dr", priv, vaultID, "keygen-1", "", threshold, oldShares[0], oldPub),
+		writeECDSADRShare(t, dirTmp, "old-device1.ecdsa.secp256k1.dr", priv, vaultID, "keygen-1", "", threshold, oldShares[1], oldPub),
+		writeECDSADRShare(t, dirTmp, "new-device0.ecdsa.secp256k1.dr", priv, vaultID, "reshare-2", "keygen-1", threshold, newShares[0], newPub),
+		writeECDSADRShare(t, dirTmp, "new-device0-again.ecdsa.secp256k1.dr", priv, vaultID, "reshare-2", "keygen-1", threshold, newShares[0], newPub),
+	}
+
+	var ecSK []byte
+	var recoverErr error
+	out := captureStdout(t, func() {
+		_, ecSK, _, _, _, recoverErr = runToolFiles(files, vaultID, 0, false, "", 0, "", "", [][]byte{privPEM})
+	})
+	require.NoError(t, recoverErr)
+	require.Equal(t, hex.EncodeToString(leftPadTo32Bytes(oldSecret)), hex.EncodeToString(ecSK))
+	require.Contains(t, out, "fell back to older reshare keygen-1")
+	require.Contains(t, out, "ignored 1 duplicate share(s)")
+}
+
+// When the duplicate leaves too few shares, the error itself must say why: a failed selection
+// returns no warnings, and the browser UI shows none either.
+func TestTool_DR_SameSignerTwice_NotEnough(t *testing.T) {
+	dirTmp := t.TempDir()
+	priv, privPEM := genMLKEMKeyPEM(t)
+	vaultID := "dr-test-vault-dup-short"
+	const threshold, n = 2, 2
+
+	_, pub, shares := makeVSSSharesS256(t, threshold, n)
+	files := []ui.VaultsDataFile{
+		writeECDSADRShare(t, dirTmp, "device0.ecdsa.secp256k1.dr", priv, vaultID, "keygen-1", "", threshold, shares[0], pub),
+		writeECDSADRShare(t, dirTmp, "device0-again.ecdsa.secp256k1.dr", priv, vaultID, "keygen-1", "", threshold, shares[0], pub),
+	}
+
+	_, ecSK, _, _, _, err := runToolFiles(files, vaultID, 0, false, "", 0, "", "", [][]byte{privPEM})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not enough shares")
+	require.Contains(t, err.Error(), "ignored 1 duplicate share(s)")
+	require.Nil(t, ecSK)
+}

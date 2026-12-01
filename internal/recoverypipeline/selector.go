@@ -41,7 +41,7 @@ func (c drReshareChain) pick(override, manifestHint string, json jsonContributio
 	// Manifest hint.
 	if manifestHint != "" {
 		if entry, ok := c[manifestHint]; ok {
-			extra := jsonExtras(manifestHint, json)
+			extra := jsonExtras(manifestHint, entry, json)
 			if hasQuorum(entry, extra.ECDSA, extra.EdDSA) {
 				return manifestHint, nil, nil
 			}
@@ -64,7 +64,7 @@ func (c drReshareChain) pick(override, manifestHint string, json jsonContributio
 	// Walk newest-to-oldest, pick first viable.
 	for _, reqID := range ordered {
 		entry := c[reqID]
-		extra := jsonExtras(reqID, json)
+		extra := jsonExtras(reqID, entry, json)
 		if hasQuorum(entry, extra.ECDSA, extra.EdDSA) {
 			if reqID != ordered[0] {
 				warnings = append(warnings, Warning{
@@ -79,7 +79,7 @@ func (c drReshareChain) pick(override, manifestHint string, json jsonContributio
 	// No viable reshare found.
 	if len(ordered) > 0 {
 		head := c[ordered[0]]
-		extra := jsonExtras(ordered[0], json)
+		extra := jsonExtras(ordered[0], head, json)
 		ecdsaCount := len(head.ecdsa) + extra.ECDSA
 		eddsaCount := len(head.eddsa) + extra.EdDSA
 		if head.hasEdDSA {
@@ -172,12 +172,15 @@ func hasQuorum(entry *drVaultShares, extraECDSA, extraEdDSA int) bool {
 
 // jsonExtras returns the extra share counts to add when evaluating a specific reshare.
 // JSON-path shares count when they belong to the same reshare, OR when they have no
-// request ID (legacy shares are not bound to a specific reshare).
-func jsonExtras(reqID string, json jsonContribution) jsonContribution {
-	if json.RequestID == "" || json.RequestID == reqID {
-		return json
+// request ID (legacy shares are not bound to a specific reshare). A signer already in the
+// reshare's .dr shares is one share, not two, so it is not counted again.
+func jsonExtras(reqID string, entry *drVaultShares, json jsonContribution) jsonContribution {
+	if json.RequestID != "" && json.RequestID != reqID {
+		return jsonContribution{}
 	}
-	return jsonContribution{}
+	json.ECDSA -= countShared(json.ECDSAShareIDs, entry.ecdsa, ecdsaSecrets)
+	json.EdDSA -= countShared(json.EdDSAShareIDs, entry.eddsa, eddsaSecrets)
+	return json
 }
 
 // rejectOnRequestIDDisagreement hard-errors if vID's chosen request id disagrees with one already

@@ -406,6 +406,42 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 	bundleHints := inputs.BundleCurrentRequestIDs()
 	var selectionWarnings []Warning
 
+	// Collapse signers supplied through several files before the selection compares share counts
+	// against thresholds; a signer present in both paths is handled by jsonExtras and below.
+	droppedShares := make(map[string]int)
+	dedup := func(vID, where string, ec []*ecdsa_keygen.LocalPartySaveData, ed []*eddsa_keygen.LocalPartySaveData) (
+		[]*ecdsa_keygen.LocalPartySaveData, []*eddsa_keygen.LocalPartySaveData, error) {
+		keptEC, keptED, dropped, err := dedupShares(ec, ed)
+		if err != nil && !justListingVaults {
+			return nil, nil, fmt.Errorf("⚠ vault %s%s: %w", vID, where, err)
+		}
+		droppedShares[vID] += dropped
+		return keptEC, keptED, nil
+	}
+	dedupPools := func() error {
+		for vID := range vaultAllSharesECDSA {
+			keptEC, keptED, err := dedup(vID, "", vaultAllSharesECDSA[vID], vaultAllSharesEDDSA[vID])
+			if err != nil {
+				return err
+			}
+			vaultAllSharesECDSA[vID] = keptEC
+			if _, ok := vaultAllSharesEDDSA[vID]; ok {
+				vaultAllSharesEDDSA[vID] = keptED
+			}
+		}
+		return nil
+	}
+	if welp = dedupPools(); welp != nil {
+		return
+	}
+	for vID, chain := range drSharesByVault {
+		for reqID, entry := range chain {
+			if entry.ecdsa, entry.eddsa, welp = dedup(vID, " at request "+reqID, entry.ecdsa, entry.eddsa); welp != nil {
+				return
+			}
+		}
+	}
+
 	for vID, chain := range drSharesByVault {
 		var requestID string
 		var selWarnings []Warning
@@ -421,10 +457,17 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 					RequestID: vaultLastRequestIDs[vID],
 					ECDSA:     len(vaultAllSharesECDSA[vID]),
 					EdDSA:     len(vaultAllSharesEDDSA[vID]),
+
+					ECDSAShareIDs: shareIDs(vaultAllSharesECDSA[vID], ecdsaSecrets),
+					EdDSAShareIDs: shareIDs(vaultAllSharesEDDSA[vID], eddsaSecrets),
 				},
 			)
 			if err != nil {
 				welp = fmt.Errorf("vault %s: %w", vID, err)
+				// A failed selection returns no warnings, so the reason the count is short goes here.
+				if dropped := droppedShares[vID]; dropped > 0 {
+					welp = fmt.Errorf("%w; %s", welp, duplicateShareMessage(dropped))
+				}
 				return
 			}
 		}
@@ -455,6 +498,21 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 		if cv := clearVaults[vID]; cv != nil {
 			cv.LastRequestID = requestID
 		}
+	}
+
+	// The chosen reshare may repeat a signer the JSON path already supplied.
+	if welp = dedupPools(); welp != nil {
+		return
+	}
+	dupVaultIDs := make([]string, 0, len(droppedShares))
+	for vID, dropped := range droppedShares {
+		if dropped > 0 {
+			dupVaultIDs = append(dupVaultIDs, vID)
+		}
+	}
+	sort.Strings(dupVaultIDs)
+	for _, vID := range dupVaultIDs {
+		selectionWarnings = append(selectionWarnings, duplicateShareWarning(vID, droppedShares[vID]))
 	}
 
 	// populate vault IDs
