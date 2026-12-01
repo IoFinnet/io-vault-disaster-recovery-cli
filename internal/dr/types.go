@@ -7,7 +7,7 @@ package dr
 import "math/big"
 
 // ECPoint mirrors tss-lib/v4's crypto.ECPoint JSON encoding: {"Curve": "...", "Coords": [X, Y]}.
-// This is a deliberate local copy, not an import of tss-lib/v4 -- see package doc in curve.go.
+// This local wire type lets decrypted JSON be decoded before conversion and validation.
 type ECPoint struct {
 	Curve  string
 	Coords [2]*big.Int

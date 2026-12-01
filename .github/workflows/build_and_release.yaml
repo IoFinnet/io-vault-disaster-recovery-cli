@@ -19,6 +19,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: 'stable'
+          cache: false
+      - uses: ./.github/actions/download-go-modules
+        with:
+          tss-lib-read-token: ${{ secrets.TSS_LIB_READ_TOKEN }}
 
       - name: Build all binaries
         run: make build

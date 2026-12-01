@@ -1,0 +1,66 @@
+name: Download Go modules
+description: Download public and private Go modules without persisting GitHub credentials
+
+inputs:
+  tss-lib-read-token:
+    description: Fine-grained GitHub token restricted to contents:read on IoFinnet/tss-lib
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Download Go modules
+      shell: bash
+      env:
+        TSS_LIB_READ_TOKEN: ${{ inputs.tss-lib-read-token }}
+        GOPRIVATE: github.com/iofinnet/tss-lib
+      run: |
+        set -euo pipefail
+
+        if [[ -z "${TSS_LIB_READ_TOKEN:-}" ]]; then
+          echo "::error::The TSS_LIB_READ_TOKEN Actions secret is required to download github.com/iofinnet/tss-lib/v4."
+          exit 1
+        fi
+
+        helper_dir="$(mktemp -d)"
+        helper_path="${helper_dir}/git-credential-github"
+        cleanup() {
+          rm -f "${helper_path}"
+          rmdir "${helper_dir}"
+        }
+        trap cleanup EXIT
+
+        cat > "${helper_path}" <<'EOF'
+        #!/usr/bin/env bash
+        set -euo pipefail
+
+        protocol=""
+        host=""
+        path=""
+        while IFS='=' read -r key value; do
+          case "${key}" in
+            protocol) protocol="${value}" ;;
+            host) host="${value}" ;;
+            path) path="${value}" ;;
+          esac
+        done
+
+        if [[ "${1:-}" == "get" &&
+              "${protocol}" == "https" &&
+              "${host}" == "github.com" &&
+              ( "${path}" == "iofinnet/tss-lib" || "${path}" == "iofinnet/tss-lib.git" ) ]]; then
+          printf '%s\n' 'username=x-access-token'
+          printf 'password=%s\n' "${TSS_LIB_READ_TOKEN:?}"
+        fi
+        EOF
+        chmod 700 "${helper_path}"
+
+        GIT_TERMINAL_PROMPT=0 \
+          GIT_CONFIG_COUNT=3 \
+          GIT_CONFIG_KEY_0=credential.helper \
+          GIT_CONFIG_VALUE_0="" \
+          GIT_CONFIG_KEY_1=credential.https://github.com.useHttpPath \
+          GIT_CONFIG_VALUE_1=true \
+          GIT_CONFIG_KEY_2=credential.https://github.com.helper \
+          GIT_CONFIG_VALUE_2="${helper_path}" \
+          go mod download

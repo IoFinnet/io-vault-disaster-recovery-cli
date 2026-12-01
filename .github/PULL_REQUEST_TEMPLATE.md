@@ -31,6 +31,14 @@ feat: Some new fancy feature [VAULT-111]
 
 ### PR status:
 
+> [!NOTE]
+> Source builds and tests now require authorized read access to the private
+> `github.com/iofinnet/tss-lib/v4` module; public users should use released
+> prebuilt binaries. Module-dependent CI for same-repository pull requests stays
+> blocked until maintainers configure the dedicated `TSS_LIB_READ_TOKEN` secret.
+> Fork pull requests cannot receive that secret and fail closed. Do not change
+> these workflows to `pull_request_target` to bypass this boundary.
+
 - [ ] Tests added or updated
 - [ ] Readme updated
 - [ ] Public API Documentation updates

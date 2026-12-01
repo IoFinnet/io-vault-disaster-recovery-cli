@@ -5,9 +5,6 @@ jobs:
     name: Run Gofmt
     runs-on: ubuntu-latest
 
-    env:
-      GOPRIVATE: github.com/iofinnet
-
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
@@ -18,6 +15,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: 'stable'
+          cache: false
 
       - uses: Jerome1337/gofmt-action@d5eabd189843f1d568286a54578159978b7c0fb1 # v1.0.5
 
