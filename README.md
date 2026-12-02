@@ -16,7 +16,7 @@ For other coins and wallets, please see the specific recovery information below 
 You may be required to run another script located in the [scripts](./scripts) area of this repository.
 
 > [!IMPORTANT]
-> This app does not do ANY communication with any external host or service. It does not need an Internet connection at all.
+> This app does not do ANY communication with any external host or service in the classical ECDSA/EdDSA recovery modes. Offline PQ mode additionally requires an operator-provided noncopyable authority client. That client may be local hardware or a separately administered service; the recovery tool itself still makes no chain RPC calls.
 >
 > It is recommended that you run it on a non internet connected ("air gapped") device such as a laptop not connected to any network.
 >
@@ -282,6 +282,130 @@ the only suite Virtual Signer has ever produced.
 > unauthenticated. They are a compatibility and diagnostic aid — a tampered value can only cause
 > the tool to refuse to decrypt, never to decrypt incorrectly. Anything security-relevant (vault
 > ID, threshold) is taken from the authenticated payload after decryption.
+
+### Offline PRAWNS recovery transaction mode
+
+`-pq-plan` selects the post-quantum recovery path. This path does not reconstruct or
+print a private key. It collects canonical `PRAWNS` holder payloads from the same
+mobile JSON, loose `.dr`, and backup-bundle discovery paths, requires at least two
+backup files and three distinct logical slots, and asks the reviewed `tss-lib`
+offline recovery signer for one signature.
+
+The mode requires all of these flags:
+
+```text
+-vault-id <vault UUID>
+-pq-plan <approved-plan.json>
+-pq-journal <private-state-dir/authority.json>
+-pq-export <signed-transaction.raw>
+-pq-authority-command <external-authority-client>
+```
+
+Use `-keys` for PRAWNS `.dr` files as in classical recovery. On the first use of a
+key epoch, also pass `-pq-first-use-evidence <file>`. A transfer to a new authority
+host requires `-pq-handover-evidence <file>`; the external provider must fence the
+old generation before acknowledging the handover.
+
+The plan is strict JSON. Quantities are strings containing decimal or minimal
+`0x` hex. Addresses and bytes are exact-width `0x` hex. Unknown fields, a recovered
+account that does not match the factory/implementation/public key, and any transfer
+to a destination other than `approvedDestination` are rejected before an index is
+reserved.
+
+```json
+{
+  "chainId": "701563864",
+  "factory": "0x605c0b9e96313679805def28e5cbdf11bc6d7579",
+  "implementation": "0x1111111111111111111111111111111111111111",
+  "publicKey": "0x2222222222222222222222222222222222222222222222222222222222222222",
+  "recoveredFrameAccount": "0x3333333333333333333333333333333333333333",
+  "nonce": "0",
+  "deployed": true,
+  "maxFeePerGas": "1000000000",
+  "maxPriorityFeePerGas": "100000000",
+  "approvedDestination": "0x4444444444444444444444444444444444444444",
+  "transfers": [
+    {
+      "asset": "native",
+      "destination": "0x4444444444444444444444444444444444444444",
+      "amount": "1000000000000000",
+      "gas": "21000"
+    },
+    {
+      "asset": "qualified-erc20",
+      "token": "0x5555555555555555555555555555555555555555",
+      "destination": "0x4444444444444444444444444444444444444444",
+      "amount": "1000000",
+      "gas": "100000",
+      "tokenSemantics": "revert-on-failure"
+    }
+  ]
+}
+```
+
+Every approved transfer becomes a SENDER frame in the listed order. The tool always
+sets atomic grouping across the complete SENDER list. A token is accepted only with
+the exact `qualified-erc20` / `revert-on-failure` declaration. The operator must
+qualify that token implementation independently. A token that can return `false`
+without reverting is unsupported because a direct SENDER call cannot turn that
+return value into a frame failure; the tool rejects all other token semantics before
+reservation or signing.
+
+The canonical frame encoder is vendored from `PQ-tss-lib-docs` main revision
+`1dd29047a3a69d519903d6e2999699a9d7b39871`; provenance and source digests are in
+[`internal/prawnsframe/SOURCE.md`](internal/prawnsframe/SOURCE.md). It emits the
+canonical 32-byte signing hash `M`, verifies the PRAWNS signature, and persists the
+exact signed type-`0x06` envelope and transaction hash before export. The raw envelope
+is written to `-pq-export`; the lowercase transaction hash is written to the sibling
+`.txhash` file.
+
+An exact rerun verifies and re-exports the byte-identical envelope and hash without
+calling the signer. This is safe after a partial export or when broadcast outcome is
+unknown. Changing the nonce, fees, destination, transfer order, amount, gas, token,
+or token semantics changes `M` and consumes a fresh index. Use a fresh export path
+for a changed action; the tool refuses to overwrite different output.
+
+#### Required authority provider
+
+The repository contains an adapter, not an authority implementation. A copyable
+journal, file lock, VM disk, backup, or local database is **not** an acceptable
+authority. `-pq-authority-command` names one executable directly; no shell is used.
+The executable receives `acquire`, `commit`, or `release` as its only argument, reads
+one JSON request from stdin, and returns JSON on stdout. `acquire` returns a `Lease`
+object with an opaque token and current `AnchorState`; `commit` and `release` return
+`{"ok":true}`.
+
+The provider behind that executable must:
+
+- keep its monotonic anchor outside the copyable recovery host;
+- validate first-use evidence against the immutable authority root in the key packages;
+- allow one live writer lease per `(keyId,keyEpoch)` and fence every old lease at handover;
+- reject a missing, cloned, stale, or rolled-back local journal;
+- durably compare-and-set the complete anchored state, including `journalDigest`, before acknowledging `commit`;
+- treat a lost or ambiguous write acknowledgement as requiring operator reconciliation, never as permission to retry from old state.
+
+On Unix, the local journal and export directories must have mode `0700`, and the journal,
+lock, uncertainty marker, envelope, and hash use mode `0600`. On Windows, the tool creates
+those directories and files with protected DACLs that grant full access only to the current
+user, and it rejects existing paths whose owner or DACL is not owner-only. Journal updates
+and exports use atomic replacement and the platform durability primitives: file and directory
+sync on Unix, and write-through replacement on Windows. A commit intent creates
+`<journal>.uncertain` before the external compare-and-set and removes it only after the local
+journal is durable. The marker contains the expected state, intended anchor state, and prospective journal
+so the provider's reconciliation procedure has enough authenticated material to
+complete or reject the write. Any error or crash in that interval leaves the marker
+and intentionally fails closed until
+the provider's reconciliation procedure compares the marker, anchor, and journal.
+A reservation without a committed
+envelope is spent; retry uses another index. Exhausting the 65,536-index recovery
+allocation stops recovery.
+
+Operational limitations:
+
+- This mode builds the native devnet-0 frame format and does not broadcast or query a chain. Obtain chain ID, account deployment status, nonce, fees, gas, deployed factory/implementation addresses, and token qualification through an independent trusted process.
+- The external authority provider, its evidence issuance, durable backend, reconciliation procedure, and deployment are required operational pieces outside this repository.
+- A stale `.lock` after process death must only be removed under the provider's reconciliation procedure. Removing it does not repair or override an anchor mismatch.
+- Keep the journal and authority available after an unknown broadcast result. Do not edit either exported file or the journal.
 
 ## Browser UI
 

@@ -1,6 +1,6 @@
 module github.com/IoFinnet/io-vault-disaster-recovery-cli
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/btcsuite/btcd/btcec/v2 v2.3.6
@@ -12,11 +12,12 @@ require (
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/ethereum/go-ethereum v1.17.0
 	github.com/google/uuid v1.6.0
-	github.com/iofinnet/tss-lib/v4 v4.3.1
+	github.com/iofinnet/tss-lib/v4 v4.3.2-0.20261202004706-daaa57ffbd32
 	github.com/pkg/errors v0.9.1
 	github.com/stretchr/testify v1.11.1
 	github.com/tyler-smith/go-bip39 v1.1.0
-	golang.org/x/crypto v0.52.0
+	golang.org/x/crypto v0.59.0
+	golang.org/x/sys v0.50.0
 )
 
 require (
@@ -63,9 +64,8 @@ require (
 	github.com/supranational/blst v0.3.16-0.20250831170142-f48500c1fdbe // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap v1.28.0 // indirect
-	golang.org/x/sync v0.20.0 // indirect
-	golang.org/x/sys v0.45.0 // indirect
-	golang.org/x/text v0.37.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/protobuf v1.36.11 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )

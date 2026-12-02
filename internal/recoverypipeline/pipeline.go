@@ -362,6 +362,11 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 					welp = errors2.Wrapf(err, "invalid saveData format - is this an old backup file? (code: 3)")
 					return
 				}
+				if parsedMobile.PRAWNSOnly {
+					// The fenced PQ workflow consumes this vault. It contributes no
+					// classical shares or metadata and must not block other vaults.
+					continue
+				}
 				if parsedMobile.VaultId != vID {
 					welp = fmt.Errorf("⚠ mobile backup for vault %s at request %s carries mismatched embedded vault id %s", vID, lastRequestID, parsedMobile.VaultId)
 					return
@@ -520,6 +525,13 @@ func processDRFile(path string, privateKeysPEM [][]byte, vaultID string, justLis
 				presentation.path(path), presentation.err(firstErr), len(privateKeysPEM))
 		}
 		return fmt.Errorf("⚠ failed to decrypt %s: %s", presentation.path(path), presentation.err(firstErr))
+	}
+	// PRAWNS packages are consumed only by the fenced PQ workflow. Existing
+	// ECDSA/EdDSA recovery ignores them instead of trying to reconstruct a
+	// classical key from a different algorithm registry entry.
+	if parsed.Kind == dr.KindPRAWNS {
+		clear(parsed.PRAWNS)
+		return nil
 	}
 
 	// The reconstructed vault ID and threshold come from the decrypted (AEAD-authenticated)

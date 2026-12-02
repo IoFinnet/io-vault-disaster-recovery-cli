@@ -1,0 +1,31 @@
+{
+  "chainId": "701563864",
+  "factory": "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
+  "implementation": "0xCafac3dD18aC6c6e92c921884f9E4176737C052c",
+  "publicKey": "0xf75864089ebae96ca35f44c6faa86ff0765cf7b9ec1e62d404773ccac919f567",
+  "nonce": "0",
+  "deployed": false,
+  "maxFeePerGas": "50000000000000000",
+  "maxPriorityFeePerGas": "1000000000",
+  "calls": [
+    {
+      "to": "0x96209e88317341738d22442684821744ec495bab",
+      "value": "1000000000000000000",
+      "data": "0x",
+      "gas": "100000"
+    },
+    {
+      "to": "0x1111111111111111111111111111111111111111",
+      "value": "2",
+      "gas": "100000",
+      "data": "0x"
+    },
+    {
+      "to": "0x2222222222222222222222222222222222222222",
+      "value": "3",
+      "gas": "100000",
+      "data": "0x"
+    }
+  ],
+  "atomicCalls": true
+}

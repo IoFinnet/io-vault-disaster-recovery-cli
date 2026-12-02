@@ -1,0 +1,371 @@
+{
+  "schemaVersion": 1,
+  "document": "docs/prawns/protocol-recovery.md",
+  "status": "PQ-E16-T01 canonical recovery contract; T02 import and T03 signing are intentionally absent",
+  "notes": [
+    "All identifiers and key bytes are synthetic public test material.",
+    "Two payloads embed the same complete acknowledged revision-zero c=4 T07 manifest and exact PRAWNS/keys/v1 packages for three distinct slots; the first file holds the aligned co-resident slots 0 and 1 for one roster identity and the second holds slot 2.",
+    "File boundaries are security-relevant holder boundaries: a two-entry file must contain one manifest-declared aligned power-2 holder, and selected packages must agree on every duplicated base vector and incident mask.",
+    "The authority root is authenticated by every payload and remains immutable while the active authority changes only by fenced handover.",
+    "Authority snapshots and events are canonical audit bytes; an implementation must additionally obtain a current endorsement from noncopyable customer-controlled state.",
+    "Static DR files and copied journals are not freshness authorities and cannot recreate a lost authority."
+  ],
+  "registry": {
+    "algorithm": "PRAWNS",
+    "profile": "PqcLeanSphincsProfile"
+  },
+  "payloads": [
+    {
+      "schemaVersion": 1,
+      "authorityRoot": "cj+ewapYiAyXdgM/Ei8N5Q==",
+      "manifest": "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",
+      "entries": [
+        {
+          "algorithm": "PRAWNS",
+          "profile": "PqcLeanSphincsProfile",
+          "vaultId": "00000000-0000-4000-8000-000000000016",
+          "keyId": "CMz4sFp70YHhftWkTT78zg==",
+          "keyEpoch": 0,
+          "slot": 0,
+          "pkSeed": "L0MhBExf991Aquq6b+ccxw==",
+          "manifestHash": "iMRB9ae9d/IvkXsFmrVHezOi0Ba4Z1avEclGPsPrqks=",
+          "keyPackage": "UFJBV05TL2tleXMvdjEAAIjEQfWnvXfyL5F7BZq1R3szotAWuGdWrxHJRj7D66pLL0MhBExf991Aquq6b+ccxwAEAQE+lGYGWW5MyxRqppf1qM5kApL+yK7DXK3f0n1p22clDxADkDbCGhHhQ5R6nsFae7NZdgRCm48+DwUOMAkqwJj6/30nAgH1Ab1DhmHt9o396Jxyg7IQAmHWx3MjyjUtkz5DqPbfiwQDCO7VYb9amK+yjAD6d1oEnATp9ER9z0TvO3bHVLyVxvTZAwFqiPUpWCG0WFI6FfyKLm2kAujL2q6yZqRN5xMirbVhFdoD8f4GbcmLfdC8UbSTJ7aMuQTCKQTYJVh2uG0R8tTpHa7+AT0mojtMwEMAIr/vtMCisDIC0SeTFQCdkQrvbwzOaYA7egORBbXGxsJ1OYgTR+WzoYSqEKqm7M3aHSkvo3NqmUy65+MgRz2NOwX782QXytV1Nh4BSTAGe1kDWfwAFZwFQD80W8Fh"
+        },
+        {
+          "algorithm": "PRAWNS",
+          "profile": "PqcLeanSphincsProfile",
+          "vaultId": "00000000-0000-4000-8000-000000000016",
+          "keyId": "CMz4sFp70YHhftWkTT78zg==",
+          "keyEpoch": 0,
+          "slot": 1,
+          "pkSeed": "L0MhBExf991Aquq6b+ccxw==",
+          "manifestHash": "iMRB9ae9d/IvkXsFmrVHezOi0Ba4Z1avEclGPsPrqks=",
+          "keyPackage": "UFJBV05TL2tleXMvdjEAAIjEQfWnvXfyL5F7BZq1R3szotAWuGdWrxHJRj7D66pLL0MhBExf991Aquq6b+ccxwEEAQE+lGYGWW5MyxRqppf1qM5kApL+yK7DXK3f0n1p22clDxADkDbCGhHhQ5R6nsFae7NZdgRCm48+DwUOMAkqwJj6/30nEgHvYXtU00yONBfKbrmP8cZfAvUIh/1HhIx87diYclDg23cD6uw4EBe+pCNtXKiGQezJ6gTH2nil2zsLqB4pJ60MPm99EwEHFYMF9WT3V+cqpK2Xt1foAhvUB46y4eNGhsLiDWwglBwDKV5xo6zSNvl2XdlJ3fQqtgRFluRfWLC2jhVL99CW0JGBAT0mojtMwEMAIr/vtMCisDIQqqbszdodKS+jc2qZTLrn4xIJKPZ02X8CrV8IT6kBmSWYE9twmqTkXAUCktpRnkhxYRIh3FHnUZDD4QwkTfbafxNL5zEP1S6c6dFaPQE/TISC/x7r"
+        }
+      ]
+    },
+    {
+      "schemaVersion": 1,
+      "authorityRoot": "cj+ewapYiAyXdgM/Ei8N5Q==",
+      "manifest": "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",
+      "entries": [
+        {
+          "algorithm": "PRAWNS",
+          "profile": "PqcLeanSphincsProfile",
+          "vaultId": "00000000-0000-4000-8000-000000000016",
+          "keyId": "CMz4sFp70YHhftWkTT78zg==",
+          "keyEpoch": 0,
+          "slot": 2,
+          "pkSeed": "L0MhBExf991Aquq6b+ccxw==",
+          "manifestHash": "iMRB9ae9d/IvkXsFmrVHezOi0Ba4Z1avEclGPsPrqks=",
+          "keyPackage": "UFJBV05TL2tleXMvdjEAAIjEQfWnvXfyL5F7BZq1R3szotAWuGdWrxHJRj7D66pLL0MhBExf991Aquq6b+ccxwIEAgH1Ab1DhmHt9o396Jxyg7IQAmHWx3MjyjUtkz5DqPbfiwQDCO7VYb9amK+yjAD6d1oEnATp9ER9z0TvO3bHVLyVxvTZEgHvYXtU00yONBfKbrmP8cZfAvUIh/1HhIx87diYclDg23cD6uw4EBe+pCNtXKiGQezJ6gTH2nil2zsLqB4pJ60MPm99IwEZOy9jWW4ToA0m5N+Wv9FyAr8LQRuyyD6kmOFJ2sSDWCgDlm97UoukRxFkT0/Uhh8CqASQ4+pQcFokGh6eggWPurkbAtEnkxUAnZEK728MzmmAO3oSCSj2dNl/Aq1fCE+pAZklmCBHPY07BfvzZBfK1XU2HgFJIdxR51GQw+EMJE322n8TS+cjtFE1qHEkpsgoAPKOUkTRPzLWjpsLh//QCPcthambpzo4"
+        }
+      ]
+    }
+  ],
+  "inputMutations": [
+    {
+      "name": "only two distinct slots",
+      "op": "drop-second-payload",
+      "expected": "reject"
+    },
+    {
+      "name": "redistributed packages do not form one holder",
+      "op": "redistribute",
+      "expected": "reject"
+    },
+    {
+      "name": "algorithm mismatch across files",
+      "op": "algorithm",
+      "payload": 1,
+      "expected": "reject"
+    },
+    {
+      "name": "profile mismatch across files",
+      "op": "profile",
+      "payload": 1,
+      "expected": "reject"
+    },
+    {
+      "name": "vault mismatch across files",
+      "op": "vault",
+      "payload": 1,
+      "expected": "reject"
+    },
+    {
+      "name": "key mismatch across files",
+      "op": "key",
+      "payload": 1,
+      "expected": "reject"
+    },
+    {
+      "name": "epoch mismatch across files",
+      "op": "epoch",
+      "payload": 1,
+      "expected": "reject"
+    },
+    {
+      "name": "duplicate slot across files",
+      "op": "duplicate-slot",
+      "payload": 1,
+      "expected": "reject"
+    },
+    {
+      "name": "pkSeed mismatch across files",
+      "op": "pkseed",
+      "payload": 1,
+      "expected": "reject"
+    },
+    {
+      "name": "manifest hash mismatch across files",
+      "op": "manifest-hash",
+      "payload": 1,
+      "expected": "reject"
+    },
+    {
+      "name": "complete manifest mismatch across files",
+      "op": "manifest",
+      "payload": 1,
+      "expected": "reject"
+    },
+    {
+      "name": "authority root mismatch across files",
+      "op": "authority-root",
+      "payload": 1,
+      "expected": "reject"
+    },
+    {
+      "name": "overlapping base vector (0,2) mismatch",
+      "op": "base-0-2",
+      "payload": 1,
+      "expected": "reject"
+    },
+    {
+      "name": "overlapping incident mask 0 to 2 mismatch",
+      "op": "mask-0-2",
+      "payload": 1,
+      "expected": "reject"
+    }
+  ],
+  "manifest": {
+    "size": 1694,
+    "manifestHash": "88c441f5a7bd77f22f917b059ab5477b33a2d016b86756af11c9463ec3ebaa4b",
+    "immutableDigest": "59d198090f029703ddf2d6279de8008e856901e25d8dcb3a94d04315a91848e3",
+    "layoutDigest": "79544e89117fc432e4aa92d91da0087aecc6173e3d9d5ca439eb9917663ad6ed",
+    "profileDigest": "372ba841cabb06e1df325a15510d625b4eb839105738e93c2beb1aff7e408975"
+  },
+  "allocation": {
+    "first": 983040,
+    "count": 65536,
+    "last": 1048575
+  },
+  "reservation": {
+    "message": "df77ddb5178989083451ae0024aaab4040c38e037c027ecefbb7c685d726d085",
+    "index": 983040,
+    "context": {
+      "bytes": "505241574e532f64726374782f76310008ccf8b05a7bd181e17ed5a44d3efcce00000000000f0000df77ddb5178989083451ae0024aaab4040c38e037c027ecefbb7c685d726d085",
+      "size": 72,
+      "sha256": "66973361783c48c10dbe359672f20ca486c3a4068e11f2ec209df6797fad972f"
+    },
+    "changedMessage": "3f5db4e2a4c0e304573788d82e59afc7f7895156467e66f59176e28701561d22",
+    "changedIndex": 983041,
+    "changedContext": {
+      "bytes": "505241574e532f64726374782f76310008ccf8b05a7bd181e17ed5a44d3efcce00000000000f00013f5db4e2a4c0e304573788d82e59afc7f7895156467e66f59176e28701561d22",
+      "size": 72,
+      "sha256": "580c051145838cab3abbdfd0a47b692504594a58c4889d054a60614cffee41f4"
+    },
+    "finalMessage": "8e4deedac5060702b7c5599d06a84b51f40f3b1d4dc573853cca6b9e7e335f9f",
+    "finalIndex": 1048575,
+    "finalContext": {
+      "bytes": "505241574e532f64726374782f76310008ccf8b05a7bd181e17ed5a44d3efcce00000000000fffff8e4deedac5060702b7c5599d06a84b51f40f3b1d4dc573853cca6b9e7e335f9f",
+      "size": 72,
+      "sha256": "4b25b445ef8f0cf097262603d113e4386c424f9895a95e59943a966cff1a89ed"
+    }
+  },
+  "envelope": {
+    "bytes": "505241574e53205430312073796e74686574696320636f6d706c657465207369676e656420656e76656c6f7065",
+    "envelopeDigest": "f41c2dfed8957359a37c1b5494bd4b6ad8fff5951edacfc326aea188461fe588",
+    "transactionHash": "d04e463756eecd19ca740ef8088fd4c46dbcf11d67a462d18e7991f4573e56a5",
+    "commit": {
+      "bytes": "505241574e532f6472656e762f76310066973361783c48c10dbe359672f20ca486c3a4068e11f2ec209df6797fad972ff41c2dfed8957359a37c1b5494bd4b6ad8fff5951edacfc326aea188461fe588d04e463756eecd19ca740ef8088fd4c46dbcf11d67a462d18e7991f4573e56a5",
+      "size": 112,
+      "sha256": "c2a444cb134fdced23030e4f6b33510dbc8398a45404f25e86036780d54392df"
+    },
+    "finalCommit": {
+      "bytes": "505241574e532f6472656e762f7631004b25b445ef8f0cf097262603d113e4386c424f9895a95e59943a966cff1a89edf41c2dfed8957359a37c1b5494bd4b6ad8fff5951edacfc326aea188461fe588d04e463756eecd19ca740ef8088fd4c46dbcf11d67a462d18e7991f4573e56a5",
+      "size": 112,
+      "sha256": "544e45b88e8f2d4478c38322eb10cb0d81395595ec437ae7555950a7ed30d7d2"
+    }
+  },
+  "authority": {
+    "authorityRoot": "723f9ec1aa58880c9776033f122f0de5",
+    "successorId": "cc03fd62558adc2ff303696862d39149",
+    "initial": {
+      "name": "attested genesis",
+      "bytes": "505241574e532f6472617574682f7631723f9ec1aa58880c9776033f122f0de5723f9ec1aa58880c9776033f122f0de508ccf8b05a7bd181e17ed5a44d3efcce0000000088c441f5a7bd77f22f917b059ab5477b33a2d016b86756af11c9463ec3ebaa4b000f00000001000000000000000000010000000000000000000f000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000",
+      "size": 177,
+      "sha256": "759a71ccbbb8a6d2fe407780fab8166529160df3b7b5d1b90029f63e267702dd"
+    },
+    "reservationEvent": {
+      "bytes": "505241574e532f64726576742f763100723f9ec1aa58880c9776033f122f0de5723f9ec1aa58880c9776033f122f0de508ccf8b05a7bd181e17ed5a44d3efcce000000000000000000000001000000000000000101000f000066973361783c48c10dbe359672f20ca486c3a4068e11f2ec209df6797fad972f00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "size": 185,
+      "sha256": "88219a28c03691f426bb11209033cbb73dfbb414ba7d0c204918d2c79ef14778"
+    },
+    "afterReservation": {
+      "name": "reservation committed before signer invocation",
+      "bytes": "505241574e532f6472617574682f7631723f9ec1aa58880c9776033f122f0de5723f9ec1aa58880c9776033f122f0de508ccf8b05a7bd181e17ed5a44d3efcce0000000088c441f5a7bd77f22f917b059ab5477b33a2d016b86756af11c9463ec3ebaa4b000f00000001000000000000000000010000000000000001000f000188219a28c03691f426bb11209033cbb73dfbb414ba7d0c204918d2c79ef147780100000000000000000000000000000000",
+      "size": 177,
+      "sha256": "40abd9fb85f0c853d14d03c7aa76ee883ef568be4f3a34bc08343c96fd91a648"
+    },
+    "envelopeEvent": {
+      "bytes": "505241574e532f64726576742f763100723f9ec1aa58880c9776033f122f0de5723f9ec1aa58880c9776033f122f0de508ccf8b05a7bd181e17ed5a44d3efcce000000000000000000000001000000000000000202000f000066973361783c48c10dbe359672f20ca486c3a4068e11f2ec209df6797fad972fc2a444cb134fdced23030e4f6b33510dbc8398a45404f25e86036780d54392df88219a28c03691f426bb11209033cbb73dfbb414ba7d0c204918d2c79ef14778",
+      "size": 185,
+      "sha256": "231ccbe2208f7d33a107ebbc95d646c74fcac34675770997e53da48690ce25e0"
+    },
+    "afterEnvelope": {
+      "name": "verified envelope committed before export",
+      "bytes": "505241574e532f6472617574682f7631723f9ec1aa58880c9776033f122f0de5723f9ec1aa58880c9776033f122f0de508ccf8b05a7bd181e17ed5a44d3efcce0000000088c441f5a7bd77f22f917b059ab5477b33a2d016b86756af11c9463ec3ebaa4b000f00000001000000000000000000010000000000000002000f0001231ccbe2208f7d33a107ebbc95d646c74fcac34675770997e53da48690ce25e00100000000000000000000000000000000",
+      "size": 177,
+      "sha256": "d8eb18ee0c99e6f6e5dc396ec6dc604fad92d913e742b3cd9ccb94a58f4c65b5"
+    },
+    "handoverBinding": {
+      "bytes": "505241574e532f6472686e642f763100723f9ec1aa58880c9776033f122f0de5723f9ec1aa58880c9776033f122f0de5cc03fd62558adc2ff303696862d391490000000000000002000f0001231ccbe2208f7d33a107ebbc95d646c74fcac34675770997e53da48690ce25e0",
+      "size": 108,
+      "sha256": "f8d30797f606b98e0b219bb81da1dc38d499c253db45aedb7f9a686c4f487455"
+    },
+    "handoverEvent": {
+      "bytes": "505241574e532f64726576742f763100723f9ec1aa58880c9776033f122f0de5723f9ec1aa58880c9776033f122f0de508ccf8b05a7bd181e17ed5a44d3efcce000000000000000000000001000000000000000303ffffffff0000000000000000000000000000000000000000000000000000000000000000f8d30797f606b98e0b219bb81da1dc38d499c253db45aedb7f9a686c4f487455231ccbe2208f7d33a107ebbc95d646c74fcac34675770997e53da48690ce25e0",
+      "size": 185,
+      "sha256": "9bffc836aa00dc53a997aec23c822fddb7030a52f1efaba3c12bc05f07202213"
+    },
+    "predecessorClosed": {
+      "name": "predecessor terminally fenced",
+      "bytes": "505241574e532f6472617574682f7631723f9ec1aa58880c9776033f122f0de5723f9ec1aa58880c9776033f122f0de508ccf8b05a7bd181e17ed5a44d3efcce0000000088c441f5a7bd77f22f917b059ab5477b33a2d016b86756af11c9463ec3ebaa4b000f00000001000000000000000000010000000000000003000f00019bffc836aa00dc53a997aec23c822fddb7030a52f1efaba3c12bc05f0720221302cc03fd62558adc2ff303696862d39149",
+      "size": 177,
+      "sha256": "b14f8ed9a1765d74be6641235e7793256c3cba63ac097a1247952816764b6b39"
+    },
+    "successorActive": {
+      "name": "successor activated from handover receipt",
+      "bytes": "505241574e532f6472617574682f7631723f9ec1aa58880c9776033f122f0de5cc03fd62558adc2ff303696862d3914908ccf8b05a7bd181e17ed5a44d3efcce0000000088c441f5a7bd77f22f917b059ab5477b33a2d016b86756af11c9463ec3ebaa4b000f00000001000000000000000000020000000000000003000f00019bffc836aa00dc53a997aec23c822fddb7030a52f1efaba3c12bc05f072022130100000000000000000000000000000000",
+      "size": 177,
+      "sha256": "a31cb5e16693ddca7e1324f1c840448206c4ed69071ea815d43b9914dd4af50c"
+    },
+    "beforeFinalReservation": {
+      "name": "final recovery index available",
+      "bytes": "505241574e532f6472617574682f7631723f9ec1aa58880c9776033f122f0de5723f9ec1aa58880c9776033f122f0de508ccf8b05a7bd181e17ed5a44d3efcce0000000088c441f5a7bd77f22f917b059ab5477b33a2d016b86756af11c9463ec3ebaa4b000f0000000100000000000000000001000000000000ffff000fffff5b12025aab4922cdbe79e3d89c018f7bfdc0f7e88df8b201bff2dda7f0757b620100000000000000000000000000000000",
+      "size": 177,
+      "sha256": "c24794b0c739b3551d48b621de666dd0053ea0dcd12ee668078d3850e1acbeb0"
+    },
+    "finalReservationEvent": {
+      "bytes": "505241574e532f64726576742f763100723f9ec1aa58880c9776033f122f0de5723f9ec1aa58880c9776033f122f0de508ccf8b05a7bd181e17ed5a44d3efcce000000000000000000000001000000000001000001000fffff4b25b445ef8f0cf097262603d113e4386c424f9895a95e59943a966cff1a89ed00000000000000000000000000000000000000000000000000000000000000005b12025aab4922cdbe79e3d89c018f7bfdc0f7e88df8b201bff2dda7f0757b62",
+      "size": 185,
+      "sha256": "fa2f164b938bfd86f45f33629c62ea4669be1622ee2a50a5c9ef4e3fb10a9626"
+    },
+    "afterFinalReservation": {
+      "name": "allocation exhausted with final reservation active",
+      "bytes": "505241574e532f6472617574682f7631723f9ec1aa58880c9776033f122f0de5723f9ec1aa58880c9776033f122f0de508ccf8b05a7bd181e17ed5a44d3efcce0000000088c441f5a7bd77f22f917b059ab5477b33a2d016b86756af11c9463ec3ebaa4b000f0000000100000000000000000001000000000001000000100000fa2f164b938bfd86f45f33629c62ea4669be1622ee2a50a5c9ef4e3fb10a96260300000000000000000000000000000000",
+      "size": 177,
+      "sha256": "d4f6e5298d5edb1773f7ab178d9085def3bf7d8119b980c9448ed4a9907340ea"
+    },
+    "finalEnvelopeEvent": {
+      "bytes": "505241574e532f64726576742f763100723f9ec1aa58880c9776033f122f0de5723f9ec1aa58880c9776033f122f0de508ccf8b05a7bd181e17ed5a44d3efcce000000000000000000000001000000000001000102000fffff4b25b445ef8f0cf097262603d113e4386c424f9895a95e59943a966cff1a89ed544e45b88e8f2d4478c38322eb10cb0d81395595ec437ae7555950a7ed30d7d2fa2f164b938bfd86f45f33629c62ea4669be1622ee2a50a5c9ef4e3fb10a9626",
+      "size": 185,
+      "sha256": "f09e8366c48e488593b0a461247415a5be38dea03f7aede38bad7a8685082632"
+    },
+    "afterFinalEnvelope": {
+      "name": "final envelope committed while allocation remains exhausted",
+      "bytes": "505241574e532f6472617574682f7631723f9ec1aa58880c9776033f122f0de5723f9ec1aa58880c9776033f122f0de508ccf8b05a7bd181e17ed5a44d3efcce0000000088c441f5a7bd77f22f917b059ab5477b33a2d016b86756af11c9463ec3ebaa4b000f0000000100000000000000000001000000000001000100100000f09e8366c48e488593b0a461247415a5be38dea03f7aede38bad7a86850826320300000000000000000000000000000000",
+      "size": 177,
+      "sha256": "ce04f7e5c3150d162ac4a49541cf6d6aa05f1dbe1d394de1c388043eaf6a940a"
+    },
+    "exhaustedNext": 1048576,
+    "scenarios": [
+      {
+        "name": "first use with current noncopyable genesis endorsement",
+        "expected": "reserve",
+        "index": 983040,
+        "generation": 1,
+        "signerCalls": 0
+      },
+      {
+        "name": "first use without genesis or handover evidence",
+        "expected": "stop-before-reservation",
+        "signerCalls": 0
+      },
+      {
+        "name": "reservation committed before signer invocation",
+        "expected": "invoke-signer",
+        "index": 983040,
+        "generation": 1,
+        "signerCalls": 1
+      },
+      {
+        "name": "uncertain reservation write",
+        "expected": "reconcile-with-same-authority-or-stop",
+        "signerCalls": 0
+      },
+      {
+        "name": "committed reservation survives but no envelope",
+        "expected": "burn-and-reserve-fresh",
+        "index": 983041,
+        "generation": 1,
+        "signerCalls": 0
+      },
+      {
+        "name": "verified envelope survived a partial export",
+        "expected": "exact-reexport",
+        "index": 983040,
+        "generation": 1,
+        "signerCalls": 0
+      },
+      {
+        "name": "unknown broadcast result",
+        "expected": "exact-reexport-only",
+        "index": 983040,
+        "generation": 1,
+        "signerCalls": 0
+      },
+      {
+        "name": "message changed after reservation",
+        "expected": "burn-and-reserve-fresh",
+        "index": 983041,
+        "generation": 1,
+        "signerCalls": 0
+      },
+      {
+        "name": "restored authority snapshot",
+        "expected": "stop-stale-generation-or-head",
+        "signerCalls": 0
+      },
+      {
+        "name": "copied journal on a second host",
+        "expected": "stop-without-current-fence",
+        "signerCalls": 0
+      },
+      {
+        "name": "exclusive handover",
+        "expected": "successor-only",
+        "generation": 2,
+        "signerCalls": 0
+      },
+      {
+        "name": "final reservation enters exhausted allocation",
+        "expected": "finish-only-final-reservation",
+        "index": 1048575,
+        "generation": 1,
+        "signerCalls": 1
+      },
+      {
+        "name": "next index equals recovery end",
+        "expected": "stop-exhausted",
+        "index": 1048576,
+        "signerCalls": 0
+      },
+      {
+        "name": "static packages reimported without authority state",
+        "expected": "stop-new-signing",
+        "signerCalls": 0
+      }
+    ]
+  }
+}
