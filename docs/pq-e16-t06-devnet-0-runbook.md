@@ -15,8 +15,14 @@ Before each run:
    - the exact signed envelope;
    - its T05-generated `.txhash` sibling;
    - a completed qualification spec;
+   - the approved token-qualification record containing each expected
+     implementation, code hash, and version; and
    - the reviewed `pqqualify` binary.
-4. Keep RPC authorization in an environment variable. Do not put credentials in the URL, command line, spec, evidence, shell history, or repository.
+4. Keep RPC authorization in an environment variable inherited through an
+   approved parent-process secret injector, or use an approved wrapper that
+   reads a protected file descriptor or no-echo prompt and sets only the child
+   process environment. Do not type or paste the bearer token into an `export`
+   command, URL, process argument, spec, evidence, shell history, or repository.
 5. Use a new private evidence directory and one output filename per attempt. The command refuses to overwrite evidence. It enforces owner-only Unix permissions or a protected owner-only Windows ACL on the directory and file.
 
 No funded key is needed or accepted. Funding belongs to the controlled devnet account identified by the already signed envelope.
@@ -67,12 +73,29 @@ Allowed scenarios are:
 
 Each envelope must contain at least two transfers. A success run must include native coin and a qualified ERC-20. Use a fresh approved T05 plan and nonce for each scenario.
 
+Immediately before execution, use an independent trusted process to re-read the
+frame-account nonce and compare it with the exact nonce in the approved T05
+plan. Also re-read every token's resolved implementation, proxy and
+implementation code hashes as applicable, and version, and compare them with
+the independently qualified values. If the nonce changed, stop and do not
+broadcast the stale envelope. Reconcile chain and asset state, then, if the run
+remains authorized, create and approve a fresh T05 plan and sign it with a fresh
+export path and recovery index. If any token identity changed, stop and do not
+submit until the token has been independently requalified and the required
+approval has been obtained.
+
+`pqqualify` does not query the frame-account nonce. For tokens, it calls
+`balanceOf` to verify balances and transfer deltas; it does not pin token
+implementations, code hashes, or versions. These checks are an external final
+gate and must finish immediately before the one submission call.
+
 ## Execute once
 
 Use HTTPS. Plain HTTP requires `-allow-http` and approval for an isolated network.
 
 ```sh
-export PQ_DEVNET_RPC_AUTHORIZATION='Bearer REPLACE_WITH_SECRET'
+# Prerequisite only; this comment is a placeholder, not an assignment:
+# PQ_DEVNET_RPC_AUTHORIZATION=<inherited from approved secret injection>
 mkdir -m 700 ./qualification-evidence
 
 ./bin/pqqualify \
@@ -85,7 +108,11 @@ mkdir -m 700 ./qualification-evidence
   -evidence ./qualification-evidence/success-attempt-001.json
 ```
 
-The command verifies the local plan, envelope, exact T05 hash-sidecar format, PRAWNS signature, client version/revision, chain ID, genesis, selected block, factory code, implementation code, and account runtime before calling `eth_sendRawTransaction`. Code, native-balance, and token-balance reads use EIP-1898 block-hash selectors with `requireCanonical: true`; block-number and block-hash responses must resolve to the same block metadata. It re-reads the selected block immediately before submission to detect a reorg. After inclusion, it requires the receipt block to be the direct child of the selected block and to contain only the qualified transaction, so unrelated block activity cannot masquerade as a transfer delta. It calculates the total transaction fee with checked uint256 multiplication of `gasUsed * effectiveGasPrice`, rejects multiplication overflow, and rejects a total fee above the `max_fee` budget committed in the signed T05 envelope.
+The placeholder above is not an executable assignment. The named environment
+variable must already contain the exact Authorization header value before this
+shell or approved wrapper starts `pqqualify`.
+
+The command verifies the local plan, envelope, exact T05 hash-sidecar format, PRAWNS signature, client version/revision, chain ID, genesis, selected block, factory code, account-implementation code, and account runtime before calling `eth_sendRawTransaction`. It does not perform the independent nonce or token-code checks above. Factory, account-implementation, and account-runtime code reads, plus native-balance and token-balance reads, use EIP-1898 block-hash selectors with `requireCanonical: true`; block-number and block-hash responses must resolve to the same block metadata. It re-reads the selected block immediately before submission to detect a reorg. After inclusion, it requires the receipt block to be the direct child of the selected block and to contain only the qualified transaction, so unrelated block activity cannot masquerade as a transfer delta. It calculates the total transaction fee with checked uint256 multiplication of `gasUsed * effectiveGasPrice`, rejects multiplication overflow, and rejects a total fee above the `max_fee` budget committed in the signed T05 envelope.
 
 The RPC client has per-call timeouts, a 4 MiB response limit, a 256 KiB request limit, no redirects, no proxy-environment use, no decompression, and no automatic retries. The evidence never records the RPC URL or Authorization header.
 
