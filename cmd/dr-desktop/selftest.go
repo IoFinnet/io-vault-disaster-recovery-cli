@@ -53,6 +53,10 @@ func selftestOnDomReady(ctx context.Context) {
 	}
 	files := make([]selftestFile, 0, len(plan.Files))
 	for _, f := range plan.Files {
+		if !filepath.IsAbs(f.Path) {
+			// Relative to the plan, so a sandboxed macOS bundle can carry both in its Resources.
+			f.Path = filepath.Join(filepath.Dir(planPath), f.Path)
+		}
 		data, err := os.ReadFile(f.Path)
 		if err != nil {
 			log.Fatalf("selftest: read %s: %v", f.Path, err)

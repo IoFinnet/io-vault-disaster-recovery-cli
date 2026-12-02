@@ -40,13 +40,21 @@ func main() {
 	}
 	defer srv.Stop()
 
+	// Spike only: DR_SPIKE_NO_CSP drops the page's CSP so a failed external fetch from the webview
+	// proves the OS blocked it, not the CSP.
+	handler := srv.DesktopHandler()
+	if os.Getenv("DR_SPIKE_NO_CSP") == "1" {
+		log.Print("SPIKE: CSP disabled for the OS-level webview egress test")
+		handler = srv.Routes()
+	}
+
 	var appCtx context.Context
 	err = wails.Run(&options.App{
 		Title:  "io.finnet Key Recovery Tool",
 		Width:  1280,
 		Height: 860,
 		AssetServer: &assetserver.Options{
-			Handler: selftestReport(&appCtx, logRequests(srv.DesktopHandler())),
+			Handler: selftestReport(&appCtx, logRequests(handler)),
 		},
 		Bind:       []interface{}{&Bridge{api: srv.DesktopHandler()}},
 		OnStartup:  func(ctx context.Context) { appCtx = ctx },

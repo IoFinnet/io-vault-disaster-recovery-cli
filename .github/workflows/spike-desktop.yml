@@ -1,0 +1,104 @@
+# BONY-3613 spike: build the Wails desktop shell on each target OS, run the selftest with and
+# without OS-level network isolation, and record listeners. Evidence for the runtime ADR.
+# Spike only: runs on the spike branch, never on master or releases.
+name: Spike desktop runtime
+on:
+  push:
+    branches:
+      - spike/BONY-3613-*
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux amd64 (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install WebKitGTK and Xvfb
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev xvfb
+      - name: Build
+        run: go build -tags desktop,production,webkit2_41 -ldflags "-s -w" -o dr-desktop ./cmd/dr-desktop
+      - name: Run spike checks
+        run: |
+          python3 -I spike/desktop/make-plan.py . plan
+          mkdir -p out
+          spike/desktop/run-linux.sh ./dr-desktop plan/plan.json out | tee out/results.txt
+          { echo "### Linux"; echo '```'; ls -l dr-desktop; grep '^RESULT' out/results.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spike-linux
+          path: out/
+
+  macos:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: amd64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        env:
+          CGO_ENABLED: "1"
+          CGO_LDFLAGS: -framework UniformTypeIdentifiers -mmacosx-version-min=11.0
+        run: go build -tags desktop,production -ldflags "-s -w" -o dr-desktop ./cmd/dr-desktop
+      - name: Run spike checks
+        run: |
+          python3 -I spike/desktop/make-plan.py . plan
+          mkdir -p out
+          spike/desktop/run-macos.sh ./dr-desktop plan out | tee out/results.txt
+          { echo "### macOS ${{ matrix.arch }} ($(sw_vers -productVersion))"; echo '```'; ls -l dr-desktop; grep '^RESULT' out/results.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spike-macos-${{ matrix.arch }}
+          path: |
+            out/*.log
+            out/*.txt
+
+  windows:
+    name: Windows amd64
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go build -tags desktop,production -ldflags "-s -w" -o dr-desktop.exe ./cmd/dr-desktop
+      - name: Run spike checks
+        run: |
+          python -I spike/desktop/make-plan.py . plan
+          ./spike/desktop/run-windows.ps1 -Exe ./dr-desktop.exe -PlanDir plan -Out out | Tee-Object out/results.txt
+          $wv = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue).pv
+          "### Windows (WebView2 $wv)`n``````" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          (Get-Item ./dr-desktop.exe).Length | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          Select-String '^RESULT' out/results.txt | ForEach-Object { $_.Line } | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          '```' | Out-File -Append $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spike-windows
+          path: out/

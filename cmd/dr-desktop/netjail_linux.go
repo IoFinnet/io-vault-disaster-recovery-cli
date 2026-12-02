@@ -5,7 +5,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -13,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
-	"time"
 )
 
 // jailEnv marks the re-launched child. Spike only: a release build must not trust an environment
@@ -73,31 +71,5 @@ func verifyNoNetwork() error {
 			return fmt.Errorf("unexpected interface %q", ifc.Name)
 		}
 	}
-
-	d := net.Dialer{Timeout: 2 * time.Second}
-	for _, p := range []struct{ network, addr string }{
-		{"tcp4", "1.1.1.1:443"},
-		{"tcp6", "[2606:4700:4700::1111]:443"},
-	} {
-		if c, err := d.Dial(p.network, p.addr); err == nil {
-			c.Close()
-			return fmt.Errorf("%s connect to %s succeeded", p.network, p.addr)
-		}
-	}
-
-	// A UDP "connect" only needs a route, so it fails at once when there is none.
-	if c, err := net.Dial("udp4", "8.8.8.8:53"); err == nil {
-		_, werr := c.Write([]byte{0})
-		c.Close()
-		if werr == nil {
-			return errors.New("udp send to 8.8.8.8:53 succeeded")
-		}
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if addrs, err := net.DefaultResolver.LookupHost(ctx, "example.com"); err == nil {
-		return fmt.Errorf("dns lookup succeeded: %v", addrs)
-	}
-	return nil
+	return probeNetwork(true)
 }
