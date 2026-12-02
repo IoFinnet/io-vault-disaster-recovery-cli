@@ -122,6 +122,15 @@ func TestUpstreamCases(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, raw, s.Raw)
 		require.Equal(t, unhex(t, f.Transactions[n].Hash), s.Hash[:])
+		validated, validatedSignature, err := prawnsframe.ValidateEnvelope(p, raw)
+		require.NoError(t, err)
+		require.Equal(t, s, validated)
+		require.Equal(t, sig, validatedSignature)
+		clear(validatedSignature)
+		changed := bytes.Clone(raw)
+		changed[len(changed)-1] ^= 1
+		_, _, err = prawnsframe.ValidateEnvelope(p, changed)
+		require.Error(t, err)
 		// A different same-length signature keeps M and changes the raw hash.
 		other := bytes.Clone(sig)
 		other[100] ^= 1

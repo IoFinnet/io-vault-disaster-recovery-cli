@@ -343,6 +343,11 @@ reserved.
 }
 ```
 
+The plan keeps the existing `maxFeePerGas` JSON key for compatibility, but the
+frame encoder commits that value as `max_fee`: a total transaction fee budget,
+not a per-gas price cap. Qualification compares checked `gasUsed *
+effectiveGasPrice` against this signed budget.
+
 Every approved transfer becomes a SENDER frame in the listed order. The tool always
 sets atomic grouping across the complete SENDER list. A token is accepted only with
 the exact `qualified-erc20` / `revert-on-failure` declaration. The operator must
@@ -406,6 +411,28 @@ Operational limitations:
 - The external authority provider, its evidence issuance, durable backend, reconciliation procedure, and deployment are required operational pieces outside this repository.
 - A stale `.lock` after process death must only be removed under the provider's reconciliation procedure. Removing it does not repair or override an anchor mismatch.
 - Keep the journal and authority available after an unknown broadcast result. Do not edit either exported file or the journal.
+
+### Devnet-0 qualification of a persisted PQ envelope
+
+The separate `pqqualify` command submits an already signed T05 envelope from a
+controlled submission host. It has no signer, recovery-share, journal, or authority
+options. It verifies the T05 plan, raw bytes, hash sidecar, and PRAWNS signature,
+then pins the client revision, chain ID, genesis, selected block, contract code,
+and account runtime before submission. Its machine-readable evidence records the
+raw transaction, receipt and per-frame statuses/logs, payer fee, and native/token
+balances before and after inclusion.
+
+Build it with:
+
+```sh
+go build -trimpath -o ./bin/pqqualify ./cmd/pqqualify
+```
+
+Ordinary tests use a deterministic controlled JSON-RPC server and submit no live
+transaction. Approved manual execution, all required scenarios, security controls,
+and the intentionally incomplete evidence register are documented in
+[`docs/pq-e16-t06-devnet-0-runbook.md`](docs/pq-e16-t06-devnet-0-runbook.md).
+Persistent-network qualification remains pending Q-33.
 
 ## Browser UI
 

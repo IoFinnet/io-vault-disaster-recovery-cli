@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "task": "PQ-E16-T06",
+  "status": "incomplete",
+  "scope": {
+    "network": "devnet-0",
+    "controlledClientOnly": true,
+    "persistentNetwork": false
+  },
+  "approval": {
+    "ticket": null,
+    "approvedBy": null,
+    "approvedAt": null,
+    "controlledRpcOwner": null,
+    "submissionHostAttestation": null
+  },
+  "reviewedSource": {
+    "repository": "io-vault-disaster-recovery-cli",
+    "revision": null,
+    "pqqualifyBinarySha256": null
+  },
+  "runs": [
+    {
+      "scenario": "success",
+      "status": "pending",
+      "evidencePath": null,
+      "evidenceSha256": null,
+      "transactionHash": null,
+      "blockHash": null,
+      "reviewedBy": null,
+      "reviewedAt": null
+    },
+    {
+      "scenario": "last-transfer-reverts",
+      "status": "pending",
+      "evidencePath": null,
+      "evidenceSha256": null,
+      "transactionHash": null,
+      "blockHash": null,
+      "reviewedBy": null,
+      "reviewedAt": null
+    },
+    {
+      "scenario": "first-transfer-reverts",
+      "status": "pending",
+      "evidencePath": null,
+      "evidenceSha256": null,
+      "transactionHash": null,
+      "blockHash": null,
+      "reviewedBy": null,
+      "reviewedAt": null
+    }
+  ],
+  "tokenQualification": {
+    "revertOnFailureOnly": true,
+    "falseWithoutRevertRefusedBeforeReservation": "pending-manual-review"
+  },
+  "persistentNetworkQualification": {
+    "status": "pending",
+    "blocker": "Q-33",
+    "transactionHash": null,
+    "evidenceSha256": null
+  },
+  "notes": [
+    "Template is intentionally incomplete and must not contain RPC credentials or funded keys.",
+    "Generated evidence files are immutable attachments; do not paste or rewrite them into this template."
+  ]
+}

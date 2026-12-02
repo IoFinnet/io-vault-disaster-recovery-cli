@@ -84,6 +84,16 @@ func createPrivateExclusive(path string) (*os.File, error) {
 
 func atomicReplace(from, to string) error { return os.Rename(from, to) }
 
+// atomicCreate publishes a fully written temporary file only when the target
+// does not exist. Linking within one directory is atomic and preserves the
+// private mode already applied to the temporary file.
+func atomicCreate(from, to string) error {
+	if err := os.Link(from, to); err != nil {
+		return err
+	}
+	return os.Remove(from)
+}
+
 func syncDirectory(path string) error {
 	dir, err := os.Open(path)
 	if err != nil {

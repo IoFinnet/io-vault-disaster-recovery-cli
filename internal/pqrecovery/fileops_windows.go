@@ -251,6 +251,21 @@ func atomicReplace(from, to string) error {
 	return windows.MoveFileEx(fromUTF16, toUTF16, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
 }
 
+// atomicCreate publishes a fully written temporary file without replacing an
+// existing target. MOVEFILE_WRITE_THROUGH is the Windows durability primitive
+// for the directory-entry update.
+func atomicCreate(from, to string) error {
+	fromUTF16, err := windows.UTF16PtrFromString(from)
+	if err != nil {
+		return err
+	}
+	toUTF16, err := windows.UTF16PtrFromString(to)
+	if err != nil {
+		return err
+	}
+	return windows.MoveFileEx(fromUTF16, toUTF16, windows.MOVEFILE_WRITE_THROUGH)
+}
+
 // MoveFileEx with MOVEFILE_WRITE_THROUGH is the Windows durability primitive
 // for the directory-entry update. Windows does not expose the Unix directory
 // fsync operation through an ordinary directory handle.

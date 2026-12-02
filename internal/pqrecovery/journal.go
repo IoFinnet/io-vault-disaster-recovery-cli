@@ -215,7 +215,7 @@ func loadJournal(path string) (*Journal, error) {
 	return &journal, nil
 }
 
-func atomicWrite(path string, data []byte, beforeRename func() error) error {
+func privateAtomicWrite(path string, data []byte, beforePublish func() error, replace bool) error {
 	dir := filepath.Dir(path)
 	if err := validatePrivateDir(dir); err != nil {
 		return err
@@ -242,18 +242,59 @@ func atomicWrite(path string, data []byte, beforeRename func() error) error {
 		return err
 	}
 	ok = true
-	if beforeRename != nil {
-		if err := beforeRename(); err != nil {
+	if err := validatePrivateFile(tmpName, "temporary recovery file"); err != nil {
+		return err
+	}
+	if beforePublish != nil {
+		if err := beforePublish(); err != nil {
 			return err
 		}
 	}
-	if err := atomicReplace(tmpName, path); err != nil {
+	if replace {
+		err = atomicReplace(tmpName, path)
+	} else {
+		err = atomicCreate(tmpName, path)
+	}
+	if err != nil {
 		return err
 	}
 	if err := validatePrivateFile(path, "recovery state file"); err != nil {
 		return err
 	}
 	return syncDirectory(dir)
+}
+
+func atomicWrite(path string, data []byte, beforeRename func() error) error {
+	return privateAtomicWrite(path, data, beforeRename, true)
+}
+
+// SecureWriteNew durably publishes a new owner-only file and refuses to
+// replace an existing path. It is shared by network-facing evidence writers so
+// Unix modes and Windows owner-only ACLs follow the recovery file policy.
+func SecureWriteNew(path string, data []byte) error {
+	if path == "" {
+		return fmt.Errorf("private output path is required")
+	}
+	if err := ensurePrivateDir(filepath.Dir(path)); err != nil {
+		return err
+	}
+	return privateAtomicWrite(path, data, nil, false)
+}
+
+// SecureReplace durably replaces an existing owner-only regular file. The old
+// file remains intact unless the atomic replacement succeeds.
+func SecureReplace(path string, data []byte) error {
+	if path == "" {
+		return fmt.Errorf("private output path is required")
+	}
+	dir := filepath.Dir(path)
+	if err := ensurePrivateDir(dir); err != nil {
+		return err
+	}
+	if err := validatePrivateFile(path, "private output file"); err != nil {
+		return err
+	}
+	return privateAtomicWrite(path, data, nil, true)
 }
 
 func uncertainMarkerPath(journalPath string) string { return journalPath + ".uncertain" }
