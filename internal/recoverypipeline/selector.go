@@ -41,7 +41,7 @@ func (c drReshareChain) pick(override, manifestHint string, json jsonContributio
 	// Manifest hint.
 	if manifestHint != "" {
 		if entry, ok := c[manifestHint]; ok {
-			extra := jsonExtras(manifestHint, entry, json)
+			extra, _ := jsonExtras(manifestHint, entry, json)
 			if hasQuorum(entry, extra.ECDSA, extra.EdDSA) {
 				return manifestHint, nil, nil
 			}
@@ -64,7 +64,7 @@ func (c drReshareChain) pick(override, manifestHint string, json jsonContributio
 	// Walk newest-to-oldest, pick first viable.
 	for _, reqID := range ordered {
 		entry := c[reqID]
-		extra := jsonExtras(reqID, entry, json)
+		extra, _ := jsonExtras(reqID, entry, json)
 		if hasQuorum(entry, extra.ECDSA, extra.EdDSA) {
 			if reqID != ordered[0] {
 				warnings = append(warnings, Warning{
@@ -79,15 +79,17 @@ func (c drReshareChain) pick(override, manifestHint string, json jsonContributio
 	// No viable reshare found.
 	if len(ordered) > 0 {
 		head := c[ordered[0]]
-		extra := jsonExtras(ordered[0], head, json)
+		extra, duplicates := jsonExtras(ordered[0], head, json)
 		ecdsaCount := len(head.ecdsa) + extra.ECDSA
 		eddsaCount := len(head.eddsa) + extra.EdDSA
 		if head.hasEdDSA {
-			return "", warnings, fmt.Errorf("not enough shares at any reshare (best candidate %s: %d/%d ECDSA, %d/%d EdDSA, need %d)",
-				ordered[0], ecdsaCount, head.threshold, eddsaCount, head.threshold, head.threshold)
+			return "", warnings, &notEnoughSharesError{duplicates: duplicates, err: fmt.Errorf(
+				"not enough shares at any reshare (best candidate %s: %d/%d ECDSA, %d/%d EdDSA, need %d)",
+				ordered[0], ecdsaCount, head.threshold, eddsaCount, head.threshold, head.threshold)}
 		}
-		return "", warnings, fmt.Errorf("not enough shares at any reshare (best candidate %s: %d ECDSA, need %d)",
-			ordered[0], ecdsaCount, head.threshold)
+		return "", warnings, &notEnoughSharesError{duplicates: duplicates, err: fmt.Errorf(
+			"not enough shares at any reshare (best candidate %s: %d ECDSA, need %d)",
+			ordered[0], ecdsaCount, head.threshold)}
 	}
 	return "", warnings, fmt.Errorf("no reshares found in chain")
 }
@@ -173,15 +175,28 @@ func hasQuorum(entry *drVaultShares, extraECDSA, extraEdDSA int) bool {
 // jsonExtras returns the extra share counts to add when evaluating a specific reshare.
 // JSON-path shares count when they belong to the same reshare, OR when they have no
 // request ID (legacy shares are not bound to a specific reshare). A signer already in the
-// reshare's .dr shares is one share, not two, so it is not counted again.
-func jsonExtras(reqID string, entry *drVaultShares, json jsonContribution) jsonContribution {
+// reshare's .dr shares is one share, not two, so it is not counted again; duplicates reports
+// how many signers were left out that way.
+func jsonExtras(reqID string, entry *drVaultShares, json jsonContribution) (jsonContribution, int) {
 	if json.RequestID != "" && json.RequestID != reqID {
-		return jsonContribution{}
+		return jsonContribution{}, 0
 	}
-	json.ECDSA -= countShared(json.ECDSAShareIDs, entry.ecdsa, ecdsaSecrets)
-	json.EdDSA -= countShared(json.EdDSAShareIDs, entry.eddsa, eddsaSecrets)
-	return json
+	sharedECDSA := countShared(json.ECDSAShareIDs, entry.ecdsa, ecdsaSecrets)
+	sharedEdDSA := countShared(json.EdDSAShareIDs, entry.eddsa, eddsaSecrets)
+	json.ECDSA -= sharedECDSA
+	json.EdDSA -= sharedEdDSA
+	return json, max(sharedECDSA, sharedEdDSA)
 }
+
+// notEnoughSharesError is a failed selection, carrying the signers the best candidate counted
+// once because they came through both the JSON path and its .dr files.
+type notEnoughSharesError struct {
+	err        error
+	duplicates int
+}
+
+func (e *notEnoughSharesError) Error() string { return e.err.Error() }
+func (e *notEnoughSharesError) Unwrap() error { return e.err }
 
 // rejectOnRequestIDDisagreement hard-errors if vID's chosen request id disagrees with one already
 // recorded for it, since mixing shares from two reshares would silently produce a wrong key.

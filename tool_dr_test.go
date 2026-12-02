@@ -1338,3 +1338,60 @@ func TestTool_DR_SameSignerTwice_NotEnough(t *testing.T) {
 	require.Contains(t, err.Error(), "ignored 1 duplicate share(s)")
 	require.Nil(t, ecSK)
 }
+
+// A mobile backup and a .dr file from the same device at the current request, with the other
+// devices' current shares missing: the walk falls back to the older request that the .dr files
+// alone can recover, and the mobile shares and threshold, bound to the newer request, must stay
+// out of it. The two requests use different thresholds so a leaked one would fail recovery.
+func TestTool_MobileAndDR_SameSigner_FallsBackToOlderRequest(t *testing.T) {
+	dirTmp := t.TempDir()
+	priv, privPEM := genMLKEMKeyPEM(t)
+	vaultID := "dr-test-vault-dup-mobile-fallback"
+	const oldThreshold, oldN = 2, 2
+	const newThreshold, newN = 3, 3
+
+	oldSecret, oldPub, oldShares := makeVSSSharesS256(t, oldThreshold, oldN)
+	_, newPub, newShares := makeVSSSharesS256(t, newThreshold, newN)
+
+	files := []ui.VaultsDataFile{
+		{File: writeMobileVaultFile(t, dirTmp, "device0-mobile.json", mmV2, vaultID, "reshare-2", map[string]mobileRequestFixture{
+			"reshare-2": {threshold: newThreshold, ecdsa: mobileECDSAPayload(vaultID, newShares[0], newPub)},
+		}), Mnemonics: mmV2},
+		writeECDSADRShare(t, dirTmp, "device0-new.ecdsa.secp256k1.dr", priv, vaultID, "reshare-2", "keygen-1", newThreshold, newShares[0], newPub),
+		writeECDSADRShare(t, dirTmp, "device0-old.ecdsa.secp256k1.dr", priv, vaultID, "keygen-1", "", oldThreshold, oldShares[0], oldPub),
+		writeECDSADRShare(t, dirTmp, "device1-old.ecdsa.secp256k1.dr", priv, vaultID, "keygen-1", "", oldThreshold, oldShares[1], oldPub),
+	}
+
+	var ecSK []byte
+	var recoverErr error
+	out := captureStdout(t, func() {
+		_, ecSK, _, _, _, recoverErr = runToolFiles(files, vaultID, 0, false, "", 0, "", "", [][]byte{privPEM})
+	})
+	require.NoError(t, recoverErr)
+	require.Equal(t, hex.EncodeToString(leftPadTo32Bytes(oldSecret)), hex.EncodeToString(ecSK))
+	require.Contains(t, out, "fell back to older reshare keygen-1")
+	require.Contains(t, out, "set aside 1 share(s) from JSON backups at request reshare-2")
+}
+
+// One device's mobile backup and its .dr file at the same request are one share. When that
+// leaves the vault short, the error must say so, though neither pool on its own had a duplicate.
+func TestTool_MobileAndDR_SameSigner_NotEnough(t *testing.T) {
+	dirTmp := t.TempDir()
+	priv, privPEM := genMLKEMKeyPEM(t)
+	vaultID := "dr-test-vault-dup-mobile-short"
+	const threshold, n = 2, 2
+
+	_, pub, shares := makeVSSSharesS256(t, threshold, n)
+	files := []ui.VaultsDataFile{
+		{File: writeMobileVaultFile(t, dirTmp, "device0-mobile.json", mmV2, vaultID, "keygen-1", map[string]mobileRequestFixture{
+			"keygen-1": {threshold: threshold, ecdsa: mobileECDSAPayload(vaultID, shares[0], pub)},
+		}), Mnemonics: mmV2},
+		writeECDSADRShare(t, dirTmp, "device0.ecdsa.secp256k1.dr", priv, vaultID, "keygen-1", "", threshold, shares[0], pub),
+	}
+
+	_, ecSK, _, _, _, err := runToolFiles(files, vaultID, 0, false, "", 0, "", "", [][]byte{privPEM})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not enough shares")
+	require.Contains(t, err.Error(), "ignored 1 duplicate share(s)")
+	require.Nil(t, ecSK)
+}

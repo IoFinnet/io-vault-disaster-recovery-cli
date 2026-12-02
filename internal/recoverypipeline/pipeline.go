@@ -464,8 +464,14 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 			)
 			if err != nil {
 				welp = fmt.Errorf("vault %s: %w", vID, err)
-				// A failed selection returns no warnings, so the reason the count is short goes here.
-				if dropped := droppedShares[vID]; dropped > 0 {
+				// A failed selection returns no warnings, so the reason the count is short goes here,
+				// including signers counted once because they came in both a JSON and a .dr file.
+				dropped := droppedShares[vID]
+				var short *notEnoughSharesError
+				if errors.As(err, &short) {
+					dropped += short.duplicates
+				}
+				if dropped > 0 {
 					welp = fmt.Errorf("%w; %s", welp, duplicateShareMessage(dropped))
 				}
 				return
@@ -478,9 +484,30 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 		}
 		chosen := chain[requestID]
 
-		// Listing is best-effort: disagreement between the JSON path and .dr chain is
-		// tolerable because listing never reconstructs keys.
+		// Listing never reconstructs keys, so it neither sets JSON shares aside nor rejects a
+		// disagreement between the JSON path and the .dr chain.
 		if !justListingVaults {
+			// The selection counts JSON-path shares bound to a request only toward that request
+			// (jsonExtras), so a different pick was made without them: they belong to another
+			// reshare. Set them aside, with the threshold and mobile flags they brought, rather
+			// than mix them in.
+			if jsonRequestID := vaultLastRequestIDs[vID]; jsonRequestID != "" && jsonRequestID != requestID {
+				selectionWarnings = append(selectionWarnings, Warning{
+					Code: WarningReshareFallback,
+					Message: fmt.Sprintf("set aside %d share(s) from JSON backups at request %s: request %s was recovered from .dr files alone",
+						len(vaultAllSharesECDSA[vID]), jsonRequestID, requestID),
+					VaultID: vID,
+				})
+				delete(vaultAllSharesECDSA, vID)
+				delete(vaultAllSharesEDDSA, vID)
+				delete(vaultHasEDDSA, vID)
+				delete(mobileVaults, vID)
+				delete(mobileFileThreshold, vID)
+				delete(vaultLastRequestIDs, vID)
+				if cv := clearVaults[vID]; cv != nil {
+					cv.Quroum = 0
+				}
+			}
 			if welp = rejectOnRequestIDDisagreement(vID, requestID, clearVaults, vaultLastRequestIDs); welp != nil {
 				return
 			}
