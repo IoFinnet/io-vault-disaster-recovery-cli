@@ -23,11 +23,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: cmd/dr-desktop/go.mod
       - name: Install WebKitGTK and Xvfb
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev xvfb
-      - name: Build
-        run: go build -tags desktop,production,webkit2_41 -ldflags "-s -w" -o dr-desktop ./cmd/dr-desktop
+      - name: Build (spike) and check the release build has no spike switches
+        run: |
+          go build -C cmd/dr-desktop -tags desktop,production,webkit2_41,spike -ldflags "-s -w" -o ../../dr-desktop .
+          go build -C cmd/dr-desktop -tags desktop,production,webkit2_41 -ldflags "-s -w" -o ../../dr-desktop-release .
+          ! strings dr-desktop-release | grep -q DR_SPIKE
       - name: Run spike checks
         run: |
           python3 -I spike/desktop/make-plan.py . plan
@@ -55,12 +58,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
-      - name: Build
+          go-version-file: cmd/dr-desktop/go.mod
+      - name: Build (spike) and check the release build has no spike switches
         env:
           CGO_ENABLED: "1"
           CGO_LDFLAGS: -framework UniformTypeIdentifiers -mmacosx-version-min=11.0
-        run: go build -tags desktop,production -ldflags "-s -w" -o dr-desktop ./cmd/dr-desktop
+        run: |
+          go build -C cmd/dr-desktop -tags desktop,production,spike -ldflags "-s -w" -o ../../dr-desktop .
+          go build -C cmd/dr-desktop -tags desktop,production -ldflags "-s -w" -o ../../dr-desktop-release .
+          ! strings dr-desktop-release | grep -q DR_SPIKE
       - name: Run spike checks
         run: |
           python3 -I spike/desktop/make-plan.py . plan
@@ -85,12 +91,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
-      - name: Build
-        run: go build -tags desktop,production -ldflags "-s -w" -o dr-desktop.exe ./cmd/dr-desktop
+          go-version-file: cmd/dr-desktop/go.mod
+      - name: Build (spike) and check the release build has no spike switches
+        run: |
+          go build -C cmd/dr-desktop -tags desktop,production,spike -ldflags "-s -w" -o ../../dr-desktop.exe .
+          go build -C cmd/dr-desktop -tags desktop,production -ldflags "-s -w" -o ../../dr-desktop-release.exe .
+          if (Select-String -Path dr-desktop-release.exe -Pattern DR_SPIKE -SimpleMatch -Quiet) { throw 'release build contains spike switches' }
       - name: Run spike checks
         run: |
           python -I spike/desktop/make-plan.py . plan
+          New-Item -ItemType Directory -Force -Path out | Out-Null
           ./spike/desktop/run-windows.ps1 -Exe ./dr-desktop.exe -PlanDir plan -Out out | Tee-Object out/results.txt
           $wv = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue).pv
           "### Windows (WebView2 $wv)`n``````" | Out-File -Append $env:GITHUB_STEP_SUMMARY

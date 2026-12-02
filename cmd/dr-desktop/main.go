@@ -4,12 +4,13 @@
 
 // Command dr-desktop is a BONY-3613 spike: the PR #76 UI in its own window, served in-process by
 // Wails with no TCP listener, running inside an OS-enforced network jail. Not for release.
+//
+// The test switches (no isolation, no CSP, selftest) exist only in builds with the "spike" tag.
 package main
 
 import (
 	"context"
 	"log"
-	"net/http"
 	"os"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/web"
@@ -19,10 +20,7 @@ import (
 )
 
 func main() {
-	// Spike only: run without the jail to compare behaviour. Must not exist in a release build.
-	if os.Getenv("DR_SPIKE_BASELINE") == "1" {
-		log.Print("SPIKE BASELINE: running WITHOUT network isolation")
-	} else {
+	if !spikeSkipIsolation() {
 		// Re-launches this binary inside the jail and exits with its status; returns only inside it.
 		enterNetworkJail()
 
@@ -40,35 +38,19 @@ func main() {
 	}
 	defer srv.Stop()
 
-	// Spike only: DR_SPIKE_NO_CSP drops the page's CSP so a failed external fetch from the webview
-	// proves the OS blocked it, not the CSP.
-	handler := srv.DesktopHandler()
-	if os.Getenv("DR_SPIKE_NO_CSP") == "1" {
-		log.Print("SPIKE: CSP disabled for the OS-level webview egress test")
-		handler = srv.Routes()
-	}
-
 	var appCtx context.Context
 	err = wails.Run(&options.App{
 		Title:  "io.finnet Key Recovery Tool",
 		Width:  1280,
 		Height: 860,
 		AssetServer: &assetserver.Options{
-			Handler: selftestReport(&appCtx, logRequests(handler)),
+			Handler: spikeAssetHandler(srv, &appCtx),
 		},
 		Bind:       []interface{}{&Bridge{api: srv.DesktopHandler()}},
 		OnStartup:  func(ctx context.Context) { appCtx = ctx },
-		OnDomReady: selftestOnDomReady,
+		OnDomReady: spikeOnDomReady,
 	})
 	if err != nil {
 		log.Fatalf("wails: %v", err)
 	}
-}
-
-// logRequests records what the webview asks the in-process server for (spike evidence only).
-func logRequests(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		log.Printf("webview request: %s %s://%s%s", r.Method, r.URL.Scheme, r.Host, r.URL.Path)
-		next.ServeHTTP(w, r)
-	})
 }
