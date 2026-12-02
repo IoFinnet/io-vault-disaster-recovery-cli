@@ -16,6 +16,7 @@ const (
 	KindUnknown Kind = iota
 	KindECDSA
 	KindEdDSA
+	KindPRAWNS
 )
 
 const (
@@ -91,6 +92,7 @@ type Parsed struct {
 	Kind     Kind
 	ECDSA    *ECDSASharesAndVaultId
 	EdDSA    *EdDSASharesAndVaultId
+	PRAWNS   []byte
 	Envelope FileEnvelope
 }
 
@@ -127,6 +129,7 @@ func DecryptAndParse(pemBytes, raw []byte) (*Parsed, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer clear(plaintext)
 
 	switch envelope.Algo {
 	case "ECDSA":
@@ -141,6 +144,11 @@ func DecryptAndParse(pemBytes, raw []byte) (*Parsed, error) {
 			return nil, fmt.Errorf("invalid EdDSA .dr payload: %w", err)
 		}
 		return &Parsed{Kind: KindEdDSA, EdDSA: &shares, Envelope: envelope}, nil
+	case "PRAWNS":
+		// The AEAD-authenticated plaintext is the canonical tss-lib recovery
+		// payload. Its strict parser runs in the PQ collection path; retain the
+		// file boundary here and do not translate its encoding.
+		return &Parsed{Kind: KindPRAWNS, PRAWNS: append([]byte(nil), plaintext...), Envelope: envelope}, nil
 	default:
 		return nil, fmt.Errorf("unknown .dr algo %q", envelope.Algo)
 	}

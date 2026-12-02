@@ -100,6 +100,15 @@ func run() int {
 		"Input columns: address,xpub,path,algorithm,curve,flags. "+
 		"Output CSV will be written with _recovered suffix containing derived publickey, privatekey and wif (Bitcoin WIF, ECDSA/secp256k1 rows only).")
 
+	// Offline PRAWNS mode. Supplying -pq-plan selects this mode and leaves the
+	// existing ECDSA/EdDSA reconstruction path unchanged.
+	pqPlan := flag.String("pq-plan", "", "Offline PQ mode: strict JSON plan containing the approved frame account and ordered transfers.")
+	pqJournal := flag.String("pq-journal", "", "Offline PQ mode: private local authority journal path.")
+	pqExport := flag.String("pq-export", "", "Offline PQ mode: output path for the exact signed type-0x06 envelope.")
+	pqAuthorityCommand := flag.String("pq-authority-command", "", "Offline PQ mode: external noncopyable authority client executable.")
+	pqFirstUseEvidence := flag.String("pq-first-use-evidence", "", "Offline PQ mode: authority-root evidence file required on first use.")
+	pqHandoverEvidence := flag.String("pq-handover-evidence", "", "Offline PQ mode: authenticated evidence file requesting a fenced handover.")
+
 	// Note: Transaction modes have been removed - use scripts in scripts/ directory instead
 
 	// Web mode flags
@@ -225,6 +234,20 @@ func run() int {
 		return 1
 	}
 	defer inputs.Close()
+
+	if *pqPlan != "" {
+		err := runPQRecovery(inputs, pqCLIOptions{
+			VaultID: *vaultID, RequestID: *requestIDOverride, PlanPath: *pqPlan,
+			JournalPath: *pqJournal, ExportPath: *pqExport, AuthorityCommand: *pqAuthorityCommand,
+			FirstUseEvidencePath: *pqFirstUseEvidence, HandoverEvidencePath: *pqHandoverEvidence,
+			PrivateKeysPEM: privateKeysPEM,
+		})
+		if err != nil {
+			fmt.Println(ui.ErrorBox(err))
+			return 1
+		}
+		return 0
+	}
 
 	_, _, _, vaultsFormInfo, _, err := runTool(inputs, "", *nonceOverride, *nonceOverride > -1, *requestIDOverride, *quorumOverride, *exportKSFile, *passwordForKS, privateKeysPEM)
 	if err != nil {

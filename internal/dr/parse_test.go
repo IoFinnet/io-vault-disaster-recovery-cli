@@ -56,6 +56,18 @@ func TestDecryptAndParse_ECDSAWithFormatFields(t *testing.T) {
 	require.Equal(t, SupportedKEMSuite, parsed.Envelope.KEMSuite)
 }
 
+func TestDecryptAndParse_PRAWNSPreservesCanonicalPayload(t *testing.T) {
+	payload := []byte(`{"schemaVersion":1,"synthetic":true}`)
+	privPEM, file := envelopeForTest(t, payload, "PRAWNS", func(e *FileEnvelope) {
+		e.Curve = "PqcLeanSphincsProfile"
+	})
+
+	parsed, err := DecryptAndParse(privPEM, file)
+	require.NoError(t, err)
+	require.Equal(t, KindPRAWNS, parsed.Kind)
+	require.Equal(t, payload, parsed.PRAWNS)
+}
+
 func TestDecryptAndParse_EdDSAWithFormatFields(t *testing.T) {
 	privPEM, file := envelopeForTest(t, []byte(eddsaPayloadJSON), "EDDSA", nil)
 

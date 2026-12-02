@@ -46,10 +46,44 @@ type MobileParsed struct {
 	// mobile backup's vault map key) and reject a mismatch, so a payload that decrypts correctly
 	// but was mislabelled (or maliciously relabelled) can't reconstruct the wrong vault's key
 	// under the selected vault's identity.
-	VaultId  string
-	ECDSA    []*ecdsa_keygen.LocalPartySaveData
-	EdDSA    []*eddsa_keygen.LocalPartySaveData
-	HasEdDSA bool
+	VaultId    string
+	ECDSA      []*ecdsa_keygen.LocalPartySaveData
+	EdDSA      []*eddsa_keygen.LocalPartySaveData
+	HasEdDSA   bool
+	PRAWNSOnly bool
+}
+
+func ParseMobilePRAWNSPayload(plaintext []byte) ([][]byte, error) {
+	trimmed := bytes.TrimSpace(plaintext)
+	var payload MobileSharePayload
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		if err := json.Unmarshal(trimmed, &payload.Shares); err != nil {
+			return nil, fmt.Errorf("invalid mobile v4 share array: %w", err)
+		}
+	} else if err := json.Unmarshal(trimmed, &payload); err != nil {
+		return nil, fmt.Errorf("invalid mobile v5 share payload: %w", err)
+	}
+	var out [][]byte
+	for _, share := range payload.Shares {
+		if share.Algorithm != "PRAWNS" {
+			continue
+		}
+		if share.Curve != "PqcLeanSphincsProfile" {
+			return nil, fmt.Errorf("PRAWNS mobile share uses unsupported profile %q", share.Curve)
+		}
+		raw, err := base64.StdEncoding.DecodeString(share.Data)
+		if err != nil {
+			return nil, fmt.Errorf("invalid base64 in PRAWNS mobile share data: %w", err)
+		}
+		out = append(out, raw)
+	}
+	if len(out) > 1 {
+		for _, raw := range out {
+			clear(raw)
+		}
+		return nil, fmt.Errorf("one mobile holder payload carries more than one PRAWNS package object")
+	}
+	return out, nil
 }
 
 // ParseMobileSharePayload decodes a decrypted mobile-backup request payload into tss-lib save data.
@@ -81,18 +115,30 @@ func ParseMobileSharePayload(plaintext []byte) (*MobileParsed, error) {
 	}
 
 	out := &MobileParsed{}
+	hasPRAWNS := false
 	if payload.Threshold > 0 {
 		out.HasThreshold = true
 		out.Threshold = payload.Threshold
 	}
 
 	for _, sh := range payload.Shares {
+		algorithm := strings.ToUpper(sh.Algorithm)
+		if algorithm == "PRAWNS" {
+			// PQ recovery preserves this opaque authenticated payload for the
+			// dedicated fenced workflow. Classical recovery does not decode it.
+			hasPRAWNS = true
+			continue
+		}
+		if algorithm != "ECDSA" && algorithm != "EDDSA" {
+			return nil, fmt.Errorf("unknown mobile share algorithm %q (expected ECDSA, EDDSA, or PRAWNS)", sh.Algorithm)
+		}
 		raw, err := base64.StdEncoding.DecodeString(sh.Data)
 		if err != nil {
 			return nil, fmt.Errorf("invalid base64 in mobile share data (%s/%s): %w", sh.Algorithm, sh.Curve, err)
 		}
+		defer clear(raw)
 		var shareVaultId string
-		switch strings.ToUpper(sh.Algorithm) {
+		switch algorithm {
 		case "ECDSA":
 			var s ECDSASharesAndVaultId
 			if err := json.Unmarshal(raw, &s); err != nil {
@@ -116,8 +162,6 @@ func ParseMobileSharePayload(plaintext []byte) (*MobileParsed, error) {
 			out.EdDSA = append(out.EdDSA, saves...)
 			out.HasEdDSA = true
 			shareVaultId = s.VaultId
-		default:
-			return nil, fmt.Errorf("unknown mobile share algorithm %q (expected ECDSA or EDDSA)", sh.Algorithm)
 		}
 		if shareVaultId == "" {
 			return nil, fmt.Errorf("mobile share (%s/%s) does not carry a vault id", sh.Algorithm, sh.Curve)
@@ -128,5 +172,6 @@ func ParseMobileSharePayload(plaintext []byte) (*MobileParsed, error) {
 			return nil, fmt.Errorf("mobile share payload carries disagreeing vault ids (%s vs %s)", out.VaultId, shareVaultId)
 		}
 	}
+	out.PRAWNSOnly = hasPRAWNS && len(out.ECDSA) == 0 && len(out.EdDSA) == 0
 	return out, nil
 }
