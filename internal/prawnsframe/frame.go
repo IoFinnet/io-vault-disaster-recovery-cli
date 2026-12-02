@@ -96,8 +96,8 @@ type Transaction struct {
 	Config      Config
 	PublicKey   [32]byte // PK.seed || PK.root
 	Nonce       uint64
-	Deployed    bool // true once the account exists; false adds the creation frame
-	MaxFee      *big.Int
+	Deployed    bool     // true once the account exists; false adds the creation frame
+	MaxFee      *big.Int // total transaction fee budget encoded as max_fee
 	PriorityFee *big.Int
 	AtomicCalls bool // group the SENDER calls so an EVM failure reverts their effects together
 	Calls       []Call
@@ -253,4 +253,29 @@ func Attach(p *Prepared, signature []byte) (*Signed, error) {
 	}
 	raw := Envelope(payload)
 	return &Signed{Raw: raw, Hash: Keccak256(raw)}, nil
+}
+
+// ValidateEnvelope verifies that raw is the exact signed form of p. It accepts
+// no changes outside the one signature placeholder and returns an owned copy
+// of the signature for cryptographic verification by the caller.
+func ValidateEnvelope(p *Prepared, raw []byte) (*Signed, []byte, error) {
+	if p == nil || len(raw) < 2 || raw[0] != TxType {
+		return nil, nil, fmt.Errorf("%w: signed envelope type", ErrInput)
+	}
+	payload, err := Decode(raw[1:])
+	if err != nil || len(payload.List) != 8 || len(payload.List[5].List) != 1 || len(payload.List[5].List[0].List) != 4 {
+		return nil, nil, fmt.Errorf("%w: signed envelope encoding", ErrInput)
+	}
+	signature := payload.List[5].List[0].List[3]
+	if signature.List != nil || len(signature.Bytes) != SignatureSize {
+		return nil, nil, fmt.Errorf("%w: signed envelope witness", ErrSignature)
+	}
+	signed, err := Attach(p, signature.Bytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !bytes.Equal(raw, signed.Raw) {
+		return nil, nil, ErrChanged
+	}
+	return signed, bytes.Clone(signature.Bytes), nil
 }

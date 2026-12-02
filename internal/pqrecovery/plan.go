@@ -53,11 +53,33 @@ type Transfer struct {
 
 // PreparedPlan contains the canonical frame preparation and validated public
 // values. PreparePlan performs every semantic rejection before authority state
-// is opened or a recovery index can be reserved.
+// is opened or a recovery index can be reserved. Action is an owned,
+// qualification-safe projection of the approved transfer plan.
 type PreparedPlan struct {
 	Frame     *prawnsframe.Prepared
 	PublicKey [32]byte
 	Sender    prawnsframe.Address
+	Action    ApprovedAction
+}
+
+// ApprovedAction exposes only values that have passed PreparePlan validation.
+type ApprovedAction struct {
+	ChainID             uint64
+	Factory             prawnsframe.Address
+	Implementation      prawnsframe.Address
+	Deployed            bool
+	MaxFee              *big.Int // signed max_fee total transaction fee budget
+	ApprovedDestination prawnsframe.Address
+	Transfers           []ApprovedTransfer
+}
+
+// ApprovedTransfer is one validated transfer used by the qualification harness.
+type ApprovedTransfer struct {
+	Asset       string
+	Token       prawnsframe.Address
+	Destination prawnsframe.Address
+	Amount      *big.Int
+	Gas         uint64
 }
 
 // ParsePlan rejects unknown fields and trailing values before validating and
@@ -158,6 +180,11 @@ func PreparePlan(plan Plan) (*PreparedPlan, error) {
 	}
 
 	calls := make([]prawnsframe.Call, 0, len(plan.Transfers))
+	action := ApprovedAction{
+		ChainID: chainID, Factory: factory, Implementation: implementation,
+		Deployed: plan.Deployed, MaxFee: new(big.Int).Set(maxFee), ApprovedDestination: approved,
+		Transfers: make([]ApprovedTransfer, 0, len(plan.Transfers)),
+	}
 	for i, transfer := range plan.Transfers {
 		destination, err := exactAddress(fmt.Sprintf("transfers[%d].destination", i), transfer.Destination)
 		if err != nil {
@@ -175,6 +202,10 @@ func PreparePlan(plan Plan) (*PreparedPlan, error) {
 			return nil, fmt.Errorf("transfers[%d].gas must be between %d and %d", i, prawnsframe.MinCallGas, prawnsframe.MaxCallGas)
 		}
 		call := prawnsframe.Call{To: destination, Value: amount, Gas: gas}
+		approvedTransfer := ApprovedTransfer{
+			Asset: transfer.Asset, Destination: destination,
+			Amount: new(big.Int).Set(amount), Gas: gas,
+		}
 		switch transfer.Asset {
 		case AssetNative:
 			if len(transfer.Token) != 0 || transfer.TokenSemantics != "" {
@@ -191,10 +222,12 @@ func PreparePlan(plan Plan) (*PreparedPlan, error) {
 			call.To = token
 			call.Value = new(big.Int)
 			call.Data = erc20TransferData(destination, amount)
+			approvedTransfer.Token = token
 		default:
 			return nil, fmt.Errorf("transfers[%d]: unsupported asset %q", i, transfer.Asset)
 		}
 		calls = append(calls, call)
+		action.Transfers = append(action.Transfers, approvedTransfer)
 	}
 
 	tx := prawnsframe.Transaction{
@@ -214,5 +247,5 @@ func PreparePlan(plan Plan) (*PreparedPlan, error) {
 	if prepared.Sender != recovered {
 		return nil, fmt.Errorf("recoveredFrameAccount does not match the account derived from factory, implementation and publicKey")
 	}
-	return &PreparedPlan{Frame: prepared, PublicKey: publicKey, Sender: recovered}, nil
+	return &PreparedPlan{Frame: prepared, PublicKey: publicKey, Sender: recovered, Action: action}, nil
 }
