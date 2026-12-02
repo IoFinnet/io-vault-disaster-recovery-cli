@@ -7,6 +7,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
@@ -39,13 +40,17 @@ func main() {
 	}
 	defer srv.Stop()
 
+	var appCtx context.Context
 	err = wails.Run(&options.App{
 		Title:  "io.finnet Key Recovery Tool",
 		Width:  1280,
 		Height: 860,
 		AssetServer: &assetserver.Options{
-			Handler: logRequests(srv.DesktopHandler()),
+			Handler: selftestReport(&appCtx, logRequests(srv.DesktopHandler())),
 		},
+		Bind:       []interface{}{&Bridge{api: srv.DesktopHandler()}},
+		OnStartup:  func(ctx context.Context) { appCtx = ctx },
+		OnDomReady: selftestOnDomReady,
 	})
 	if err != nil {
 		log.Fatalf("wails: %v", err)

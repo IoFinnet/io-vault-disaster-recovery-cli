@@ -145,7 +145,30 @@
         toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
     }
 
+    // BONY-3613 spike: inside the Wails desktop shell, send the form over the native bridge, because
+    // Wails v2 cannot carry multipart bodies through its asset server on Linux or macOS
+    // (wailsapp/wails#6068).
+    async function postViaBridge(url, formData) {
+        const files = [], fields = {};
+        for (const [key, value] of formData.entries()) {
+            if (value instanceof File) {
+                const bytes = new Uint8Array(await value.arrayBuffer());
+                let bin = '';
+                for (let i = 0; i < bytes.length; i += 0x8000) { bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); }
+                files.push({ field: key, name: value.name, data: btoa(bin) });
+            } else {
+                fields[key] = value;
+            }
+        }
+        const res = await window.go.main.Bridge.Call(url, files, fields);
+        if (res.status < 200 || res.status >= 300) {
+            throw new Error(res.body.trim() || ('Request failed with status ' + res.status));
+        }
+        return JSON.parse(res.body);
+    }
+
     async function postForm(url, formData) {
+        if (window.go && window.go.main && window.go.main.Bridge) { return postViaBridge(url, formData); }
         const res = await fetch(url, { method: 'POST', body: formData, credentials: 'same-origin' });
         if (!res.ok) {
             const text = (await res.text()).trim();
