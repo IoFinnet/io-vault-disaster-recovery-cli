@@ -124,8 +124,9 @@ func NewServer(config ServerConfig) (*Server, error) {
 	}, nil
 }
 
-// Start starts the http server
-func (s *Server) Start() (string, error) {
+// Routes returns the UI and API routes without listening on any port, so a desktop shell can serve
+// them in-process.
+func (s *Server) Routes() http.Handler {
 	// Create a new mux for our server
 	mux := http.NewServeMux()
 
@@ -184,6 +185,19 @@ func (s *Server) Start() (string, error) {
 	mux.HandleFunc("POST /api/network-status", s.handleNetworkStatus)
 
 	// No validation endpoints needed
+
+	return mux
+}
+
+// DesktopHandler serves the UI and API in-process with the same security headers as the browser UI.
+// No origin check: the desktop webview only loads its own packaged origin.
+func (s *Server) DesktopHandler() http.Handler {
+	return securityHeaders(s.Routes())
+}
+
+// Start starts the http server
+func (s *Server) Start() (string, error) {
+	mux := s.Routes()
 
 	// Find an available port
 	port := s.config.Port
