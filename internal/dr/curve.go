@@ -8,13 +8,11 @@ import (
 	"crypto/elliptic"
 	"fmt"
 
-	"github.com/iofinnet/tss-lib/v3/tss"
+	"github.com/iofinnet/tss-lib/v4/tss"
 )
 
-// ResolveCurve maps a tss-lib/v4 curve name (from a decrypted ECPoint's "Curve" field) to the
-// matching curve from the legacy tss-lib fork this CLI already reconstructs with. Both libraries
-// wrap the same underlying packages (btcec secp256k1, dcrd edwards), so coordinates decoded from
-// v4's JSON plug directly into the existing vss.Shares.ReConstruct(curve) call.
+// ResolveCurve maps a tss-lib/v4 curve name from a decrypted ECPoint to the matching curve used
+// by vss.Shares.ReConstruct.
 func ResolveCurve(name string) (elliptic.Curve, error) {
 	switch name {
 	case "secp256k1":

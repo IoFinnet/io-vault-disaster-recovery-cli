@@ -7,13 +7,13 @@ package dr
 import (
 	"fmt"
 
-	"github.com/iofinnet/tss-lib/v3/crypto"
-	ecdsa_keygen "github.com/iofinnet/tss-lib/v3/tss/ecdsa/keygen"
-	eddsa_keygen "github.com/iofinnet/tss-lib/v3/tss/schnorr/keygen"
+	"github.com/iofinnet/tss-lib/v4/crypto"
+	ecdsa_keygen "github.com/iofinnet/tss-lib/v4/tss/ecdsa/keygen"
+	eddsa_keygen "github.com/iofinnet/tss-lib/v4/tss/schnorr/keygen"
 )
 
-// ToECDSASaveData converts decrypted .dr ECDSA shares into the legacy tss-lib LocalPartySaveData
-// type this CLI's existing Shamir/Feldman VSS reconstruction path already operates on.
+// ToECDSASaveData converts decrypted .dr ECDSA shares into tss-lib LocalPartySaveData
+// used by this CLI's Shamir/Feldman VSS reconstruction path.
 func (s *ECDSASharesAndVaultId) ToECDSASaveData() ([]*ecdsa_keygen.LocalPartySaveData, error) {
 	out := make([]*ecdsa_keygen.LocalPartySaveData, 0, len(s.Data))
 	for _, share := range s.Data {
@@ -29,8 +29,8 @@ func (s *ECDSASharesAndVaultId) ToECDSASaveData() ([]*ecdsa_keygen.LocalPartySav
 	return out, nil
 }
 
-// ToEdDSASaveData converts decrypted .dr EdDSA shares into the legacy tss-lib LocalPartySaveData
-// type this CLI's existing Shamir/Feldman VSS reconstruction path already operates on.
+// ToEdDSASaveData converts decrypted .dr EdDSA shares into tss-lib LocalPartySaveData
+// used by this CLI's Shamir/Feldman VSS reconstruction path.
 func (s *EdDSASharesAndVaultId) ToEdDSASaveData() ([]*eddsa_keygen.LocalPartySaveData, error) {
 	out := make([]*eddsa_keygen.LocalPartySaveData, 0, len(s.Data))
 	for _, share := range s.Data {

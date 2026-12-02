@@ -26,13 +26,35 @@ You may be required to run another script located in the [scripts](./scripts) ar
 > - Balance checking can be done using only public addresses
 > - Two-step transaction process allows you to disconnect from the internet before executing transactions
 
-## Build from Source
+## Build from Source (authorized contributors)
 
-You can build the code from source. Clone the repo, and make sure the latest [Go](http://go.dev) is installed.
+> [!IMPORTANT]
+> Source builds and tests depend on the private Go module
+> `github.com/iofinnet/tss-lib/v4`. No public v4 mirror exists. Building or
+> testing this repository therefore requires authorized read access to
+> `IoFinnet/tss-lib`; cloning this public repository alone is not sufficient.
+> Public users without that access can use the
+> [released prebuilt binaries](#download-a-binary).
 
-Compile from source:
+Authorized contributors must configure GitHub authentication for an account that
+can read `IoFinnet/tss-lib`, install the latest [Go](https://go.dev), and mark the
+module as private before downloading dependencies:
+
+```bash
+export GOPRIVATE=github.com/iofinnet/tss-lib
+go mod download
+```
+
+Compile all supported binaries:
+
 ```bash
 make
+```
+
+Run the source test suite:
+
+```bash
+make test
 ```
 
 Compile individually for Windows, Mac (Apple Silicon), Linux (x86-64 or ARM64), or FreeBSD (x86-64 or ARM64):
@@ -48,6 +70,35 @@ make build-freebsd        # builds both FreeBSD variants
 ```
 
 The resulting executable(s) will be in the `bin/` folder. Windows may display a security warning when running the executable.
+
+### CI authentication for the private module
+
+Maintainers must configure an Actions secret named `TSS_LIB_READ_TOKEN`. Its
+value must be a dedicated fine-grained GitHub token with access limited to the
+single `IoFinnet/tss-lib` repository and repository permission **Contents:
+read**. No write permission or access to other repositories is required.
+
+The workflows pass this secret to a repository-local action. That action sets
+`GOPRIVATE` only for the module download, provides the credential through an
+ephemeral helper scoped to the exact `IoFinnet/tss-lib` HTTPS path, and removes
+the helper afterward. It does not persist the credential in Git configuration.
+An empty or unavailable token causes the action to stop before downloading any
+modules, so CI jobs that need the private module fail closed.
+
+Caching is deliberately disabled on every `actions/setup-go` step because its
+built-in cache includes `GOMODCACHE`. Maintainers must purge all existing Go
+Actions caches created before this change; disabling caching does not delete old
+entries, which may still contain private `tss-lib/v4` source. Do not add another
+cache action that saves or restores `GOMODCACHE`. GitHub allows fork pull-request
+runs to restore caches from the base branch, so those runs must not receive the
+private source through a cache when GitHub correctly withholds the read token.
+
+For ordinary pull requests whose head branch is in this repository, GitHub makes
+the configured secret available and the module-dependent checks can run. GitHub
+does not provide Actions secrets to pull requests from forks, so those checks
+fail closed at the private-module download. The workflows intentionally keep the
+`pull_request` trigger and do not use `pull_request_target`, which would risk
+exposing the read token to untrusted pull-request code.
 
 ## Download a Binary
 
