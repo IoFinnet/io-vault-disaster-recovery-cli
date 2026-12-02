@@ -25,20 +25,31 @@ run() { # <name> <exe> [VAR=value ...]
   kill $w 2>/dev/null
   echo "exit=$rc" >> "$OUT/$name.log"
   echo "RESULT $name: $(grep -m1 -oE 'network isolation verified|refusing to start: .*|SPIKE BASELINE' "$OUT/$name.log")"
-  echo "RESULT $name report: $(grep -m1 -oE 'selftest report: .*' "$OUT/$name.log" | grep -oE '"(success|externalFetch|disallowedPath)":("([^"\\]|\\.)*"|[a-z]+)' | tr '\n' ' ')"
+  echo "RESULT $name report: $(grep -m1 -oE 'selftest report: .*' "$OUT/$name.log" | grep -oE '"(success|externalFetch|disallowedPath|status|sharesCounted|threshold|error)":("([^"\\]|\\.)*"|[a-z]+)' | tr '\n' ' ')"
   echo "RESULT $name $(tail -1 "$OUT/$name.log")"
 }
 
 run 1-baseline-unsandboxed "$BIN" DR_SPIKE_BASELINE=1 DR_SPIKE_NO_CSP=1 DR_SPIKE_SELFTEST="$PLANDIR/plan.json"
 run 2-control-unsandboxed-must-refuse "$BIN"
-run 3-sandboxed "$SANDBOXED" DR_SPIKE_NO_CSP=1 DR_SPIKE_SELFTEST="$APP/Contents/Resources/plan.json"
+run 3-sandboxed-direct-exec "$SANDBOXED" DR_SPIKE_NO_CSP=1 DR_SPIKE_SELFTEST="$APP/Contents/Resources/plan.json"
 
-# Listeners while the sandboxed app idles, including WebKit's XPC helpers (launched by launchd).
-"$SANDBOXED" > "$OUT/4-idle.log" 2>&1 &
-P=$!
+# The same bundle launched through LaunchServices, as a user double-clicking it would.
+open -n -W --env DR_SPIKE_NO_CSP=1 --env DR_SPIKE_SELFTEST="$APP/Contents/Resources/plan.json" \
+  --stdout "$OUT/3b-sandboxed-open.log" --stderr "$OUT/3b-sandboxed-open.log" "$APP" &
+OPEN=$!
+( sleep 150; pkill -f "$APP/Contents/MacOS/dr-desktop" ) & W=$!
+wait $OPEN; kill $W 2>/dev/null
+echo "RESULT 3b-sandboxed-open: $(grep -m1 -oE 'network isolation verified|refusing to start: .*' "$OUT/3b-sandboxed-open.log")"
+echo "RESULT 3b-sandboxed-open report: $(grep -m1 -oE 'selftest report: .*' "$OUT/3b-sandboxed-open.log" | grep -oE '"(success|externalFetch|disallowedPath|status|sharesCounted|threshold|error)":("([^"\\]|\\.)*"|[a-z]+)' | tr '\n' ' ')"
+
+# Listeners while the sandboxed app idles (launched via LaunchServices), including WebKit's XPC
+# helpers, which launchd starts outside our process tree.
+open -n --stderr "$OUT/4-idle.log" "$APP"
 sleep 20
+P=$(pgrep -f "$APP/Contents/MacOS/dr-desktop" | head -1)
+echo "RESULT idle app pid: ${P:-none (app exited, see 4-idle.log: $(tail -1 "$OUT/4-idle.log"))}"
 for pid in $P $(pgrep -f 'com.apple.WebKit' || true); do
   echo "RESULT proc $pid $(ps -o comm= -p $pid | xargs basename 2>/dev/null) inet_sockets=$(lsof -nP -a -p $pid -i 2>/dev/null | tail -n +2 | wc -l | tr -d ' ')"
 done
-lsof -nP -a -p $P -i 2>/dev/null | tee "$OUT/4-lsof.txt"
-kill $P 2>/dev/null; wait $P 2>/dev/null
+[ -n "$P" ] && lsof -nP -a -p $P -i 2>/dev/null | tee "$OUT/4-lsof.txt"
+[ -n "$P" ] && kill $P

@@ -1,6 +1,6 @@
-# BONY-3613 spike: build the Wails desktop shell on each target OS, run the selftest with and
-# without OS-level network isolation, and record listeners. Evidence for the runtime ADR.
-# Spike only: runs on the spike branch, never on master or releases.
+# BONY-3613 spike: build both desktop prototypes (Wails and Fyne) on each target OS, run the
+# selftest with and without OS-level network isolation, and record listeners. Evidence for the
+# runtime ADR. Spike only: runs on the spike branch, never on master or releases.
 name: Spike desktop runtime
 on:
   push:
@@ -13,8 +13,18 @@ permissions:
 
 jobs:
   linux:
-    name: Linux amd64 (Ubuntu 24.04)
+    name: Linux amd64 (Ubuntu 24.04) · ${{ matrix.app }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: wails
+            dir: cmd/dr-desktop
+            tags: desktop,production,webkit2_41
+          - app: fyne
+            dir: cmd/dr-desktop-fyne
+            tags: ""
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
@@ -23,67 +33,88 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: cmd/dr-desktop/go.mod
-      - name: Install WebKitGTK and Xvfb
-        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev xvfb
+          go-version-file: ${{ matrix.dir }}/go.mod
+      - name: Install GUI build dependencies and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgtk-3-dev libwebkit2gtk-4.1-dev \
+            libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev
       - name: Build (spike) and check the release build has no spike switches
         run: |
-          go build -C cmd/dr-desktop -tags desktop,production,webkit2_41,spike -ldflags "-s -w" -o ../../dr-desktop .
-          go build -C cmd/dr-desktop -tags desktop,production,webkit2_41 -ldflags "-s -w" -o ../../dr-desktop-release .
-          ! strings dr-desktop-release | grep -q DR_SPIKE
+          go build -C ${{ matrix.dir }} -tags "${{ matrix.tags }},spike" -ldflags "-s -w" -o "$PWD/app" .
+          go build -C ${{ matrix.dir }} -tags "${{ matrix.tags }}" -ldflags "-s -w" -o "$PWD/app-release" .
+          ! strings app-release | grep -q DR_SPIKE
       - name: Run spike checks
         run: |
           python3 -I spike/desktop/make-plan.py . plan
           mkdir -p out
-          spike/desktop/run-linux.sh ./dr-desktop plan/plan.json out | tee out/results.txt
-          { echo "### Linux"; echo '```'; ls -l dr-desktop; grep '^RESULT' out/results.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          spike/desktop/run-linux.sh ./app plan/plan.json out | tee out/results.txt
+          { echo "### Linux · ${{ matrix.app }}"; echo '```'; ls -l app; grep '^RESULT' out/results.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: spike-linux
+          name: spike-linux-${{ matrix.app }}
           path: out/
 
   macos:
-    name: macOS ${{ matrix.arch }}
+    name: macOS ${{ matrix.arch }} · ${{ matrix.app }}
     strategy:
       fail-fast: false
       matrix:
+        runner: [macos-15, macos-15-intel]
+        app: [wails, fyne]
         include:
           - runner: macos-15
             arch: arm64
           - runner: macos-15-intel
             arch: amd64
+          - app: wails
+            dir: cmd/dr-desktop
+            tags: desktop,production
+          - app: fyne
+            dir: cmd/dr-desktop-fyne
+            tags: ""
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: cmd/dr-desktop/go.mod
+          go-version-file: ${{ matrix.dir }}/go.mod
       - name: Build (spike) and check the release build has no spike switches
         env:
           CGO_ENABLED: "1"
           CGO_LDFLAGS: -framework UniformTypeIdentifiers -mmacosx-version-min=11.0
         run: |
-          go build -C cmd/dr-desktop -tags desktop,production,spike -ldflags "-s -w" -o ../../dr-desktop .
-          go build -C cmd/dr-desktop -tags desktop,production -ldflags "-s -w" -o ../../dr-desktop-release .
-          ! strings dr-desktop-release | grep -q DR_SPIKE
+          go build -C ${{ matrix.dir }} -tags "${{ matrix.tags }},spike" -ldflags "-s -w" -o "$PWD/app" .
+          go build -C ${{ matrix.dir }} -tags "${{ matrix.tags }}" -ldflags "-s -w" -o "$PWD/app-release" .
+          ! strings app-release | grep -q DR_SPIKE
       - name: Run spike checks
         run: |
           python3 -I spike/desktop/make-plan.py . plan
           mkdir -p out
-          spike/desktop/run-macos.sh ./dr-desktop plan out | tee out/results.txt
-          { echo "### macOS ${{ matrix.arch }} ($(sw_vers -productVersion))"; echo '```'; ls -l dr-desktop; grep '^RESULT' out/results.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          spike/desktop/run-macos.sh ./app plan out | tee out/results.txt
+          { echo "### macOS ${{ matrix.arch }} ($(sw_vers -productVersion)) · ${{ matrix.app }}"; echo '```'; ls -l app; grep '^RESULT' out/results.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: spike-macos-${{ matrix.arch }}
+          name: spike-macos-${{ matrix.arch }}-${{ matrix.app }}
           path: |
             out/*.log
             out/*.txt
 
   windows:
-    name: Windows amd64
+    name: Windows amd64 · ${{ matrix.app }}
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: wails
+            dir: cmd/dr-desktop
+            tags: desktop,production
+          - app: fyne
+            dir: cmd/dr-desktop-fyne
+            tags: ""
     defaults:
       run:
         shell: pwsh
@@ -91,24 +122,24 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: cmd/dr-desktop/go.mod
+          go-version-file: ${{ matrix.dir }}/go.mod
       - name: Build (spike) and check the release build has no spike switches
         run: |
-          go build -C cmd/dr-desktop -tags desktop,production,spike -ldflags "-s -w" -o ../../dr-desktop.exe .
-          go build -C cmd/dr-desktop -tags desktop,production -ldflags "-s -w" -o ../../dr-desktop-release.exe .
-          if (Select-String -Path dr-desktop-release.exe -Pattern DR_SPIKE -SimpleMatch -Quiet) { throw 'release build contains spike switches' }
+          go build -C ${{ matrix.dir }} -tags "${{ matrix.tags }},spike" -ldflags "-s -w" -o "$PWD/app.exe" .
+          go build -C ${{ matrix.dir }} -tags "${{ matrix.tags }}" -ldflags "-s -w" -o "$PWD/app-release.exe" .
+          if (Select-String -Path app-release.exe -Pattern DR_SPIKE -SimpleMatch -Quiet) { throw 'release build contains spike switches' }
       - name: Run spike checks
         run: |
           python -I spike/desktop/make-plan.py . plan
           New-Item -ItemType Directory -Force -Path out | Out-Null
-          ./spike/desktop/run-windows.ps1 -Exe ./dr-desktop.exe -PlanDir plan -Out out | Tee-Object out/results.txt
+          ./spike/desktop/run-windows.ps1 -Exe ./app.exe -PlanDir plan -Out out | Tee-Object out/results.txt
           $wv = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue).pv
-          "### Windows (WebView2 $wv)`n``````" | Out-File -Append $env:GITHUB_STEP_SUMMARY
-          (Get-Item ./dr-desktop.exe).Length | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          "### Windows · ${{ matrix.app }} (WebView2 $wv)`n``````" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          (Get-Item ./app.exe).Length | Out-File -Append $env:GITHUB_STEP_SUMMARY
           Select-String '^RESULT' out/results.txt | ForEach-Object { $_.Line } | Out-File -Append $env:GITHUB_STEP_SUMMARY
           '```' | Out-File -Append $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: spike-windows
+          name: spike-windows-${{ matrix.app }}
           path: out/

@@ -13,6 +13,7 @@ import (
 	"log"
 	"os"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/netjail"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/web"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -22,10 +23,10 @@ import (
 func main() {
 	if !spikeSkipIsolation() {
 		// Re-launches this binary inside the jail and exits with its status; returns only inside it.
-		enterNetworkJail()
+		netjail.Enter()
 
 		// Fail closed: no window, so no way to type a secret, unless the network is provably gone.
-		if err := verifyNoNetwork(); err != nil {
+		if err := netjail.Verify(); err != nil {
 			log.Printf("network isolation check failed, refusing to start: %v", err)
 			os.Exit(3)
 		}

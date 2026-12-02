@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Full license text available in LICENSE file in repository root.
 
-package main
+package netjail
 
 import (
 	"errors"
@@ -15,20 +15,14 @@ import (
 )
 
 // jailEnv marks the re-launched child. Spike only: a release build must not trust an environment
-// variable to decide it is jailed; verifyNoNetwork is what actually gates secret entry.
+// variable to decide it is jailed; Verify is what actually gates secret entry.
 const jailEnv = "DR_DESKTOP_NETJAIL"
 
-func init() {
-	// WebKitGTK's DMA-BUF renderer hangs webview creation on some GPU drivers (seen with nouveau),
-	// and the jail drops access to /dev/dri anyway, so render without it.
-	os.Setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
-}
-
-// enterNetworkJail re-executes this binary in a new user and network namespace. The new namespace
+// Enter re-executes this binary in a new user and network namespace. The new namespace
 // has only an unconfigured loopback, and every process the child starts (WebKitGTK's web and
 // network processes included) inherits it. No root is needed where unprivileged user namespaces
 // are allowed.
-func enterNetworkJail() {
+func Enter() {
 	if os.Getenv(jailEnv) == "1" {
 		return
 	}
@@ -59,9 +53,9 @@ func enterNetworkJail() {
 	os.Exit(0)
 }
 
-// verifyNoNetwork checks, from inside the jail, that no interface other than loopback exists and
+// Verify checks, from inside the jail, that no interface other than loopback exists and
 // that TCP, UDP and DNS to the outside all fail.
-func verifyNoNetwork() error {
+func Verify() error {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return fmt.Errorf("list interfaces: %w", err)

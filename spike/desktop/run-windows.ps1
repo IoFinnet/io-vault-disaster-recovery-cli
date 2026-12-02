@@ -16,7 +16,7 @@ function Run-App([string]$Name, [hashtable]$Env, [int]$Timeout = 150) {
   Start-Sleep 1
   $text = Get-Content $log -Raw
   $status = [regex]::Match($text, 'network isolation verified|refusing to start: .*|SPIKE BASELINE').Value
-  $report = [regex]::Matches(([regex]::Match($text, 'selftest report: .*').Value), '"(success|externalFetch|disallowedPath)":("[^"]*"|[a-z]+)') | ForEach-Object { $_.Value }
+  $report = [regex]::Matches(([regex]::Match($text, 'selftest report: .*').Value), '"(success|externalFetch|disallowedPath|status|sharesCounted|threshold|error)":("[^"]*"|[a-z]+)') | ForEach-Object { $_.Value }
   "RESULT ${Name}: $status"
   "RESULT $Name report: $($report -join ' ')"
   "RESULT $Name exit=$code"

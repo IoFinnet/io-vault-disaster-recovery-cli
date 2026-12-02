@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Full license text available in LICENSE file in repository root.
 
-package main
+package netjail
 
 import (
 	"context"
@@ -32,16 +32,14 @@ func probeNetwork(dnsMustFail bool) error {
 		log.Printf("probe %s %s: %v", p.network, p.addr, errText(err))
 	}
 
-	// A UDP "connect" only needs a route; the write is what a firewall rule refuses.
-	c, err := net.Dial("udp4", "8.8.8.8:53")
+	// UDP has no handshake: a firewall drops a blocked datagram silently and the send still
+	// succeeds (seen on Windows). So send a real DNS query and count it as a leak only if an
+	// answer comes back.
+	err := udpRoundTrip("8.8.8.8:53")
 	if err == nil {
-		_, err = c.Write([]byte{0})
-		c.Close()
-		if err == nil {
-			leaks = append(leaks, "udp4")
-		}
+		leaks = append(leaks, "udp4")
 	}
-	log.Printf("probe udp4 8.8.8.8:53: %v", errText(err))
+	log.Printf("probe udp4 8.8.8.8:53 (DNS query, needs a reply): %v", errText(err))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -62,4 +60,32 @@ func errText(err error) string {
 		return "SUCCEEDED"
 	}
 	return "blocked (" + err.Error() + ")"
+}
+
+// dnsQueryExampleCom is a standard DNS query for example.com, type A.
+var dnsQueryExampleCom = []byte{
+	0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0x00, 0x01, 0x00, 0x01,
+}
+
+// udpRoundTrip sends a DNS query to addr and returns nil only if a reply arrives.
+func udpRoundTrip(addr string) error {
+	c, err := net.Dial("udp4", addr)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if _, err := c.Write(dnsQueryExampleCom); err != nil {
+		return err
+	}
+	c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	buf := make([]byte, 512)
+	n, err := c.Read(buf)
+	if err != nil {
+		return err
+	}
+	if n < 2 || buf[0] != 0x12 || buf[1] != 0x34 {
+		return fmt.Errorf("unexpected reply")
+	}
+	return nil
 }
