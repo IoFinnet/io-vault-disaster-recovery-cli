@@ -73,6 +73,7 @@ type RecoveryResult struct {
 	ExportedKsFile   string            `json:"exportedKsFile,omitempty"`
 	HDAddresses      []HDAddressResult `json:"hdAddresses,omitempty"`
 	HDError          string            `json:"hdError,omitempty"`
+	Warnings         []string          `json:"warnings,omitempty"`
 }
 
 // Server represents the http server for the disaster recovery tool
@@ -278,7 +279,7 @@ func (s *Server) handleListVaults(w http.ResponseWriter, r *http.Request) {
 	defer clearKeys(privateKeysPEM)
 
 	// Run the tool to get vault information
-	_, _, _, vaultsFormInfo, _, err := runTool(vaultsDataFiles, "", 0, false, "", 0, "", "", privateKeysPEM)
+	_, _, _, vaultsFormInfo, _, _, err := runTool(vaultsDataFiles, "", 0, false, "", 0, "", "", privateKeysPEM)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to retrieve vault information: %v", err), http.StatusInternalServerError)
 		return
@@ -363,7 +364,8 @@ func (s *Server) handleRecovery(w http.ResponseWriter, r *http.Request) {
 
 	// Run the recovery tool
 	result := RecoveryResult{}
-	address, ecSK, edSK, _, exportedKsFile, err := runTool(vaultsDataFiles, vaultID, nonceOverride, nonceOverrideSet, requestIDOverride, quorumOverride, exportFile, passwordForKS, privateKeysPEM)
+	address, ecSK, edSK, _, exportedKsFile, warnings, err := runTool(vaultsDataFiles, vaultID, nonceOverride, nonceOverrideSet, requestIDOverride, quorumOverride, exportFile, passwordForKS, privateKeysPEM)
+	result.Warnings = warnings
 
 	if err != nil {
 		result.Success = false
