@@ -25,7 +25,7 @@ import (
 )
 
 func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride int, nonceOverrideSet bool, requestIDOverride string, quorumOverride int, exportKSFile, passwordForKS string, privateKeysPEM [][]byte) (
-	address string, ecdsaSK, eddsaSK []byte, orderedVaults []ui.VaultPickerItem, exportedKsFile *string, welp error) {
+	address string, ecdsaSK, eddsaSK []byte, orderedVaults []ui.VaultPickerItem, exportedKsFile *string, warnings []string, welp error) {
 
 	opts := recoverypipeline.Options{
 		PrivateKeysPEM:    privateKeysPEM,
@@ -62,8 +62,11 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 
 	justListingVaults := vaultID == ""
 	if justListingVaults {
-		return "", nil, nil, orderedVaults, nil, nil
+		return "", nil, nil, orderedVaults, nil, nil, nil
 	}
+	// Returned with the result or the error below, so the page can say why a vault is short on
+	// shares or was recovered from an older reshare.
+	warnings = warningLines(res.Warnings)
 
 	clearVaults := res.Vaults
 	vaultAllSharesECDSA, vaultAllSharesEDDSA := res.SharesECDSA, res.SharesEdDSA
@@ -99,8 +102,7 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 	vssSharesECDSA := make(vss.Shares, len(vaultAllSharesECDSA[vaultID]))
 	vssSharesEDDSA := make(vss.Shares, len(vaultAllSharesEDDSA[vaultID]))
 	if len(vaultAllSharesECDSA[vaultID]) < tPlus1 {
-		welp = fmt.Errorf("⚠ not enough shares to recover the key for vault %s (need %d, have %d)%s",
-			vaultID, tPlus1, len(vaultAllSharesECDSA[vaultID]), duplicateShareNote(res.Warnings, vaultID))
+		welp = fmt.Errorf("⚠ not enough shares to recover the key for vault %s (need %d, have %d)", vaultID, tPlus1, len(vaultAllSharesECDSA[vaultID]))
 		return
 	}
 	var share0ECDSAPubKey, share0EDDSAPubKey *crypto.ECPoint
@@ -204,7 +206,7 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 		exportedKsFile = &exportKSFile
 		fmt.Println(ui.PlainTextf("\nWrote a MetaMask wallet v3 (for ECDSA key only) to: %s.\n", exportKSFile))
 	}
-	return address, ecdsaSK, eddsaSK, orderedVaults, exportedKsFile, nil
+	return address, ecdsaSK, eddsaSK, orderedVaults, exportedKsFile, warnings, nil
 }
 
 // getTSSPubKeyForEthereum derives an Ethereum address from public key coordinates
@@ -235,15 +237,25 @@ func getTSSPubKeyForEthereum(x, y *big.Int) (*secp256k1.PublicKey, string, error
 	return pubKey, addr, nil
 }
 
-// duplicateShareNote explains a share count cut short by duplicate inputs. The browser UI shows
-// no pipeline warnings, so without it the user sees fewer shares than files and no reason why.
-func duplicateShareNote(warnings []recoverypipeline.Warning, vaultID string) string {
+// warningLines renders the warnings a recovery operator must not miss, as chosen by
+// recoverypipeline.Warning.Reported. A source is reduced to its base name so no server-side
+// path reaches the page; the page sets each line as text, so archive entry names stay inert.
+func warningLines(warnings []recoverypipeline.Warning) []string {
+	var lines []string
 	for _, w := range warnings {
-		if w.Code == recoverypipeline.WarningDuplicateShare && w.VaultID == vaultID {
-			return "; " + w.Message
+		if !w.Reported() {
+			continue
 		}
+		body := w.Message
+		if w.SourceID != "" {
+			body = fmt.Sprintf("%s: %s", filepath.Base(w.SourceID), body)
+		}
+		if w.VaultID != "" {
+			body = fmt.Sprintf("%s (vault %s)", body, w.VaultID)
+		}
+		lines = append(lines, body)
 	}
-	return ""
+	return lines
 }
 
 // leftPadTo32Bytes pads the byte representation of a big.Int to 32 bytes with leading zeros.

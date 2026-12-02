@@ -41,6 +41,21 @@ type Warning struct {
 	SourceID  string
 }
 
+// Reported reports whether a recovery operator must see this warning: input files that were
+// dropped or set aside (a vault can be absent from the list, short on shares, or recovered from
+// an older reshare because of one), shares ignored because one signer was supplied more than
+// once, and temporary-file cleanup failures. Warnings about files kept anyway — manifest
+// mismatches, byte-identical duplicate files, an unreadable manifest — do not change what can
+// be recovered and are not reported.
+func (w Warning) Reported() bool {
+	switch w.Code {
+	case WarningBundleEntryIgnored, WarningCleanupFailed, WarningDuplicateShare,
+		WarningReshareAmbiguousRoot, WarningReshareFallback:
+		return true
+	}
+	return false
+}
+
 type (
 	SavedData struct {
 		Vaults map[string]VaultEntry `json:"vaults"`

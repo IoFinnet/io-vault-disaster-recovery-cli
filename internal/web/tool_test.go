@@ -11,13 +11,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDuplicateShareNote(t *testing.T) {
+func TestWarningLines(t *testing.T) {
 	warnings := []recoverypipeline.Warning{
-		{Code: recoverypipeline.WarningReshareFallback, Message: "fell back", VaultID: "v1"},
-		{Code: recoverypipeline.WarningDuplicateShare, Message: "ignored 1 duplicate share(s)", VaultID: "v2"},
+		{Code: recoverypipeline.WarningReshareFallback, Message: "fell back to older reshare r1", VaultID: "v1"},
+		{Code: recoverypipeline.WarningDuplicateArtifact, Message: "byte-identical copy", SourceID: "/tmp/upload-1/a.json"},
+		{Code: recoverypipeline.WarningBundleEntryIgnored, Message: "entry ignored", SourceID: "/tmp/upload-2/bundle.zip"},
 	}
 
-	require.Equal(t, "; ignored 1 duplicate share(s)", duplicateShareNote(warnings, "v2"))
-	require.Empty(t, duplicateShareNote(warnings, "v1"), "other warning codes must not leak into the error")
-	require.Empty(t, duplicateShareNote(nil, "v2"))
+	require.Equal(t, []string{
+		"fell back to older reshare r1 (vault v1)",
+		"bundle.zip: entry ignored",
+	}, warningLines(warnings), "unreported codes are dropped and sources lose their server-side directory")
+	require.Empty(t, warningLines(nil))
 }

@@ -48,6 +48,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const recoveryLoading = document.getElementById('recovery-loading');
     const recoveryError = document.getElementById('recovery-error');
     const errorMessage = document.getElementById('error-message');
+    const errorWarnings = document.getElementById('error-warnings');
     const recoveryResults = document.getElementById('recovery-results');
 
     // Transaction dialogs
@@ -983,14 +984,28 @@ document.addEventListener('DOMContentLoaded', () => {
                     recoveryResults.style.display = 'block';
                 } else {
                     errorMessage.textContent = result.errorMessage;
+                    displayWarnings(errorWarnings, errorWarnings, result.warnings, 'block');
                     recoveryError.style.display = 'block';
                 }
             })
             .catch(error => {
                 recoveryLoading.style.display = 'none';
                 errorMessage.textContent = error.message;
+                displayWarnings(errorWarnings, errorWarnings, [], 'block');
                 recoveryError.style.display = 'block';
             });
+    }
+
+    // Show the recovery warnings (shares ignored as duplicates, an older reshare used, dropped
+    // input). Lines are set as text: they can carry names from an untrusted archive.
+    function displayWarnings(box, list, warnings, display) {
+        list.innerHTML = '';
+        (warnings || []).forEach(warning => {
+            const item = document.createElement('li');
+            item.textContent = warning;
+            list.appendChild(item);
+        });
+        box.style.display = list.children.length > 0 ? display : 'none';
     }
 
     // Display recovery results
@@ -998,6 +1013,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Display vault information
         document.getElementById('vault-name').textContent = selectedVaultName || 'Unknown';
         document.getElementById('vault-id').textContent = selectedVaultId || 'Unknown';
+        displayWarnings(document.getElementById('recovery-warnings'), document.getElementById('recovery-warnings-list'), result.warnings, 'flex');
         
         // Fill in all the key display elements
         document.getElementById('eth-address').textContent = result.address;

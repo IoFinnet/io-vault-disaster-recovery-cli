@@ -181,6 +181,7 @@
             <div id="recovery-error" class="error-box">
                 <h3>Recovery Failed</h3>
                 <p id="error-message">Error message will appear here</p>
+                <ul id="error-warnings" class="warning-list" style="display: none;"></ul>
                 <button id="back-from-error" class="secondary">Back to Vault Selection</button>
             </div>
 
@@ -188,6 +189,14 @@
                 <div class="vault-info">
                     <h3>Recovered Vault: <span id="vault-name"></span></h3>
                     <p>Vault ID: <span id="vault-id"></span></p>
+                </div>
+
+                <div id="recovery-warnings" class="warning-message" style="display: none;">
+                    <div class="warning-icon">⚠</div>
+                    <div class="warning-content">
+                        <h4>Recovered with warnings</h4>
+                        <ul id="recovery-warnings-list" class="warning-list"></ul>
+                    </div>
                 </div>
                 
                 <div class="result-section">
