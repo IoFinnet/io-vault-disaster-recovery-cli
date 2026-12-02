@@ -26,6 +26,17 @@ You may be required to run another script located in the [scripts](./scripts) ar
 > - Balance checking can be done using only public addresses
 > - Two-step transaction process allows you to disconnect from the internet before executing transactions
 
+## Documentation
+
+- [Customer PRAWNS recovery guide](docs/pq-e16-t07-customer-recovery.md)
+  - [Material to retain](docs/pq-e16-t07-customer-recovery.md#material-to-retain-before-an-incident)
+  - [Customer checklist](docs/pq-e16-t07-customer-recovery.md#customer-checklist)
+  - [Mandatory stops](docs/pq-e16-t07-customer-recovery.md#when-recovery-must-stop)
+  - [Troubleshooting](docs/pq-e16-t07-customer-recovery.md#troubleshooting)
+  - [Exact re-export and unknown broadcast results](docs/pq-e16-t07-customer-recovery.md#exact-re-export-and-unknown-broadcast-results)
+- [Controlled devnet-0 qualification runbook](docs/pq-e16-t06-devnet-0-runbook.md)
+- [PRAWNS frame source and provenance](internal/prawnsframe/SOURCE.md)
+
 ## Build from Source (authorized contributors)
 
 > [!IMPORTANT]
@@ -354,7 +365,14 @@ the exact `qualified-erc20` / `revert-on-failure` declaration. The operator must
 qualify that token implementation independently. A token that can return `false`
 without reverting is unsupported because a direct SENDER call cannot turn that
 return value into a frame failure; the tool rejects all other token semantics before
-reservation or signing.
+authority acquisition, reservation, or signing. Unsupported semantics is always a
+pre-reservation stop, not a fresh action.
+
+Before recovery signing, administratively fence every reachable original vault and
+signing instance from authorizing another transaction. Where an approved archive
+operation is the designated fencing control, archive each reachable instance under
+that product's runbook before signing. Retain the fencing or archival evidence; do
+not defer this control until submission or receipt review.
 
 The canonical frame encoder is vendored from `PQ-tss-lib-docs` main revision
 `1dd29047a3a69d519903d6e2999699a9d7b39871`; provenance and source digests are in
@@ -366,9 +384,13 @@ is written to `-pq-export`; the lowercase transaction hash is written to the sib
 
 An exact rerun verifies and re-exports the byte-identical envelope and hash without
 calling the signer. This is safe after a partial export or when broadcast outcome is
-unknown. Changing the nonce, fees, destination, transfer order, amount, gas, token,
-or token semantics changes `M` and consumes a fresh index. Use a fresh export path
-for a changed action; the tool refuses to overwrite different output.
+unknown. Changing a supported signed field, such as the nonce, fees, destination,
+transfer order, amount, gas, or token address, changes `M` and consumes a fresh
+index. Use a fresh approved plan and export path for a changed supported action; the
+tool refuses to overwrite different output. `tokenSemantics` has only the supported
+value `revert-on-failure`. Any other value is a pre-reservation stop, not a fresh
+action and not a reason to consume an index. Among token-transfer edits, only
+changes to supported transfer fields can form a fresh approved action.
 
 #### Required authority provider
 
@@ -408,6 +430,8 @@ allocation stops recovery.
 Operational limitations:
 
 - This mode builds the native devnet-0 frame format and does not broadcast or query a chain. Obtain chain ID, account deployment status, nonce, fees, gas, deployed factory/implementation addresses, and token qualification through an independent trusted process.
+- Immediately before submission, independently re-read the frame-account nonce and every token's resolved implementation, proxy/implementation code hashes as applicable, and version. If the nonce changed, stop, do not broadcast stale bytes, and use a fresh approved plan, export path, and recovery index if recovery remains authorized. If token identity changed, stop and independently requalify it before any submission.
+- `pqqualify` does not query nonce. For tokens, it verifies balances through `balanceOf`; it does not pin token implementations, code hashes, or versions.
 - The external authority provider, its evidence issuance, durable backend, reconciliation procedure, and deployment are required operational pieces outside this repository.
 - A stale `.lock` after process death must only be removed under the provider's reconciliation procedure. Removing it does not repair or override an anchor mismatch.
 - Keep the journal and authority available after an unknown broadcast result. Do not edit either exported file or the journal.
@@ -417,10 +441,12 @@ Operational limitations:
 The separate `pqqualify` command submits an already signed T05 envelope from a
 controlled submission host. It has no signer, recovery-share, journal, or authority
 options. It verifies the T05 plan, raw bytes, hash sidecar, and PRAWNS signature,
-then pins the client revision, chain ID, genesis, selected block, contract code,
-and account runtime before submission. Its machine-readable evidence records the
-raw transaction, receipt and per-frame statuses/logs, payer fee, and native/token
-balances before and after inclusion.
+then pins the client revision, chain ID, genesis, selected block, factory code,
+account-implementation code, and account runtime before submission. It does not
+query the frame-account nonce or pin token implementation, code, or version; its
+token RPC calls verify balances through `balanceOf`. Its machine-readable evidence
+records the raw transaction, receipt and per-frame statuses/logs, payer fee, and
+native/token balances before and after inclusion.
 
 Build it with:
 
