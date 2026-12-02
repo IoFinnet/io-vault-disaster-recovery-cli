@@ -25,7 +25,7 @@ run() { # <name> <exe> [VAR=value ...]
   kill $w 2>/dev/null
   echo "exit=$rc" >> "$OUT/$name.log"
   echo "RESULT $name: $(grep -m1 -oE 'network isolation verified|refusing to start: .*|SPIKE BASELINE' "$OUT/$name.log")"
-  echo "RESULT $name report: $(grep -m1 -oE 'selftest report: .*' "$OUT/$name.log" | grep -oE '"(success|externalFetch|disallowedPath)":("[^"]*"|[a-z]+)' | tr '\n' ' ')"
+  echo "RESULT $name report: $(grep -m1 -oE 'selftest report: .*' "$OUT/$name.log" | grep -oE '"(success|externalFetch|disallowedPath)":("([^"\\]|\\.)*"|[a-z]+)' | tr '\n' ' ')"
   echo "RESULT $name $(tail -1 "$OUT/$name.log")"
 }
 
