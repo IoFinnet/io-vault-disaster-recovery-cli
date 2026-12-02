@@ -178,10 +178,19 @@
     function kv(label, valueHtml) {
         return '<div class="kv"><span class="kv-label">' + esc(label) + '</span><span class="kv-value">' + valueHtml + '</span></div>';
     }
-    function alertBox(tone, title, bodyHtml) {
+    // extraHtml, when given, follows the body inside the alert: block content such as a list,
+    // which cannot sit inside the body's span.
+    function alertBox(tone, title, bodyHtml, extraHtml) {
         const glyph = tone === 'success' ? 'check' : (tone === 'info' ? 'info' : 'alert');
         return '<div class="alert ' + esc(tone) + '" role="' + (tone === 'danger' ? 'alert' : 'status') + '">' + icon(glyph) +
-            '<div class="alert-body"><span class="alert-title">' + esc(title) + '</span>' + (bodyHtml ? '<span>' + bodyHtml + '</span>' : '') + '</div></div>';
+            '<div class="alert-body"><span class="alert-title">' + esc(title) + '</span>' + (bodyHtml ? '<span>' + bodyHtml + '</span>' : '') +
+            (extraHtml || '') + '</div></div>';
+    }
+    // The warnings a recovery returned (shares ignored as duplicates, an older reshare used,
+    // dropped input), as a list. Each line is escaped: it can carry names from an untrusted archive.
+    function warningList(lines) {
+        if (!lines || !lines.length) { return ''; }
+        return '<ul class="alert-list">' + lines.map((line) => '<li>' + esc(line) + '</li>').join('') + '</ul>';
     }
     function card(title, subtitle, bodyHtml, extraClass) {
         return '<section class="card ' + (extraClass || '') + '">' +
@@ -246,6 +255,9 @@
         keys: [],
         mnemonics: freshKeyed(),
         error: '',
+        // The warnings a failed recovery returned, with the error they belong to. They are shown
+        // only while state.error is still that error, so a later message never carries stale lines.
+        errorNotes: null, // null, or { error, lines }
         busyText: '',
         report: null,
         reportFilter: 'all',
@@ -1309,7 +1321,8 @@
             "Anyone who sees the recovered key can move this vault's funds without approval. Continue only as part of an approved disaster recovery, on an offline device.") +
             networkSlot('recover');
         if (state.error) {
-            html += alertBox('danger', 'Recovery failed', esc(state.error));
+            const notes = state.errorNotes && state.errorNotes.error === state.error ? state.errorNotes.lines : [];
+            html += alertBox('danger', 'Recovery failed', esc(state.error), warningList(notes));
         }
 
         html += '<div class="row"><div class="col-main">';
@@ -1428,6 +1441,11 @@
         }) + alertBox('danger', 'Private keys are on this screen',
             "Keys stay hidden until you reveal them. Anyone who sees a key can move this vault's funds. When you finish, choose Clear keys and finish: the page forgets them and the files you added.") +
             networkSlot('results');
+        if (r.warnings && r.warnings.length) {
+            html += alertBox('warning', 'Recovered with warnings',
+                'Read these before you use the keys. They say which shares were ignored or which reshare was used.',
+                warningList(r.warnings));
+        }
         if (r.hdError) {
             html += alertBox('warning', 'HD address derivation failed', esc(r.hdError));
         }
@@ -1800,6 +1818,7 @@
         }
         if (!result || !result.success) {
             state.error = (result && result.errorMessage) || 'Recovery failed.';
+            state.errorNotes = { error: state.error, lines: warningLines(result) };
             go('select-vault');
             return;
         }
@@ -1822,6 +1841,7 @@
             bittensorAddress: result.bittensorAddress,
             exportedKsFile: result.exportedKsFile,
             hdError: result.hdError,
+            warnings: warningLines(result),
             hdAddresses: (result.hdAddresses || []).map((a) => ({ address: a.address, path: a.path, algorithm: a.algorithm, curve: a.curve, publicKey: a.publicKey, wif: !!a.wif })),
         };
         state.recoveredVault = {
@@ -1839,6 +1859,13 @@
         state.revealed = {};
         updateNav();
         go('recover-results');
+    }
+
+    // The warning lines of a /api/recover response, as strings. The server sends them with a
+    // result or an error; anything else in the field is ignored.
+    function warningLines(result) {
+        const lines = result && Array.isArray(result.warnings) ? result.warnings : [];
+        return lines.filter((line) => typeof line === 'string' && line);
     }
 
     function wipeSecrets() {
@@ -1869,7 +1896,7 @@
         Object.keys(state.mnemonics).forEach((k) => { state.mnemonics[k] = ''; });
         Object.assign(state, {
             sources: { mobile: false, vs: false, hd: false }, phraseIndex: 0, skipped: freshKeyed(),
-            files: [], keys: [], mnemonics: freshKeyed(), error: '', report: null, vaults: null, vaultInfo: {}, vaultSources: [], selectedVaultId: null,
+            files: [], keys: [], mnemonics: freshKeyed(), error: '', errorNotes: null, report: null, vaults: null, vaultInfo: {}, vaultSources: [], selectedVaultId: null,
             options: freshOptions(), recovered: null, recoveredVault: null, revealed: {}, chain: null, allowConnected: false,
         });
         updateNav();

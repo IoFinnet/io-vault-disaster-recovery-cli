@@ -661,7 +661,7 @@ func checkVerifyVault(vv *VerifyVault, holders []*verifyRecord, bundles []Bundle
 	vv.EdDSAShares = len(eddsaIDs)
 	if dupECDSA || dupEdDSA {
 		vv.Status = VerifyStatusConflict
-		vv.Message = duplicateShareMessage
+		vv.Message = duplicateShareVerdict
 		return true, warnings
 	}
 
@@ -783,9 +783,9 @@ func joinInts(values []int) string {
 // belowThresholdFromRecords fills in a vault whose .dr chain has no reshare with enough shares.
 // It reports the chain head, the reshare a recovery needs, from what each decrypted file said.
 //
-// Two files at the head that hold the same share are reported as a conflict first, and the result
-// is true: asking for more backups would not help while the duplicate is there. A share ID that
-// recurs at another reshare is not a duplicate, since only the head is counted.
+// A share that two files at the head both hold counts once, as it does in a recovery (dedupShares),
+// and the message says so. Copies that disagree never reach here: Prepare rejects them first. A
+// share ID that recurs at another reshare is not a duplicate, since only the head is counted.
 func belowThresholdFromRecords(vv *VerifyVault, holders []*verifyRecord) (conflict bool) {
 	vID := vv.VaultID
 	chain := make(drReshareChain)
@@ -802,7 +802,7 @@ func belowThresholdFromRecords(vv *VerifyVault, holders []*verifyRecord) (confli
 
 	ecdsaIDs := make(map[string]bool)
 	eddsaIDs := make(map[string]bool)
-	duplicate := false
+	dupECDSA, dupEdDSA := 0, 0
 	// Every distinct key the head's files state, so a disagreement is reported rather than one of
 	// the keys (and its derived addresses) being shown as the vault's.
 	var ecdsaPubs, eddsaPubs []*crypto.ECPoint
@@ -812,11 +812,15 @@ func belowThresholdFromRecords(vv *VerifyVault, holders []*verifyRecord) (confli
 			continue
 		}
 		for _, id := range rv.ecdsaIDs {
-			duplicate = duplicate || ecdsaIDs[id]
+			if ecdsaIDs[id] {
+				dupECDSA++
+			}
 			ecdsaIDs[id] = true
 		}
 		for _, id := range rv.eddsaIDs {
-			duplicate = duplicate || eddsaIDs[id]
+			if eddsaIDs[id] {
+				dupEdDSA++
+			}
 			eddsaIDs[id] = true
 		}
 		if rv.threshold > vv.Threshold {
@@ -834,11 +838,6 @@ func belowThresholdFromRecords(vv *VerifyVault, holders []*verifyRecord) (confli
 	vv.SharesCounted = len(ecdsaIDs)
 	vv.EdDSAShares = len(eddsaIDs)
 	vv.HasEdDSA = len(eddsaIDs) > 0
-	if duplicate {
-		vv.Status = VerifyStatusConflict
-		vv.Message = duplicateShareMessage
-		return true
-	}
 	ecdsaPub, ok := agreedPublicKey(ecdsaPubs)
 	if !ok {
 		vv.Status = VerifyStatusConflict
@@ -854,11 +853,25 @@ func belowThresholdFromRecords(vv *VerifyVault, holders []*verifyRecord) (confli
 	vv.ECDSAPub, vv.EdDSAPub = ecdsaPub, eddsaPub
 	vv.Status = VerifyStatusBelowThreshold
 	vv.Message = belowThresholdMessage(vv.SharesCounted, vv.EdDSAShares, vv.HasEdDSA, vv.Threshold)
+	if dup := max(dupECDSA, dupEdDSA); dup > 0 {
+		vv.Message += " " + duplicateShareNote(dup)
+	}
 	return false
 }
 
-// duplicateShareMessage is the verdict for two files holding the same share at one reshare.
-const duplicateShareMessage = "Two files hold the same share. Remove the duplicate backup and verify again."
+// duplicateShareVerdict is the verdict for shares the recovery pass would still hand to
+// reconstruction more than once. Prepare collapses repeated signers first (dedupShares), so this is
+// a guard rather than an expected outcome.
+const duplicateShareVerdict = "Two files hold the same share. Remove the duplicate backup and verify again."
+
+// duplicateShareNote explains that signers found in more than one file were counted once, so a
+// short count is not mistaken for a missing backup.
+func duplicateShareNote(signers int) string {
+	if signers == 1 {
+		return "One signer's share is in more than one file, so it counts once."
+	}
+	return fmt.Sprintf("%d signers' shares are in more than one file, so each counts once.", signers)
+}
 
 // keyDisagreementMessage is the verdict for shares that state different public keys on one curve.
 func keyDisagreementMessage(curve string) string {

@@ -337,3 +337,21 @@ func TestDRReshareChain_PickForListing(t *testing.T) {
 		}
 	})
 }
+
+func TestPick_SignerInJSONAndDrCountsOnce(t *testing.T) {
+	c := drReshareChain{
+		"req-1": {threshold: 2, ecdsa: []*ecdsa_keygen.LocalPartySaveData{ecdsaShare(1, 10), ecdsaShare(2, 20)}},
+		"req-2": {threshold: 2, previousRequestId: "req-1",
+			ecdsa: []*ecdsa_keygen.LocalPartySaveData{ecdsaShare(7, 70)}},
+	}
+	// The JSON path holds the same signer as req-2's only .dr share.
+	json := jsonContribution{RequestID: "req-2", ECDSA: 1, ECDSAShareIDs: map[string]bool{"7": true}}
+
+	got, _, err := c.pick("", "", json)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "req-1" {
+		t.Errorf("want fallback to req-1, got %q", got)
+	}
+}

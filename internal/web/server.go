@@ -77,6 +77,7 @@ type RecoveryResult struct {
 	ExportedKsFile   string            `json:"exportedKsFile,omitempty"`
 	HDAddresses      []HDAddressResult `json:"hdAddresses,omitempty"`
 	HDError          string            `json:"hdError,omitempty"`
+	Warnings         []string          `json:"warnings,omitempty"`
 
 	// Which reshare and threshold the keys were rebuilt from. Identifiers only. RequestID is the
 	// reshare request id, or the reshare nonce for a legacy flat-nonce export.
@@ -298,7 +299,7 @@ func (s *Server) handleListVaults(w http.ResponseWriter, r *http.Request) {
 	defer clearKeys(privateKeysPEM)
 
 	// Run the tool to get vault information
-	_, _, _, vaultsFormInfo, _, err := runTool(vaultsDataFiles, "", 0, false, "", 0, "", "", privateKeysPEM, nil)
+	_, _, _, vaultsFormInfo, _, _, err := runTool(vaultsDataFiles, "", 0, false, "", 0, "", "", privateKeysPEM, nil)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to retrieve vault information: %v", err), http.StatusInternalServerError)
 		return
@@ -407,11 +408,12 @@ func (s *Server) handleRecovery(w http.ResponseWriter, r *http.Request) {
 
 	// Run the recovery tool
 	result := RecoveryResult{}
-	address, ecSK, edSK, orderedVaults, exportedKsFile, err := runTool(vaultsDataFiles, vaultID, nonceOverride, nonceOverrideSet, requestIDOverride, quorumOverride, exportFile, passwordForKS, privateKeysPEM, beforeReconstruct)
+	address, ecSK, edSK, orderedVaults, exportedKsFile, warnings, err := runTool(vaultsDataFiles, vaultID, nonceOverride, nonceOverrideSet, requestIDOverride, quorumOverride, exportFile, passwordForKS, privateKeysPEM, beforeReconstruct)
 	if connectedBeforeReconstruct != nil {
 		writeNetworkBlocked(w, *connectedBeforeReconstruct)
 		return
 	}
+	result.Warnings = warnings
 	if err == nil {
 		// In recovery mode the pipeline only processes the selected vault, so its entry records the
 		// reshare the shares came from and how many were used.

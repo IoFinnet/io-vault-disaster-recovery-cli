@@ -232,11 +232,8 @@ func reportPipelineWarnings(justListingVaults bool, vaultCount int) bool {
 	return !justListingVaults || vaultCount == 0
 }
 
-// pipelineWarningLines renders the warnings a recovery operator must not miss: input
-// files that were dropped (a vault can be absent from the list, or short on shares,
-// because of one) and temporary-file cleanup failures. Warnings about files kept
-// anyway — manifest mismatches, duplicate content, an unreadable manifest — are
-// deliberately not rendered here; they do not change what can be recovered.
+// pipelineWarningLines renders the warnings a recovery operator must not miss, as chosen by
+// recoverypipeline.Warning.Reported.
 //
 // Messages already name the offending entry, so a line adds only the archive it came
 // from and the vault it was declared for, when known. Every line goes through
@@ -245,10 +242,7 @@ func reportPipelineWarnings(justListingVaults bool, vaultCount int) bool {
 func pipelineWarningLines(warnings []recoverypipeline.Warning) []string {
 	lines := make([]string, 0, len(warnings))
 	for _, w := range warnings {
-		if w.Code != recoverypipeline.WarningBundleEntryIgnored &&
-			w.Code != recoverypipeline.WarningCleanupFailed &&
-			w.Code != recoverypipeline.WarningReshareAmbiguousRoot &&
-			w.Code != recoverypipeline.WarningReshareFallback {
+		if !w.Reported() {
 			continue
 		}
 		body := w.Message

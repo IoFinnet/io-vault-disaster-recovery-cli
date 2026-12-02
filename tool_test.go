@@ -6,8 +6,10 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"os"
@@ -129,6 +131,56 @@ func TestTool_New_V2_Export_lqns(t *testing.T) {
 		hex.EncodeToString(edSK)) {
 		return
 	}
+}
+
+// reencodeJSON writes the same signer file with different bytes (compacted), so file-level dedup cannot
+// catch it and only the share-level dedup stands between it and reconstruction.
+func reencodeJSON(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var out bytes.Buffer
+	require.NoError(t, json.Compact(&out, raw))
+	require.NotEqual(t, raw, out.Bytes())
+	copyPath := filepath.Join(t.TempDir(), "copy_"+filepath.Base(path))
+	require.NoError(t, os.WriteFile(copyPath, out.Bytes(), 0o600))
+	return copyPath
+}
+
+// BONY-3496: the same signer supplied twice used to panic inside VSS reconstruction.
+func TestTool_New_V2_Export_lqns_SameSignerTwice(t *testing.T) {
+	vaultID := "yz5x2a7zhwwt7r0lv4gklqns"
+
+	files := []ui.VaultsDataFile{
+		{File: "./test-files/new_bvn.json", Mnemonics: mmNewBvn},
+		{File: reencodeJSON(t, "./test-files/new_bvn.json"), Mnemonics: mmNewBvn},
+		{File: "./test-files/new_x2q.json", Mnemonics: mmNewX2q},
+		{File: "./test-files/new_u44.json", Mnemonics: mmNewU44},
+	}
+
+	address, ecSK, edSK, vaultsFormData, _, err := runToolFiles(files, vaultID, 0, false, "", 0, "", "", nil)
+	require.NoError(t, err)
+	require.Len(t, vaultsFormData, 1)
+	assert.Equal(t, 3, vaultsFormData[0].NumberOfShares)
+	assert.Equal(t, "0x620Ac72121234f1b313BD4e8b78C81323502679A", address)
+	assert.Equal(t, "4cc05b1d3216da8ef91729744159019b25ea1ed5932e387199f1de6ff6667ac2", hex.EncodeToString(ecSK))
+	assert.Equal(t, "0e6f0e12d72483d32255000d01242fa4e179b9bbfa060de26cfb9c84e1d02d9e", hex.EncodeToString(edSK))
+}
+
+func TestTool_New_V2_Export_lqns_SameSignerTwice_NotEnough(t *testing.T) {
+	vaultID := "yz5x2a7zhwwt7r0lv4gklqns"
+
+	files := []ui.VaultsDataFile{
+		{File: "./test-files/new_bvn.json", Mnemonics: mmNewBvn},
+		{File: reencodeJSON(t, "./test-files/new_bvn.json"), Mnemonics: mmNewBvn},
+		{File: "./test-files/new_x2q.json", Mnemonics: mmNewX2q},
+	}
+
+	_, ecSK, edSK, _, _, err := runToolFiles(files, vaultID, 0, false, "", 0, "", "", nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not enough shares")
+	assert.Nil(t, ecSK)
+	assert.Nil(t, edSK)
 }
 
 func TestTool_NewSingle_V2_List(t *testing.T) {

@@ -315,7 +315,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .alert .icon { width: 20px; height: 20px; margin-top: 1px; color: var(--io-info-text); }
 .alert-title { font-weight: 600; }
-.alert-body { color: var(--io-text); font-size: var(--io-text-sm); line-height: var(--io-lh-sm); display: flex; flex-direction: column; gap: 2px; }
+.alert-body { color: var(--io-text); font-size: var(--io-text-sm); line-height: var(--io-lh-sm); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* Warning lines can hold long vault and request ids, so they wrap anywhere. */
+.alert-list { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 .alert.success { background: var(--io-success-faded); }
 .alert.success .icon { color: var(--io-success-text); }
 .alert.warning { background: var(--io-warning-faded); }

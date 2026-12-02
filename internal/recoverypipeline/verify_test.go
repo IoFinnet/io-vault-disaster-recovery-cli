@@ -21,6 +21,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -480,8 +481,9 @@ func TestVerify_V4MobileThresholdUnknown(t *testing.T) {
 	require.Contains(t, v.Message, "threshold")
 }
 
-// Two different files holding the same share would break reconstruction.
-func TestVerify_DuplicateShareIsConflict(t *testing.T) {
+// Two different files holding the same share count as one signer, as they do in a recovery, so
+// the vault is short of its threshold and the file check notes the duplicate.
+func TestVerify_DuplicateShareCountsOnce(t *testing.T) {
 	dir := t.TempDir()
 	const vaultID, requestID = "verify-dup-vault", "req-1"
 	_, ecPub, shares := vtShares(t, tss.S256(), 2, 2)
@@ -494,11 +496,30 @@ func TestVerify_DuplicateShareIsConflict(t *testing.T) {
 	report := vtVerify(t, files, nil)
 
 	v := vtVault(t, report, vaultID)
-	require.Equal(t, VerifyStatusConflict, v.Status)
-	require.Contains(t, v.Message, "same share")
-	for _, c := range v.Contributions {
-		require.Equal(t, ContributionConflict, c.State)
+	require.Equal(t, VerifyStatusBelowThreshold, v.Status)
+	require.Equal(t, 1, v.SharesCounted)
+	require.True(t, slices.ContainsFunc(report.Warnings, func(w string) bool { return strings.Contains(w, "duplicate share") }),
+		"the file check notes the duplicate: %v", report.Warnings)
+}
+
+// A repeated signer does not stop a recovery that has enough distinct signers.
+func TestVerify_DuplicateShareWithEnoughSignersIsRecoverable(t *testing.T) {
+	dir := t.TempDir()
+	const vaultID, requestID = "verify-dup-ok", "req-1"
+	_, ecPub, shares := vtShares(t, tss.S256(), 2, 2)
+	files := []ui.VaultsDataFile{
+		{File: vtMobileFile(t, dir, "export-a.json", vtMnemonicI, vaultID, requestID, 2, shares[0], ecPub), Mnemonics: vtMnemonicI},
+		{File: vtMobileFile(t, dir, "export-b.json", vtMnemonicI, vaultID, requestID, 2, shares[0], ecPub), Mnemonics: vtMnemonicI},
+		{File: vtMobileFile(t, dir, "export-c.json", vtMnemonicI, vaultID, requestID, 2, shares[1], ecPub), Mnemonics: vtMnemonicI},
 	}
+
+	report := vtVerify(t, files, nil)
+
+	v := vtVault(t, report, vaultID)
+	require.Equal(t, VerifyStatusRecoverable, v.Status, v.Message)
+	require.Equal(t, 2, v.SharesCounted)
+	require.True(t, slices.ContainsFunc(report.Warnings, func(w string) bool { return strings.Contains(w, "duplicate share") }),
+		"the file check notes the duplicate: %v", report.Warnings)
 }
 
 // Real mobile app exports from test-files: the vault recovered by TestTool_New_V2_Export_lqns.
@@ -875,9 +896,9 @@ func TestBelowThresholdMessage(t *testing.T) {
 		belowThresholdMessage(2, 0, false, 0))
 }
 
-// Two files at the current reshare that hold the same share are a conflict, even when the reshare
-// is short of shares: asking for more backups would not help while the duplicate is there.
-func TestVerify_DuplicateShareWhileShortIsConflict(t *testing.T) {
+// Two .dr files at the current reshare that hold the same share count once while the reshare is
+// short, and the verdict says why the count is lower than the number of files.
+func TestVerify_DuplicateShareWhileShortCountsOnce(t *testing.T) {
 	dir := t.TempDir()
 	priv, privPEM := vtKeyPEM(t)
 	const vaultID, requestID = "verify-dup-short", "keygen-1"
@@ -885,8 +906,9 @@ func TestVerify_DuplicateShareWhileShortIsConflict(t *testing.T) {
 	files := vtDRFiles(t, dir, "device", vaultID, requestID, "", 3, priv.EncapsulationKey(), ecPub, vss.Shares{shares[0], shares[0]})
 
 	v := vtVault(t, vtVerify(t, files, [][]byte{privPEM}), vaultID)
-	require.Equal(t, VerifyStatusConflict, v.Status)
-	require.Equal(t, duplicateShareMessage, v.Message)
+	require.Equal(t, VerifyStatusBelowThreshold, v.Status)
+	require.Equal(t, 1, v.SharesCounted)
+	require.Contains(t, v.Message, duplicateShareNote(1))
 }
 
 // A share ID that recurs at an older reshare is not a duplicate: only the current reshare counts.
