@@ -18,15 +18,20 @@ clang -o "$SBCHECK" "$HERE/sbcheck.c" || { echo "RESULT sbcheck: build failed"; 
 
 descendants() { local c; for c in $(pgrep -P "$1"); do echo "$c"; descendants "$c"; done; }
 
-# run <name> <tag> <exe> [args...]: runs for at most 120s; after 10s records the sandbox state of the
-# app and all its descendants (Electron's helpers are its children; WebKit's would not be).
+# run <name> <tag> <exe> [args...]: runs for at most 120s and records the sandbox state of the app and
+# its descendants after 1s, then again for the pids an app prints as "<tag> PIDS pid:type ..."
+# (Electron lists its helpers that way while they are still up).
 run() {
   local name=$1 tag=$2; shift 2
   "$@" > "$OUT/$name.log" 2>&1 &
-  local p=$! t=0
+  local p=$! t=0 pids=""
+  rm -f "$OUT/$name-sandbox.txt"
   while kill -0 $p 2>/dev/null; do
-    sleep 2; t=$((t + 2))
-    [ $t -eq 10 ] && "$SBCHECK" $p $(descendants $p) > "$OUT/$name-sandbox.txt"
+    sleep 1; t=$((t + 1))
+    [ $t -eq 1 ] && "$SBCHECK" $p $(descendants $p) > "$OUT/$name-sandbox.txt"
+    if [ -z "$pids" ] && pids=$(grep -m1 "$tag PIDS" "$OUT/$name.log" | sed "s/.*$tag PIDS //; s/:[A-Za-z]*//g") && [ -n "$pids" ]; then
+      "$SBCHECK" $pids > "$OUT/$name-sandbox.txt"
+    fi
     [ $t -ge 120 ] && kill $p
   done
   wait $p; echo "exit=$?" >> "$OUT/$name.log"
@@ -34,7 +39,7 @@ run() {
   if [ -s "$OUT/$name-sandbox.txt" ]; then
     echo "RESULT $name processes: $(wc -l < "$OUT/$name-sandbox.txt" | tr -d ' '), not sandboxed: $(grep -c 'sandboxed=NO' "$OUT/$name-sandbox.txt") ($(grep 'sandboxed=NO' "$OUT/$name-sandbox.txt" | awk '{print $3}' | tr '\n' ' '))"
   else
-    echo "RESULT $name processes: app exited before the 10s sandbox check"
+    echo "RESULT $name processes: app exited before the sandbox check"
   fi
 }
 
@@ -75,10 +80,13 @@ if [ -n "$ESUM" ] && curl -fsSL -o "$OUT/$EZIP" "$EURL/$EZIP" &&
     # Inside out: nested code first, helper apps with the inheriting entitlements, the app last.
     find "$A/Contents/Frameworks" \( -name '*.dylib' -o -path '*/Helpers/*' \) -type f -exec codesign --force --sign - {} \;
     for fw in "$A"/Contents/Frameworks/*.framework; do codesign --force --sign - "$fw"; done
-    for h in "$A"/Contents/Frameworks/*.app; do
+    # The x64 zip also ships an unsigned login helper; an unsigned subcomponent leaves the app unsigned.
+    for h in "$A"/Contents/Frameworks/*.app "$A"/Contents/Library/LoginItems/*.app; do
+      [ -d "$h" ] || continue
       codesign --force --sign - --entitlements "$HERE/entitlements-electron-child.plist" "$h"
     done
     codesign --force --sign - --entitlements "$HERE/${v#*:}" "$A"
+    echo "RESULT electron ${v%%:*} signature: $(codesign --verify --deep --strict "$A" 2>&1 | tail -1 | grep . || echo valid)"
   done
   echo "RESULT electron app size: $(du -sh "$OUT/Electron-sandboxed.app" | cut -f1)"
   run electron-1-sandboxed EPROBE "$OUT/Electron-sandboxed.app/Contents/MacOS/Electron"
@@ -104,6 +112,11 @@ if [ -n "$SREV" ] && curl -fsSL -o "$OUT/scapp" "$SDK/-/raw/$SREV/bin/macosx/sca
     codesign --force --sign - "$A/Contents/MacOS/libsciter.dylib"
     codesign --force --sign - --entitlements "$HERE/${v#*:}" "$A"
   done
+  # Baseline outside the sandbox (from a plain copy), to tell a sandbox failure from a runner one.
+  mkdir -p "$OUT/sciter-plain"; cp "$OUT/scapp" "$OUT/libsciter.dylib" "$HERE/sciter-probe.htm" "$OUT/sciter-plain/"
+  chmod +x "$OUT/sciter-plain/scapp"
+  run sciter-0-unsandboxed SPROBE "$OUT/sciter-plain/scapp" "$OUT/sciter-plain/sciter-probe.htm"
+  echo "RESULT sciter-0-unsandboxed page: $(grep -oE 'SPROBE .*' "$OUT/sciter-0-unsandboxed.log" | sed 's/SPROBE //' | tr '\n' ';')"
   for v in 1-sandboxed:sandboxed 2-sandboxed-netclient:netclient; do
     A="$OUT/Sciter-${v#*:}.app"
     run "sciter-${v%%:*}" SPROBE "$A/Contents/MacOS/scapp" "$A/Contents/Resources/sciter-probe.htm"
