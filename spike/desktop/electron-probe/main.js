@@ -1,11 +1,16 @@
-// BONY-3613 spike: Electron (Mac App Store build) in the App Sandbox. Loads a page bundled with the
-// app and prints EPROBE lines: whether it rendered, whether the page and the main process reach the
-// network, and the pids of every Electron process so the runner can check each one is sandboxed.
+// BONY-3613 spike: Electron under each OS's network isolation (App Sandbox, network namespace,
+// Windows Firewall). Loads a page bundled with the app and prints EPROBE lines: whether it rendered,
+// whether the page and the main process reach the network, and the pids of every Electron process
+// so the runner can check each one is isolated. EPROBE_OUT also appends them to a file (Windows).
 const { app, BrowserWindow } = require('electron');
+const fs = require('fs');
 const net = require('net');
 const path = require('path');
 
-const say = (m) => process.stdout.write(`EPROBE ${m}\n`);
+const say = (m) => {
+  process.stdout.write(`EPROBE ${m}\n`);
+  if (process.env.EPROBE_OUT) fs.appendFileSync(process.env.EPROBE_OUT, `EPROBE ${m}\n`);
+};
 
 function tcpProbe() {
   return new Promise((resolve) => {
