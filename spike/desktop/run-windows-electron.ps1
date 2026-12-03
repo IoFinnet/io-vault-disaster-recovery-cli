@@ -13,14 +13,16 @@ $Version = '45.6.1'
 
 $zip = "electron-v$Version-win32-x64.zip"
 $url = "https://github.com/electron/electron/releases/download/v$Version"
-$sums = (Invoke-WebRequest -UseBasicParsing "$url/SHASUMS256.txt").Content -split "`n"
+$sumsFile = Join-Path $Out 'SHASUMS256.txt'
+Invoke-WebRequest -UseBasicParsing "$url/SHASUMS256.txt" -OutFile $sumsFile
+$sums = Get-Content $sumsFile
 $want = $sums | ForEach-Object {
   $f = $_.Trim() -split '\s+'
   if ($f.Count -ge 2 -and (($f[1] -replace '^\*', '') -eq $zip)) { $f[0] }
 } | Select-Object -First 1
 Invoke-WebRequest -UseBasicParsing "$url/$zip" -OutFile (Join-Path $Out $zip)
 $got = (Get-FileHash (Join-Path $Out $zip) -Algorithm SHA256).Hash.ToLower()
-if (-not $want -or $got -ne $want) { "RESULT electron: download or checksum failed"; exit 1 }
+if (-not $want -or $got -ne $want) { "RESULT electron: download or checksum failed (want '$want', got '$got')"; exit 1 }
 Expand-Archive (Join-Path $Out $zip) -DestinationPath (Join-Path $Out 'electron') -Force
 $appDir = Join-Path $Out 'electron\resources\app'
 New-Item -ItemType Directory -Force -Path $appDir | Out-Null

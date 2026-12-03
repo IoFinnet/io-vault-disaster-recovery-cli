@@ -3,7 +3,8 @@
 <p>electron mas</p>
 <script>
   console.log('loaded');
-  fetch('https://example.com/', { mode: 'no-cors' }).then(
+  // A unique URL and no-store, so a response cached by an earlier run can't pass for network access.
+  fetch('https://example.com/?eprobe=' + Date.now(), { mode: 'no-cors', cache: 'no-store' }).then(
     () => console.log('fetch SUCCEEDED'),
     (e) => console.log('fetch blocked: ' + e),
   );

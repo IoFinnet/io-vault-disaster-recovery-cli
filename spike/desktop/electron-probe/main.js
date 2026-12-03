@@ -5,7 +5,11 @@
 const { app, BrowserWindow } = require('electron');
 const fs = require('fs');
 const net = require('net');
+const os = require('os');
 const path = require('path');
+
+// A fresh profile per run: no HTTP cache or state carried over from an earlier (unisolated) run.
+app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'eprobe-')));
 
 const say = (m) => {
   process.stdout.write(`EPROBE ${m}\n`);
