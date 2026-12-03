@@ -30,10 +30,12 @@ import (
 
 // On macOS the jail is the App Sandbox: the bundle is signed with com.apple.security.app-sandbox
 // and without com.apple.security.network.client/server, and the kernel applies it at exec.
-//
-// An inherited TMPDIR points outside the container and is not writable there, so it is replaced
-// with the container's temp dir.
-func Enter() {
+func Enter() {}
+
+// An inherited TMPDIR points outside the container and is not writable in the sandbox, so it is
+// replaced with the container's temp dir. In init, because this is needed whenever the binary runs
+// sandboxed, also when isolation is skipped for a spike control run.
+func init() {
 	if C.netjail_is_sandboxed() == 0 {
 		return
 	}

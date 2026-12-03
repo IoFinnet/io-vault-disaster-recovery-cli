@@ -59,6 +59,9 @@ run 5-control-sandboxed-netclient "$NC/Contents/MacOS/dr-desktop" DR_SPIKE_HEADL
   DR_SPIKE_SELFTEST="$NC/Contents/Resources/plan.json"
 echo "RESULT 5-control-sandboxed-netclient webview requests: $(grep -c 'webview request' "$OUT/5-control-sandboxed-netclient.log")"
 echo "RESULT 3-sandboxed-direct-exec webview requests: $(grep -c 'webview request' "$OUT/3-sandboxed-direct-exec.log")"
+log show --last 5m --style compact --predicate 'subsystem == "com.apple.WebKit"' 2>/dev/null > "$OUT/5-webkit.log"
+echo "RESULT WebKit network process crashes reported by dr-desktop (both runs): $(grep -E '^[0-9: .-]+ +[A-Za-z]+ +(dr-desktop|app)\[' "$OUT/3-system.log" "$OUT/5-webkit.log" | grep -c 'Network Process .* crash')"
+echo "RESULT WebKit network process crashes in the netclient run: $(grep -c 'Network Process .* crash' "$OUT/5-webkit.log")"
 
 # Listeners while the sandboxed app idles (launched via LaunchServices), including WebKit's XPC
 # helpers, which launchd starts outside our process tree.
