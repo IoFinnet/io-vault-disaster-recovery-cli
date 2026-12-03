@@ -115,6 +115,35 @@ jobs:
             out/crash/
             out/wkprobe/crash/
 
+  # Web-UI runtimes other than WKWebView (legacy WebView, Electron MAS, Sciter) in the same App
+  # Sandbox, to see whether any keeps HTML/JS on macOS with the network blocked by the OS.
+  macos-alternatives:
+    name: macOS ${{ matrix.arch }} · web runtime alternatives
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: amd64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run sandbox checks
+        run: |
+          mkdir -p out
+          spike/desktop/run-macos-alternatives.sh out | tee out/results.txt
+          { echo "### macOS ${{ matrix.arch }} ($(sw_vers -productVersion)) · web runtime alternatives"; echo '```'; grep '^RESULT' out/results.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spike-macos-${{ matrix.arch }}-alternatives
+          path: |
+            out/*.log
+            out/*.txt
+            out/crash/
+
   windows:
     name: Windows amd64 · ${{ matrix.app }}
     runs-on: windows-latest

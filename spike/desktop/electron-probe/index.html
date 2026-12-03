@@ -1,0 +1,10 @@
+<!doctype html>
+<title>eprobe</title>
+<p>electron mas</p>
+<script>
+  console.log('loaded');
+  fetch('https://example.com/', { mode: 'no-cors' }).then(
+    () => console.log('fetch SUCCEEDED'),
+    (e) => console.log('fetch blocked: ' + e),
+  );
+</script>

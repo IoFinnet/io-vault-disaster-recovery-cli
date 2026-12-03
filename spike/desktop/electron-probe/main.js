@@ -1,0 +1,52 @@
+// BONY-3613 spike: Electron (Mac App Store build) in the App Sandbox. Loads a page bundled with the
+// app and prints EPROBE lines: whether it rendered, whether the page and the main process reach the
+// network, and the pids of every Electron process so the runner can check each one is sandboxed.
+const { app, BrowserWindow } = require('electron');
+const net = require('net');
+const path = require('path');
+
+const say = (m) => process.stdout.write(`EPROBE ${m}\n`);
+
+function tcpProbe() {
+  return new Promise((resolve) => {
+    const s = net.connect({ host: '1.1.1.1', port: 443 });
+    const t = setTimeout(() => { s.destroy(); resolve('timeout'); }, 5000);
+    s.on('connect', () => { clearTimeout(t); s.destroy(); resolve('CONNECTED'); });
+    s.on('error', (e) => { clearTimeout(t); resolve(`blocked (${e.code})`); });
+  });
+}
+
+const result = { loaded: 'NOT-LOADED', fetch: 'none' };
+let finished = false;
+
+function finish(why) {
+  if (finished) return;
+  finished = true;
+  say(`finish: ${why}`);
+  say(`PIDS ${app.getAppMetrics().map((m) => `${m.pid}:${m.type}`).join(' ')}`);
+  say(`RESULT loaded=${result.loaded} fetch=${result.fetch}`);
+  // Stay up a few seconds so the runner can check the pids above.
+  setTimeout(() => app.quit(), 8000);
+}
+
+app.on('child-process-gone', (e, d) => say(`child process gone: ${d.type} ${d.reason} exit=${d.exitCode}`));
+
+app.whenReady().then(async () => {
+  say(`main tcp 1.1.1.1:443: ${await tcpProbe()}`);
+  const win = new BrowserWindow({
+    width: 480,
+    height: 320,
+    webPreferences: { sandbox: true, contextIsolation: true },
+  });
+  // Electron 33+ passes one event object; older versions pass (event, level, message).
+  win.webContents.on('console-message', (e, level, message) => {
+    const m = typeof e?.message === 'string' ? e.message : message;
+    say(`page: ${m}`);
+    if (m === 'loaded') result.loaded = 'loaded';
+    if (m.startsWith('fetch')) { result.fetch = m.replace(/ /g, '_'); finish('page reported'); }
+  });
+  win.webContents.on('render-process-gone', (e, d) => say(`renderer gone: ${d.reason} exit=${d.exitCode}`));
+  win.webContents.on('did-fail-load', (e, code, desc, url) => say(`load failed: ${code} ${desc} ${url}`));
+  win.loadFile(path.join(__dirname, 'index.html'));
+  setTimeout(() => finish('timed out after 40s'), 40000);
+});

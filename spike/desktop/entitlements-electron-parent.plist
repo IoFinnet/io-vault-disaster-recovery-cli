@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- BONY-3613 spike: Electron MAS main app. App Sandbox with no network entitlement; Electron's MAS
+     build needs an application group named after ElectronTeamID (set in Info.plist by the runner). -->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>SPIKE00000.com.iofinnet.dr-electron-spike</string>
+	</array>
+</dict>
+</plist>

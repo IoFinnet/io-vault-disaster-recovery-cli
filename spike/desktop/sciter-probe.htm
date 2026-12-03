@@ -1,0 +1,13 @@
+<html>
+<head>
+<title>sciter probe</title>
+<!-- BONY-3613 spike: Sciter.JS (single process) in the App Sandbox. Reports through console.log and
+     closes itself once fetch to the internet has succeeded or failed. -->
+<script>
+  console.log('SPROBE loaded');
+  const done = (m) => { console.log('SPROBE ' + m); setTimeout(() => Window.this.close(), 500); };
+  fetch('https://example.com/').then((r) => done('fetch SUCCEEDED ' + r.status), (e) => done('fetch blocked: ' + e));
+</script>
+</head>
+<body>sciter</body>
+</html>
