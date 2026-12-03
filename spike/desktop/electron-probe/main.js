@@ -3,6 +3,7 @@
 // whether the page and the main process reach the network, and the pids of every Electron process
 // so the runner can check each one is isolated. EPROBE_OUT also appends them to a file (Windows).
 const { app, BrowserWindow } = require('electron');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
@@ -25,23 +26,48 @@ function tcpProbe() {
   });
 }
 
-const result = { loaded: 'NOT-LOADED', fetch: 'none' };
+const result = { loaded: 'NOT-LOADED', fetch: 'none', sidecar: 'none' };
 let finished = false;
+let sidecar = null;
+
+// The Go sidecar (eprobe-sidecar) sits next to the Electron executable when the runner provides it,
+// the way the recovery code would ship. Its answer says whether it inherited the isolation.
+function startSidecar() {
+  const exe = path.join(path.dirname(process.execPath), process.platform === 'win32' ? 'eprobe-sidecar.exe' : 'eprobe-sidecar');
+  if (!fs.existsSync(exe)) return Promise.resolve('none');
+  return new Promise((resolve) => {
+    sidecar = spawn(exe, [], { stdio: ['pipe', 'pipe', 'inherit'] });
+    const t = setTimeout(() => resolve('no answer in 15s'), 15000);
+    sidecar.on('error', (e) => { clearTimeout(t); resolve(`spawn failed: ${e.message}`); });
+    sidecar.on('exit', (code, sig) => say(`sidecar exited: code=${code} signal=${sig}`));
+    sidecar.stdout.once('data', (d) => { clearTimeout(t); resolve(d.toString().trim()); });
+    sidecar.stdin.write('ping\n');
+  });
+}
 
 function finish(why) {
   if (finished) return;
   finished = true;
   say(`finish: ${why}`);
-  say(`PIDS ${app.getAppMetrics().map((m) => `${m.pid}:${m.type}`).join(' ')}`);
-  say(`RESULT loaded=${result.loaded} fetch=${result.fetch}`);
+  const pids = app.getAppMetrics().map((m) => `${m.pid}:${m.type}`);
+  if (sidecar && sidecar.pid && sidecar.exitCode === null) pids.push(`${sidecar.pid}:Sidecar`);
+  say(`PIDS ${pids.join(' ')}`);
+  let sidecarTcp = result.sidecar;
+  try { sidecarTcp = JSON.parse(result.sidecar).tcp; } catch { /* not JSON: none or an error */ }
+  say(`RESULT loaded=${result.loaded} fetch=${result.fetch} sidecar=${String(sidecarTcp).replace(/ /g, '_')}`);
   // Stay up a few seconds so the runner can check the pids above.
-  setTimeout(() => app.quit(), 8000);
+  setTimeout(() => {
+    if (sidecar) sidecar.stdin.end();
+    app.quit();
+  }, 8000);
 }
 
 app.on('child-process-gone', (e, d) => say(`child process gone: ${d.type} ${d.reason} exit=${d.exitCode}`));
 
 app.whenReady().then(async () => {
   say(`main tcp 1.1.1.1:443: ${await tcpProbe()}`);
+  result.sidecar = await startSidecar();
+  say(`sidecar: ${result.sidecar}`);
   const win = new BrowserWindow({
     width: 480,
     height: 320,

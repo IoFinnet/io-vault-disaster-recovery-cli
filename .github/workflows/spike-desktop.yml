@@ -130,7 +130,14 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build the Go sidecar for the Electron probe
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/eprobe-sidecar" ./spike/desktop/eprobe-sidecar
       - name: Run sandbox checks
+        env:
+          EPROBE_SIDECAR_BIN: ${{ runner.temp }}/eprobe-sidecar
         run: |
           mkdir -p out
           spike/desktop/run-macos-alternatives.sh out | tee out/results.txt
@@ -155,12 +162,19 @@ jobs:
         with:
           egress-policy: audit
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - name: Install Electron runtime dependencies and Xvfb
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb libnss3 libgbm1 libasound2t64 libgtk-3-0t64 \
             libatk-bridge2.0-0t64 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2
+      - name: Build the Go sidecar for the Electron probe
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/eprobe-sidecar" ./spike/desktop/eprobe-sidecar
       - name: Run isolation checks
+        env:
+          EPROBE_SIDECAR_BIN: ${{ runner.temp }}/eprobe-sidecar
         run: |
           mkdir -p out
           spike/desktop/run-linux-electron.sh out | tee out/results.txt
@@ -179,10 +193,17 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build the Go sidecar for the Electron probe
+        run: |
+          $env:CGO_ENABLED = '0'
+          go build -o "$env:RUNNER_TEMP/eprobe-sidecar.exe" ./spike/desktop/eprobe-sidecar
       - name: Run isolation checks
         run: |
           New-Item -ItemType Directory -Force -Path out | Out-Null
-          ./spike/desktop/run-windows-electron.ps1 -Out out | Tee-Object out/results.txt
+          ./spike/desktop/run-windows-electron.ps1 -Out out -Sidecar "$env:RUNNER_TEMP/eprobe-sidecar.exe" | Tee-Object out/results.txt
           "### Windows · Electron`n``````" | Out-File -Append $env:GITHUB_STEP_SUMMARY
           Select-String '^RESULT' out/results.txt | ForEach-Object { $_.Line } | Out-File -Append $env:GITHUB_STEP_SUMMARY
           '```' | Out-File -Append $env:GITHUB_STEP_SUMMARY

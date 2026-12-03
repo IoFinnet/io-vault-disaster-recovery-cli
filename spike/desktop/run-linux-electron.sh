@@ -18,6 +18,8 @@ if ! { [ -n "$ESUM" ] && curl -fsSL -o "$OUT/$EZIP" "$EURL/$EZIP" &&
 fi
 rm -rf "$OUT/electron"; mkdir -p "$OUT/electron"; unzip -q "$OUT/$EZIP" -d "$OUT/electron"
 mkdir -p "$OUT/electron/resources/app"; cp "$HERE"/electron-probe/* "$OUT/electron/resources/app/"
+# The Go sidecar (stand-in for the recovery code) next to the Electron executable.
+[ -n "${EPROBE_SIDECAR_BIN:-}" ] && cp "$EPROBE_SIDECAR_BIN" "$OUT/electron/eprobe-sidecar"
 echo "RESULT electron: $EZIP, checksum ok, unpacked $(du -sh "$OUT/electron" | cut -f1)"
 
 # Ubuntu 24.04 restricts unprivileged user namespaces by default; dr-desktop needs them too (run 2 of

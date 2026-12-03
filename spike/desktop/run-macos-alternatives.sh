@@ -80,6 +80,11 @@ if [ -n "$ESUM" ] && curl -fsSL -o "$OUT/$EZIP" "$EURL/$EZIP" &&
     # Inside out: nested code first, helper apps with the inheriting entitlements, the app last.
     find "$A/Contents/Frameworks" \( -name '*.dylib' -o -path '*/Helpers/*' \) -type f -exec codesign --force --sign - {} \;
     for fw in "$A"/Contents/Frameworks/*.framework; do codesign --force --sign - "$fw"; done
+    # The Go sidecar (stand-in for the recovery code) inherits the sandbox like the helpers do.
+    if [ -n "${EPROBE_SIDECAR_BIN:-}" ]; then
+      cp "$EPROBE_SIDECAR_BIN" "$A/Contents/MacOS/eprobe-sidecar"
+      codesign --force --sign - --entitlements "$HERE/entitlements-electron-child.plist" "$A/Contents/MacOS/eprobe-sidecar"
+    fi
     # The x64 zip also ships an unsigned login helper; an unsigned subcomponent leaves the app unsigned.
     for h in "$A"/Contents/Frameworks/*.app "$A"/Contents/Library/LoginItems/*.app; do
       [ -d "$h" ] || continue

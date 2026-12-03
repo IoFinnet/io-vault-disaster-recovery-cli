@@ -2,8 +2,10 @@
 # outbound block rule for the program), plus a baseline without it. Every Electron process runs from
 # the same electron.exe, so one rule should cover the whole tree; the run checks that from each
 # process's image path. Prints RESULT lines. Needs an elevated shell (CI runner).
-# Usage: run-windows-electron.ps1 <out-dir>
-param([string]$Out)
+# With -Sidecar, the Go sidecar (stand-in for the recovery code) sits next to electron.exe; it is a
+# separate program, so it needs its own rule, and run 2 shows what happens without one.
+# Usage: run-windows-electron.ps1 <out-dir> [-Sidecar <eprobe-sidecar.exe>]
+param([string]$Out, [string]$Sidecar)
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
@@ -28,6 +30,8 @@ $appDir = Join-Path $Out 'electron\resources\app'
 New-Item -ItemType Directory -Force -Path $appDir | Out-Null
 Copy-Item (Join-Path $Here 'electron-probe\*') $appDir
 $Exe = Join-Path $Out 'electron\electron.exe'
+$SidecarExe = Join-Path $Out 'electron\eprobe-sidecar.exe'
+if ($Sidecar) { Copy-Item $Sidecar $SidecarExe }
 "RESULT electron: $zip, checksum ok"
 
 function Run-Electron([string]$Name) {
@@ -74,3 +78,9 @@ New-NetFirewallRule -DisplayName 'dr-spike electron' -Direction Outbound -Action
 "RESULT firewall rule: outbound block for $Exe"
 
 Run-Electron 'electron-2-firewalled'
+
+if ($Sidecar) {
+  New-NetFirewallRule -DisplayName 'dr-spike sidecar' -Direction Outbound -Action Block -Program $SidecarExe | Out-Null
+  "RESULT firewall rule: outbound block for $SidecarExe"
+  Run-Electron 'electron-3-firewalled-with-sidecar-rule'
+}
