@@ -6,6 +6,7 @@ set -u
 BIN=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); PLANDIR=$(cd "$2" && pwd)
 mkdir -p "$3"; OUT=$(cd "$3" && pwd)
 HERE=$(cd "$(dirname "$0")" && pwd)
+MARK="$OUT/.start"; touch "$MARK" # crash reports newer than this belong to this run
 # DR_SPIKE_HEADLESS=1 (Fyne on runners without OpenGL) is passed through to every launch.
 HL=${DR_SPIKE_HEADLESS:-}
 
@@ -74,3 +75,6 @@ for pid in $P $(pgrep -f 'com.apple.WebKit' || true); do
 done
 [ -n "$P" ] && lsof -nP -a -p $P -i 2>/dev/null | tee "$OUT/4-lsof.txt"
 [ -n "$P" ] && kill $P
+
+# Why the webview stays blank: crash reports of WebKit's helpers from all runs above.
+"$HERE/collect-crashes.sh" "$MARK" "$OUT"

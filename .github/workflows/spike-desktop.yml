@@ -99,6 +99,12 @@ jobs:
           mkdir -p out
           spike/desktop/run-macos.sh ./app plan out | tee out/results.txt
           { echo "### macOS ${{ matrix.arch }} ($(sw_vers -productVersion)) · ${{ matrix.app }}"; echo '```'; ls -l app; grep '^RESULT' out/results.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # Same App Sandbox, no Wails: shows whether the blank window comes from WebKit itself.
+      - name: Bare WKWebView probe (no Wails)
+        if: matrix.app == 'wails'
+        run: |
+          spike/desktop/run-macos-wkprobe.sh out | tee out/wkprobe-results.txt
+          { echo "### macOS ${{ matrix.arch }} · bare WKWebView (no Wails)"; echo '```'; grep '^RESULT' out/wkprobe-results.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -106,6 +112,8 @@ jobs:
           path: |
             out/*.log
             out/*.txt
+            out/crash/
+            out/wkprobe/crash/
 
   windows:
     name: Windows amd64 · ${{ matrix.app }}
