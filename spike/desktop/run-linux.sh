@@ -25,11 +25,12 @@ selftest 4-control-jail-bypassed-must-refuse DR_DESKTOP_NETJAIL=1
 xvfb-run -a "$BIN" > "$OUT/5-idle.log" 2>&1 &
 TOP=$!
 sleep 20
+NAME=$(basename "$BIN" | cut -c1-15) # comm is truncated to 15 chars
 desc() { for c in $(awk -v p="$1" '$4==p{print $1}' /proc/[0-9]*/stat 2>/dev/null); do echo "$c"; desc "$c"; done; }
 for p in $(desc $TOP); do
   [ -r /proc/$p/comm ] || continue
   c=$(cat /proc/$p/comm)
-  case "$c" in dr-desktop*|WebKit*) ;; *) continue;; esac
+  case "$c" in "$NAME"|WebKit*) ;; *) continue;; esac
   if [ "$(readlink /proc/$p/ns/net)" = "$(readlink /proc/self/ns/net)" ]; then
     # The launcher only waits for the jailed child; /proc/<pid>/net here is the host's whole table.
     echo "RESULT proc $c launcher in host netns, socket fds (any type): $(ls -l /proc/$p/fd 2>/dev/null | grep -c 'socket:')"
