@@ -44,6 +44,7 @@ jobs:
           go build -C ${{ matrix.dir }} -tags "${{ matrix.tags }},spike" -ldflags "-s -w" -o "$PWD/app" .
           go build -C ${{ matrix.dir }} -tags "${{ matrix.tags }}" -ldflags "-s -w" -o "$PWD/app-release" .
           ! strings app-release | grep -q DR_SPIKE
+          echo "RESULT release binary size: $(stat -c %s app-release) bytes"
       - name: Run spike checks
         run: |
           python3 -I spike/desktop/make-plan.py . plan
@@ -88,6 +89,7 @@ jobs:
           go build -C ${{ matrix.dir }} -tags "${{ matrix.tags }},spike" -ldflags "-s -w" -o "$PWD/app" .
           go build -C ${{ matrix.dir }} -tags "${{ matrix.tags }}" -ldflags "-s -w" -o "$PWD/app-release" .
           ! strings app-release | grep -q DR_SPIKE
+          echo "RESULT release binary size: $(stat -f %z app-release) bytes"
       - name: Run spike checks
         env:
           # Runners have no OpenGL pixel format, so Fyne's GLFW window cannot open there.
@@ -131,6 +133,7 @@ jobs:
           go build -C ${{ matrix.dir }} -tags "${{ matrix.tags }},spike" -ldflags "-s -w" -o "$PWD/app.exe" .
           go build -C ${{ matrix.dir }} -tags "${{ matrix.tags }}" -ldflags "-s -w" -o "$PWD/app-release.exe" .
           if (Select-String -Path app-release.exe -Pattern DR_SPIKE -SimpleMatch -Quiet) { throw 'release build contains spike switches' }
+          "RESULT release binary size: $((Get-Item ./app-release.exe).Length) bytes"
       - name: Run spike checks
         run: |
           python -I spike/desktop/make-plan.py . plan
