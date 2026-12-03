@@ -14,10 +14,11 @@ import (
 	"os"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/app"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/netjail"
 )
+
+const appID = "com.iofinnet.dr-desktop-fyne-spike"
 
 func main() {
 	if !spikeSkipIsolation() {
@@ -32,11 +33,13 @@ func main() {
 		log.Print("network isolation verified")
 	}
 
-	a := app.NewWithID("com.iofinnet.dr-desktop-fyne-spike")
+	a := newApp()
 	w := a.NewWindow("io.finnet Key Recovery Tool")
 	ui := newRecoveryUI(w)
 	w.SetContent(ui.content())
 	w.Resize(fyne.NewSize(900, 640))
-	spikeOnShow(a, ui)
+	if spikeOnShow(a, ui) {
+		return
+	}
 	w.ShowAndRun()
 }

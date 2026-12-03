@@ -3,9 +3,11 @@
 # without network entitlements. Prints RESULT lines.
 # Usage: run-macos.sh <binary> <plan-dir> <out-dir>
 set -u
-BIN=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); PLANDIR=$(cd "$2" && pwd); OUT=$3
+BIN=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); PLANDIR=$(cd "$2" && pwd)
+mkdir -p "$3"; OUT=$(cd "$3" && pwd)
 HERE=$(cd "$(dirname "$0")" && pwd)
-mkdir -p "$OUT"
+# DR_SPIKE_HEADLESS=1 (Fyne on runners without OpenGL) is passed through to every launch.
+HL=${DR_SPIKE_HEADLESS:-}
 
 APP="$OUT/DRDesktopSpike.app"
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -14,6 +16,7 @@ cp "$BIN" "$APP/Contents/MacOS/dr-desktop"
 cp "$PLANDIR"/* "$APP/Contents/Resources/"
 codesign --force --sign - --entitlements "$HERE/entitlements.plist" "$APP"
 echo "RESULT entitlements: $(codesign -d --entitlements - --xml "$APP" 2>/dev/null | tr -d '\n\t' | grep -oE '<key>[^<]+</key>' | tr '\n' ' ')"
+[ "$HL" = 1 ] && echo "RESULT mode: headless (Fyne test driver, no OpenGL window)"
 SANDBOXED="$APP/Contents/MacOS/dr-desktop"
 
 run() { # <name> <exe> [VAR=value ...]
@@ -29,12 +32,12 @@ run() { # <name> <exe> [VAR=value ...]
   echo "RESULT $name $(tail -1 "$OUT/$name.log")"
 }
 
-run 1-baseline-unsandboxed "$BIN" DR_SPIKE_BASELINE=1 DR_SPIKE_NO_CSP=1 DR_SPIKE_SELFTEST="$PLANDIR/plan.json"
-run 2-control-unsandboxed-must-refuse "$BIN"
-run 3-sandboxed-direct-exec "$SANDBOXED" DR_SPIKE_NO_CSP=1 DR_SPIKE_SELFTEST="$APP/Contents/Resources/plan.json"
+run 1-baseline-unsandboxed "$BIN" DR_SPIKE_HEADLESS="$HL" DR_SPIKE_BASELINE=1 DR_SPIKE_NO_CSP=1 DR_SPIKE_SELFTEST="$PLANDIR/plan.json"
+run 2-control-unsandboxed-must-refuse "$BIN" DR_SPIKE_HEADLESS="$HL"
+run 3-sandboxed-direct-exec "$SANDBOXED" DR_SPIKE_HEADLESS="$HL" DR_SPIKE_NO_CSP=1 DR_SPIKE_SELFTEST="$APP/Contents/Resources/plan.json"
 
 # The same bundle launched through LaunchServices, as a user double-clicking it would.
-open -n -W --env DR_SPIKE_NO_CSP=1 --env DR_SPIKE_SELFTEST="$APP/Contents/Resources/plan.json" \
+open -n -W --env DR_SPIKE_HEADLESS="$HL" --env DR_SPIKE_NO_CSP=1 --env DR_SPIKE_SELFTEST="$APP/Contents/Resources/plan.json" \
   --stdout "$OUT/3b-sandboxed-open.log" --stderr "$OUT/3b-sandboxed-open.log" "$APP" &
 OPEN=$!
 ( sleep 150; pkill -f "$APP/Contents/MacOS/dr-desktop" ) & W=$!
@@ -44,7 +47,7 @@ echo "RESULT 3b-sandboxed-open report: $(grep -m1 -oE 'selftest report: .*' "$OU
 
 # Listeners while the sandboxed app idles (launched via LaunchServices), including WebKit's XPC
 # helpers, which launchd starts outside our process tree.
-open -n --stderr "$OUT/4-idle.log" "$APP"
+open -n --env DR_SPIKE_HEADLESS="$HL" --stderr "$OUT/4-idle.log" "$APP"
 sleep 20
 P=$(pgrep -f "$APP/Contents/MacOS/dr-desktop" | head -1)
 echo "RESULT idle app pid: ${P:-none (app exited, see 4-idle.log: $(tail -1 "$OUT/4-idle.log"))}"

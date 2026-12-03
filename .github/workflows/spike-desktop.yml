@@ -89,6 +89,9 @@ jobs:
           go build -C ${{ matrix.dir }} -tags "${{ matrix.tags }}" -ldflags "-s -w" -o "$PWD/app-release" .
           ! strings app-release | grep -q DR_SPIKE
       - name: Run spike checks
+        env:
+          # Runners have no OpenGL pixel format, so Fyne's GLFW window cannot open there.
+          DR_SPIKE_HEADLESS: ${{ matrix.app == 'fyne' && '1' || '' }}
         run: |
           python3 -I spike/desktop/make-plan.py . plan
           mkdir -p out
