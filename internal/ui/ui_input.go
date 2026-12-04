@@ -6,7 +6,6 @@ package ui
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -169,18 +168,9 @@ func (m *MnemonicsFormModel) ensurePrivateKeyFile(files VaultsDataFiles) error {
 					continue
 				}
 				nonEmpty = true
-				info, err := os.Stat(path)
-				if err != nil {
-					return errors2.Errorf("unable to see file `%s` - does it exist?", path)
+				if err := validatePrivateKeyFile(path); err != nil {
+					return err
 				}
-				if info.IsDir() {
-					return errors2.Errorf("private key path `%s` is a directory", path)
-				}
-				f, err := os.Open(path)
-				if err != nil {
-					return errors2.Errorf("unable to read file `%s`", path)
-				}
-				_ = f.Close()
 			}
 			if !nonEmpty {
 				return errors2.New("private key path cannot be empty")

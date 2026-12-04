@@ -94,6 +94,24 @@ func ValidateMnemonics(mnemonic string) error {
 	return nil
 }
 
+// validatePrivateKeyFile checks that a private key path is an existing, readable file. The -keys
+// flag and the interactive key prompt share it, so both reject the same paths with the same error.
+func validatePrivateKeyFile(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return errors2.Errorf("unable to see private key file `%s` - does it exist?: %s", path, err)
+	}
+	if info.IsDir() {
+		return errors2.Errorf("private key path `%s` is a directory", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return errors2.Errorf("unable to read private key file `%s`: %s", path, err)
+	}
+	_ = f.Close()
+	return nil
+}
+
 func ValidateFiles(appConfig *config.AppConfig) error {
 	files := appConfig.Filenames
 	processedFiles := make([]string, 0)
@@ -106,8 +124,8 @@ func ValidateFiles(appConfig *config.AppConfig) error {
 
 	// Check -keys paths up front, so a missing key is named before the mnemonics form runs.
 	for _, keyFile := range appConfig.PrivateKeyFiles {
-		if _, err := os.Stat(keyFile); err != nil {
-			return errors2.Errorf("⚠ unable to see private key file `%s` - does it exist?: %s", keyFile, err)
+		if err := validatePrivateKeyFile(keyFile); err != nil {
+			return errors2.Errorf("⚠ %s", err)
 		}
 	}
 

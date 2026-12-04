@@ -104,6 +104,17 @@ func TestValidateFiles(t *testing.T) {
 		assert.ErrorContains(t, err, missingKeyPath)
 	})
 
+	t.Run("private key path that is a directory errors", func(t *testing.T) {
+		bundlePath := makeBundleZip(t)
+		keyDir := t.TempDir()
+
+		cfg := config.AppConfig{Filenames: []string{bundlePath}, PrivateKeyFiles: []string{keyDir}}
+		err := ValidateFiles(&cfg)
+		assert.Error(t, err)
+		assert.ErrorContains(t, err, "is a directory")
+		assert.ErrorContains(t, err, keyDir)
+	})
+
 	t.Run("existing private key files pass", func(t *testing.T) {
 		bundlePath := makeBundleZip(t)
 		keyPath := filepath.Join(t.TempDir(), "vs1_priv.pem")
