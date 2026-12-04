@@ -70,6 +70,18 @@ sudo chown root:root "$OUT/electron-suid/chrome-sandbox" && sudo chmod 4755 "$OU
 run electron-3-default-apparmor-suid-sandbox-no-jail nojail "$OUT/electron-suid/electron"
 run electron-4-default-apparmor-suid-sandbox-jailed jail "$OUT/electron-suid/electron"
 sudo rm -rf "$OUT/electron-suid"
+# What Ubuntu ships for Chrome and other Chromium apps: an AppArmor profile, installed as root, that
+# lets this one executable create user namespaces while the global restriction stays on.
+printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile dr-electron-spike %s flags=(unconfined) {\n  userns,\n}\n' \
+  "$OUT/electron/electron" | sudo tee /etc/apparmor.d/dr-electron-spike > /dev/null
+if sudo apparmor_parser -r /etc/apparmor.d/dr-electron-spike; then
+  echo "RESULT apparmor profile with userns loaded for $OUT/electron/electron"
+  run electron-4b-default-apparmor-profile-no-jail nojail "$OUT/electron/electron"
+  run electron-4c-default-apparmor-profile-jailed jail "$OUT/electron/electron"
+  sudo apparmor_parser -R /etc/apparmor.d/dr-electron-spike; sudo rm -f /etc/apparmor.d/dr-electron-spike
+else
+  echo "RESULT apparmor profile: load failed"
+fi
 
 sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 || true
 apparmor
