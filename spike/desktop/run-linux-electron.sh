@@ -78,6 +78,14 @@ if sudo apparmor_parser -r /etc/apparmor.d/dr-electron-spike; then
   echo "RESULT apparmor profile with userns loaded for $OUT/electron/electron"
   run electron-4b-default-apparmor-profile-no-jail nojail "$OUT/electron/electron"
   run electron-4c-default-apparmor-profile-jailed jail "$OUT/electron/electron"
+  # In the product the jail is created by the Go app, so it would carry the same kind of profile.
+  printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile dr-ejail-spike %s flags=(unconfined) {\n  userns,\n}\n' \
+    "$EPROBE_JAIL_BIN" | sudo tee /etc/apparmor.d/dr-ejail-spike > /dev/null
+  if sudo apparmor_parser -r /etc/apparmor.d/dr-ejail-spike; then
+    echo "RESULT apparmor profile with userns loaded for the jail launcher too"
+    run electron-4d-default-apparmor-profiles-jailed jail "$OUT/electron/electron"
+    sudo apparmor_parser -R /etc/apparmor.d/dr-ejail-spike; sudo rm -f /etc/apparmor.d/dr-ejail-spike
+  fi
   sudo apparmor_parser -R /etc/apparmor.d/dr-electron-spike; sudo rm -f /etc/apparmor.d/dr-electron-spike
 else
   echo "RESULT apparmor profile: load failed"
