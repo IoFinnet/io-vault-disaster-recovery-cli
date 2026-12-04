@@ -4,6 +4,8 @@
 # process's image path. Prints RESULT lines. Needs an elevated shell (CI runner).
 # With -Sidecar, the Go sidecar (stand-in for the recovery code) sits next to electron.exe; it is a
 # separate program, so it needs its own rule, and run 2 shows what happens without one.
+# Then the same with Electron's fuses turned off (electron-fuses\flip.mjs, needs `npm ci` there first)
+# and the debugger and run-as-node checks (see electron-debug-checks.sh for what each one tries).
 # Usage: run-windows-electron.ps1 <out-dir> [-Sidecar <eprobe-sidecar.exe>]
 param([string]$Out, [string]$Sidecar)
 $ErrorActionPreference = 'Continue'
@@ -33,12 +35,17 @@ $Exe = Join-Path $Out 'electron\electron.exe'
 $SidecarExe = Join-Path $Out 'electron\eprobe-sidecar.exe'
 if ($Sidecar) { Copy-Item $Sidecar $SidecarExe }
 "RESULT electron: $zip, checksum ok"
+$FusedDir = Join-Path $Out 'electron-fused'
+Copy-Item (Join-Path $Out 'electron') $FusedDir -Recurse
+$FusedExe = Join-Path $FusedDir 'electron.exe'
+node (Join-Path $Here 'electron-fuses\flip.mjs') $FusedExe
+if ($LASTEXITCODE -ne 0) { 'RESULT fuses: flip failed' }
 
-function Run-Electron([string]$Name) {
+function Run-Electron([string]$Name, [string]$Bin = $Exe) {
   $file = Join-Path $Out "$Name.txt"
   Remove-Item $file -ErrorAction SilentlyContinue
   $env:EPROBE_OUT = $file
-  $p = Start-Process -FilePath $Exe -PassThru -RedirectStandardError (Join-Path $Out "$Name.err.log") -RedirectStandardOutput (Join-Path $Out "$Name.log")
+  $p = Start-Process -FilePath $Bin -PassThru -RedirectStandardError (Join-Path $Out "$Name.err.log") -RedirectStandardOutput (Join-Path $Out "$Name.log")
   $procs = $null
   for ($t = 0; $t -lt 120 -and -not $p.HasExited; $t++) {
     Start-Sleep 1
@@ -63,7 +70,7 @@ function Run-Electron([string]$Name) {
   $tcpLine = [regex]::Match($text, 'EPROBE (main tcp .*)').Groups[1].Value
   "RESULT ${Name}: $result · $tcpLine · exit=$code"
   if ($procs) {
-    $other = @($procs | Where-Object { $_.Path -ne $Exe })
+    $other = @($procs | Where-Object { $_.Path -ne $Bin })
     "RESULT $Name processes: $(@($procs).Count), not electron.exe (not covered by the rule): $($other.Count) $($other.Path -join '; '), listening tcp: $(($procs | Measure-Object Tcp -Sum).Sum), udp: $(($procs | Measure-Object Udp -Sum).Sum)"
   } else {
     "RESULT $Name processes: no PIDS line, see $Name.txt"
@@ -84,3 +91,48 @@ if ($Sidecar) {
   "RESULT firewall rule: outbound block for $SidecarExe"
   Run-Electron 'electron-3-firewalled-with-sidecar-rule'
 }
+
+New-NetFirewallRule -DisplayName 'dr-spike electron fused' -Direction Outbound -Action Block -Program $FusedExe | Out-Null
+New-NetFirewallRule -DisplayName 'dr-spike sidecar fused' -Direction Outbound -Action Block -Program (Join-Path $FusedDir 'eprobe-sidecar.exe') | Out-Null
+Run-Electron 'electron-4-firewalled-fused' $FusedExe
+
+# Debug-Checks <label> <allow 0|1> <electron dir>: allow=1 turns main.js's guard off, for the control
+# run on the unfused build. The firewall only blocks outbound traffic, so a debugger port on
+# 127.0.0.1 would still be reachable; the checks look for a listener on it.
+function Debug-Checks([string]$Label, [string]$Allow, [string]$Dir) {
+  $exe = Join-Path $Dir 'electron.exe'
+  $hole = (Join-Path $Dir 'resources\app\hole.js') -replace '\\', '/'
+  $checks = [ordered]@{
+    'run-as-node'           = @{ Env = @{ ELECTRON_RUN_AS_NODE = '1' }; Args = @($hole); Port = 0 }
+    'node-options'          = @{ Env = @{ NODE_OPTIONS = "--require $hole" }; Args = @(); Port = 0 }
+    'inspect'               = @{ Env = @{}; Args = @('--inspect=127.0.0.1:9229'); Port = 9229 }
+    'remote-debugging-port' = @{ Env = @{}; Args = @('--remote-debugging-port=9222'); Port = 9222 }
+  }
+  foreach ($c in $checks.Keys) {
+    $k = $checks[$c]
+    $base = Join-Path $Out "debug-$Label-$c"
+    Remove-Item "$base.txt" -ErrorAction SilentlyContinue
+    $vars = @{ EPROBE_OUT = "$base.txt"; EPROBE_ALLOW_DEBUG = $Allow } + $k.Env
+    foreach ($v in $vars.Keys) { Set-Item "env:$v" $vars[$v] }
+    $sp = @{ FilePath = $exe; PassThru = $true; RedirectStandardOutput = "$base.log"; RedirectStandardError = "$base.err.log" }
+    if ($k.Args.Count) { $sp.ArgumentList = $k.Args }
+    $p = Start-Process @sp
+    foreach ($v in $vars.Keys) { Remove-Item "env:$v" }
+    $listening = if ($k.Port) { 'no' } else { 'n/a' }
+    for ($t = 0; $t -lt 25 -and -not $p.HasExited; $t++) {
+      Start-Sleep 1
+      if ($k.Port -and $listening -eq 'no' -and (Get-NetTCPConnection -State Listen -LocalPort $k.Port -ErrorAction SilentlyContinue)) { $listening = 'yes' }
+    }
+    Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$Dir\*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep 1
+    $text = (@("$base.txt", "$base.log", "$base.err.log") | Where-Object { Test-Path $_ } | ForEach-Object { Get-Content $_ -Raw }) -join "`n"
+    $hit = if ($text -match 'EPROBE HOLE') { 'YES' } else { 'no' }
+    $refused = if ($text -match 'EPROBE refused') { 'yes' } else { 'no' }
+    $msg = [regex]::Match($text, '(Debugger|DevTools) listening on \S*').Value -replace ' ', '_'
+    if (-not $msg) { $msg = 'none' }
+    "RESULT debug $Label ${c}: hole=$hit listening=$listening refused=$refused message=$msg"
+  }
+}
+
+Debug-Checks 'control-unfused' '1' (Join-Path $Out 'electron')
+Debug-Checks 'fused' '0' $FusedDir

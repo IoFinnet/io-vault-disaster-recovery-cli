@@ -133,6 +133,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the Electron fuses tool
+        run: npm ci --ignore-scripts --prefix spike/desktop/electron-fuses
       - name: Build the Go sidecar for the Electron probe
         run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/eprobe-sidecar" ./spike/desktop/eprobe-sidecar
       - name: Run sandbox checks
@@ -170,6 +175,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb libnss3 libgbm1 libasound2t64 libgtk-3-0t64 \
             libatk-bridge2.0-0t64 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the Electron fuses tool
+        run: npm ci --ignore-scripts --prefix spike/desktop/electron-fuses
       - name: Build the Go sidecar for the Electron probe
         run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/eprobe-sidecar" ./spike/desktop/eprobe-sidecar
       - name: Run isolation checks
@@ -196,6 +206,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the Electron fuses tool
+        run: npm ci --ignore-scripts --prefix spike/desktop/electron-fuses
       - name: Build the Go sidecar for the Electron probe
         run: |
           $env:CGO_ENABLED = '0'

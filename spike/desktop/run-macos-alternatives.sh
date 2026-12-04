@@ -2,7 +2,9 @@
 # BONY-3613 spike: web-UI runtimes other than WKWebView in the same ad-hoc signed App Sandbox without
 # network entitlements, each with a network.client control:
 #   legacy   WebKitLegacy WebView, renders in the app's own process (legacyprobe.m)
-#   electron Electron Mac App Store build, helper apps inherit the sandbox (electron-probe/)
+#   electron Electron Mac App Store build, helper apps inherit the sandbox (electron-probe/); also
+#            with its fuses turned off (electron-fuses/flip.mjs, needs `npm ci` there first), plus
+#            the debugger and run-as-node checks (electron-debug-checks.sh)
 #   sciter   Sciter.JS scapp, single process (sciter-probe.htm)
 # For each run: did the page render, did fetch() from the page reach the internet, and is every
 # process of the app tree sandboxed. Prints RESULT lines. Usage: run-macos-alternatives.sh <out-dir>
@@ -72,9 +74,13 @@ if [ -n "$ESUM" ] && curl -fsSL -o "$OUT/$EZIP" "$EURL/$EZIP" &&
   (cd "$OUT" && echo "$ESUM  $EZIP" | shasum -a 256 -c - >/dev/null); then
   echo "RESULT electron: $EZIP $(stat -f %z "$OUT/$EZIP") bytes, checksum ok"
   rm -rf "$OUT/electron"; mkdir -p "$OUT/electron"; ditto -x -k "$OUT/$EZIP" "$OUT/electron"
-  for v in sandboxed:entitlements-electron-parent.plist netclient:entitlements-electron-parent-netclient.plist; do
+  for v in sandboxed:entitlements-electron-parent.plist netclient:entitlements-electron-parent-netclient.plist fused:entitlements-electron-parent.plist; do
     A="$OUT/Electron-${v%%:*}.app"; rm -rf "$A"; ditto "$OUT/electron/Electron.app" "$A"
     mkdir -p "$A/Contents/Resources/app"; cp "$HERE"/electron-probe/* "$A/Contents/Resources/app/"
+    # Fuses live in the framework binary; flip them before signing, which seals the result.
+    if [ "${v%%:*}" = fused ]; then
+      node "$HERE/electron-fuses/flip.mjs" "$A" || echo "RESULT fuses: flip failed"
+    fi
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.iofinnet.dr-electron-spike" \
       -c "Add :ElectronTeamID string SPIKE00000" "$A/Contents/Info.plist"
     # Inside out: nested code first, helper apps with the inheriting entitlements, the app last.
@@ -96,6 +102,14 @@ if [ -n "$ESUM" ] && curl -fsSL -o "$OUT/$EZIP" "$EURL/$EZIP" &&
   echo "RESULT electron app size: $(du -sh "$OUT/Electron-sandboxed.app" | cut -f1)"
   run electron-1-sandboxed EPROBE "$OUT/Electron-sandboxed.app/Contents/MacOS/Electron"
   run electron-2-sandboxed-netclient EPROBE "$OUT/Electron-netclient.app/Contents/MacOS/Electron"
+  run electron-3-sandboxed-fused EPROBE "$OUT/Electron-fused.app/Contents/MacOS/Electron"
+  # The control is the unfused sandboxed app with main.js's guard off, then the app as it would ship.
+  . "$HERE/electron-debug-checks.sh"
+  for v in control-unfused:sandboxed:1 fused:fused:0; do
+    IFS=: read -r label app allow <<< "$v"
+    debug_checks "$label" "$allow" "$OUT/Electron-$app.app/Contents/MacOS/Electron" \
+      "$OUT/Electron-$app.app/Contents/Resources/app" "$OUT/Electron-$app.app/"
+  done
   grep -hE 'EPROBE (renderer gone|child process gone|load failed)' "$OUT"/electron-*.log | sort | uniq -c | sed 's/^/RESULT electron event: /'
   rm -rf "$OUT/electron" "$OUT/$EZIP" "$OUT"/Electron-*.app
 else

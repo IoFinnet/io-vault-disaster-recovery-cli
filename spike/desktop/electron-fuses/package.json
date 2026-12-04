@@ -1,0 +1,9 @@
+{
+  "name": "dr-electron-fuses-spike",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@electron/fuses": "2.1.3"
+  }
+}

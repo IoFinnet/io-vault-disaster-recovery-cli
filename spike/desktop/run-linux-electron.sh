@@ -2,8 +2,9 @@
 # BONY-3613 spike: Electron on Linux inside the same jail as dr-desktop (internal/netjail: a new user
 # and network namespace with only loopback), plus a baseline without the jail. For each run: did the
 # page render, did fetch() from the page and a TCP connect from the main process reach the internet,
-# and is every Electron process in the jail's network namespace. Prints RESULT lines.
-# Usage: run-linux-electron.sh <out-dir>
+# and is every Electron process in the jail's network namespace. Then the same with Electron's fuses
+# turned off (electron-fuses/flip.mjs, needs `npm ci` there first) and the debugger and run-as-node
+# checks (electron-debug-checks.sh). Prints RESULT lines. Usage: run-linux-electron.sh <out-dir>
 set -u
 mkdir -p "$1"; OUT=$(cd "$1" && pwd)
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -21,19 +22,17 @@ mkdir -p "$OUT/electron/resources/app"; cp "$HERE"/electron-probe/* "$OUT/electr
 # The Go sidecar (stand-in for the recovery code) next to the Electron executable.
 [ -n "${EPROBE_SIDECAR_BIN:-}" ] && cp "$EPROBE_SIDECAR_BIN" "$OUT/electron/eprobe-sidecar"
 echo "RESULT electron: $EZIP, checksum ok, unpacked $(du -sh "$OUT/electron" | cut -f1)"
+rm -rf "$OUT/electron-fused"; cp -a "$OUT/electron" "$OUT/electron-fused"
+node "$HERE/electron-fuses/flip.mjs" "$OUT/electron-fused/electron" || echo "RESULT fuses: flip failed"
 
-# Ubuntu 24.04 restricts unprivileged user namespaces by default; dr-desktop needs them too (run 2 of
-# run-linux.sh), and so does Chromium's own sandbox.
-echo "RESULT apparmor_restrict_unprivileged_userns=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo n/a)"
-sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 || true
 HOSTNS=$(readlink /proc/self/ns/net)
 
-# run <name> <jail|nojail>: Xvfb stays outside, Electron runs inside the jail and reaches the display
-# through the X socket file, as dr-desktop does.
+# run <name> <jail|nojail> <electron executable>: Xvfb stays outside, Electron runs inside the jail
+# and reaches the display through the X socket file, as dr-desktop does.
 run() {
-  local name=$1 mode=$2 jail=()
+  local name=$1 mode=$2 exe=$3 jail=()
   [ "$mode" = jail ] && jail=(unshare --user --map-user="$(id -u)" --map-group="$(id -g)" --net --)
-  xvfb-run -a "${jail[@]}" "$OUT/electron/electron" > "$OUT/$name.log" 2>&1 &
+  xvfb-run -a "${jail[@]}" "$exe" > "$OUT/$name.log" 2>&1 &
   local p=$! t=0 pids=""
   while kill -0 $p 2>/dev/null; do
     sleep 1; t=$((t + 1))
@@ -57,6 +56,20 @@ run() {
   grep -hE 'EPROBE (renderer gone|child process gone|load failed)|FATAL|sandbox' "$OUT/$name.log" | sort | uniq -c | head -5 | sed "s/^/RESULT $name event: /"
 }
 
-run electron-1-baseline-no-jail nojail
-run electron-2-jailed jail
-rm -rf "$OUT/electron" "$OUT/$EZIP"
+run electron-1-baseline-no-jail nojail "$OUT/electron/electron"
+
+# Ubuntu 24.04 restricts unprivileged user namespaces by default (AppArmor). The Go apps pass with the
+# default; this run shows whether Electron (Chromium's own sandbox inside the jail) does too.
+echo "RESULT apparmor_restrict_unprivileged_userns=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo n/a)"
+run electron-2-jailed-default-apparmor jail "$OUT/electron/electron"
+sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 || true
+echo "RESULT apparmor_restrict_unprivileged_userns=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo n/a)"
+run electron-3-jailed jail "$OUT/electron/electron"
+run electron-4-jailed-fused jail "$OUT/electron-fused/electron"
+
+# Outside the jail, so a debugger port would be reachable from the host: the control is the unfused
+# build with main.js's guard off, then the build as it would ship.
+. "$HERE/electron-debug-checks.sh"
+debug_checks control-unfused 1 "$OUT/electron/electron" "$OUT/electron/resources/app" "$OUT/electron/" xvfb-run -a
+debug_checks fused 0 "$OUT/electron-fused/electron" "$OUT/electron-fused/resources/app" "$OUT/electron-fused/" xvfb-run -a
+rm -rf "$OUT/electron" "$OUT/electron-fused" "$OUT/$EZIP"

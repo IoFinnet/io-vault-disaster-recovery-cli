@@ -9,13 +9,22 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 
-// A fresh profile per run: no HTTP cache or state carried over from an earlier (unisolated) run.
-app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'eprobe-')));
-
 const say = (m) => {
   process.stdout.write(`EPROBE ${m}\n`);
   if (process.env.EPROBE_OUT) fs.appendFileSync(process.env.EPROBE_OUT, `EPROBE ${m}\n`);
 };
+
+// Refuse debugger and remote-debugging switches before Chromium acts on them. There is no fuse for
+// --remote-debugging-port/pipe (Chromium switches), and the inspect fuse only covers the Node flags.
+// EPROBE_ALLOW_DEBUG exists for the spike's control run only, to show what the guard stops.
+const debugSwitch = process.argv.find((a) => /^--(inspect|remote-debugging|js-flags)/.test(a));
+if (debugSwitch && process.env.EPROBE_ALLOW_DEBUG !== '1') {
+  say(`refused: debug switch ${debugSwitch}`);
+  process.exit(3);
+}
+
+// A fresh profile per run: no HTTP cache or state carried over from an earlier (unisolated) run.
+app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'eprobe-')));
 
 function tcpProbe() {
   return new Promise((resolve) => {
