@@ -28,10 +28,11 @@ node "$HERE/electron-fuses/flip.mjs" "$OUT/electron-fused/electron" || echo "RES
 HOSTNS=$(readlink /proc/self/ns/net)
 
 # run <name> <jail|nojail> <electron executable>: Xvfb stays outside, Electron runs inside the jail
-# and reaches the display through the X socket file, as dr-desktop does.
+# and reaches the display through the X socket file, as dr-desktop does. The jail is ejail (built
+# from spike/desktop/ejail, path in EPROBE_JAIL_BIN), which creates the namespaces like netjail.
 run() {
   local name=$1 mode=$2 exe=$3 jail=()
-  [ "$mode" = jail ] && jail=(unshare --user --map-user="$(id -u)" --map-group="$(id -g)" --net --)
+  [ "$mode" = jail ] && jail=("$EPROBE_JAIL_BIN")
   xvfb-run -a "${jail[@]}" "$exe" > "$OUT/$name.log" 2>&1 &
   local p=$! t=0 pids=""
   while kill -0 $p 2>/dev/null; do
@@ -56,16 +57,25 @@ run() {
   grep -hE 'EPROBE (renderer gone|child process gone|load failed)|FATAL|sandbox' "$OUT/$name.log" | sort | uniq -c | head -5 | sed "s/^/RESULT $name event: /"
 }
 
-run electron-1-baseline-no-jail nojail "$OUT/electron/electron"
+apparmor() { echo "RESULT apparmor_restrict_unprivileged_userns=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo n/a)"; }
 
-# Ubuntu 24.04 restricts unprivileged user namespaces by default (AppArmor). The Go apps pass with the
-# default; this run shows whether Electron (Chromium's own sandbox inside the jail) does too.
-echo "RESULT apparmor_restrict_unprivileged_userns=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo n/a)"
-run electron-2-jailed-default-apparmor jail "$OUT/electron/electron"
+# Ubuntu 24.04 restricts unprivileged user namespaces with AppArmor by default. The Go apps pass with
+# the default; Chromium's own sandbox needs a user namespace with capabilities, or the setuid
+# chrome-sandbox helper (root-owned, mode 4755, which only an installer running as root can set up).
+apparmor
+run electron-1-default-apparmor-no-jail nojail "$OUT/electron/electron"
+run electron-2-default-apparmor-jailed jail "$OUT/electron/electron"
+rm -rf "$OUT/electron-suid"; cp -a "$OUT/electron" "$OUT/electron-suid"
+sudo chown root:root "$OUT/electron-suid/chrome-sandbox" && sudo chmod 4755 "$OUT/electron-suid/chrome-sandbox"
+run electron-3-default-apparmor-suid-sandbox-no-jail nojail "$OUT/electron-suid/electron"
+run electron-4-default-apparmor-suid-sandbox-jailed jail "$OUT/electron-suid/electron"
+sudo rm -rf "$OUT/electron-suid"
+
 sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 || true
-echo "RESULT apparmor_restrict_unprivileged_userns=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo n/a)"
-run electron-3-jailed jail "$OUT/electron/electron"
-run electron-4-jailed-fused jail "$OUT/electron-fused/electron"
+apparmor
+run electron-5-baseline-no-jail nojail "$OUT/electron/electron"
+run electron-6-jailed jail "$OUT/electron/electron"
+run electron-7-jailed-fused jail "$OUT/electron-fused/electron"
 
 # Outside the jail, so a debugger port would be reachable from the host: the control is the unfused
 # build with main.js's guard off, then the build as it would ship.

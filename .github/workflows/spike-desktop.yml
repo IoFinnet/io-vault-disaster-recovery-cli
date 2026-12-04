@@ -182,9 +182,12 @@ jobs:
         run: npm ci --ignore-scripts --prefix spike/desktop/electron-fuses
       - name: Build the Go sidecar for the Electron probe
         run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/eprobe-sidecar" ./spike/desktop/eprobe-sidecar
+      - name: Build the namespace launcher (same clone flags and ID maps as internal/netjail)
+        run: go build -o "$RUNNER_TEMP/ejail" ./spike/desktop/ejail
       - name: Run isolation checks
         env:
           EPROBE_SIDECAR_BIN: ${{ runner.temp }}/eprobe-sidecar
+          EPROBE_JAIL_BIN: ${{ runner.temp }}/ejail
         run: |
           mkdir -p out
           spike/desktop/run-linux-electron.sh out | tee out/results.txt
