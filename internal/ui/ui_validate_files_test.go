@@ -91,6 +91,28 @@ func TestValidateFiles(t *testing.T) {
 		assert.Empty(t, cfg.ZipExtractedDirs)
 	})
 
+	t.Run("missing private key file errors", func(t *testing.T) {
+		bundlePath := makeBundleZip(t)
+		keyPath := filepath.Join(t.TempDir(), "vs1_priv.pem")
+		assert.NoError(t, os.WriteFile(keyPath, []byte("key"), 0o600))
+		missingKeyPath := filepath.Join(t.TempDir(), "does-not-exist.pem")
+
+		cfg := config.AppConfig{Filenames: []string{bundlePath}, PrivateKeyFiles: []string{keyPath, missingKeyPath}}
+		err := ValidateFiles(&cfg)
+		assert.Error(t, err)
+		assert.ErrorContains(t, err, "unable to see private key file")
+		assert.ErrorContains(t, err, missingKeyPath)
+	})
+
+	t.Run("existing private key files pass", func(t *testing.T) {
+		bundlePath := makeBundleZip(t)
+		keyPath := filepath.Join(t.TempDir(), "vs1_priv.pem")
+		assert.NoError(t, os.WriteFile(keyPath, []byte("key"), 0o600))
+
+		cfg := config.AppConfig{Filenames: []string{bundlePath}, PrivateKeyFiles: []string{keyPath}}
+		assert.NoError(t, ValidateFiles(&cfg))
+	})
+
 	t.Run("bundle with legacy zip errors", func(t *testing.T) {
 		bundlePath := makeBundleZip(t)
 		legacyPath := makeLegacyZip(t, shareJSON)

@@ -104,6 +104,13 @@ func ValidateFiles(appConfig *config.AppConfig) error {
 		zipExtractedDirs = append(zipExtractedDirs, appConfig.ZipExtractedDirs...)
 	}
 
+	// Check -keys paths up front, so a missing key is named before the mnemonics form runs.
+	for _, keyFile := range appConfig.PrivateKeyFiles {
+		if _, err := os.Stat(keyFile); err != nil {
+			return errors2.Errorf("⚠ unable to see private key file `%s` - does it exist?: %s", keyFile, err)
+		}
+	}
+
 	// First pass: existence, dedupe, and classify. Bundle zips pass through unextracted
 	// (expanded later by the recovery pipeline); incompatible mixes are rejected here.
 	uniqueFiles := make(map[string]struct{})
