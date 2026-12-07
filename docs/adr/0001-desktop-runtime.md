@@ -14,7 +14,9 @@
   - https://github.com/IoFinnet/io-vault-disaster-recovery-cli/actions/runs/47322905945 (commit
     `10f8746`): "Electron hardening";
   - https://github.com/IoFinnet/io-vault-disaster-recovery-cli/actions/runs/47325923725 (commit
-    `7192a05`): "Electron on Linux under the default AppArmor policy"
+    `7192a05`): "Electron on Linux under the default AppArmor policy";
+  - https://github.com/IoFinnet/io-vault-disaster-recovery-cli/actions/runs/47787359885 (commit
+    `25886df`): "Electron sealed into asar" and the Windows size
 
 ## Decision
 
@@ -77,7 +79,7 @@ Electron starts and talks to over stdin/stdout only, with no sockets.
 - **Passes** on Linux, macOS (arm64, amd64) and Windows, sidecar included.
 - Keeps the web UI and the component library; one runtime on every OS.
 - **Costs:**
-  - 250 to 280 MB per platform (a full Chromium and Node);
+  - 250 to 360 MB per platform (a full Chromium and Node);
   - 4 to 5 processes per app; each is a route for data to leave by IPC, though all of them are
     inside the isolation;
   - on macOS it must be the Mac App Store build (`mas`), with `ElectronTeamID` in `Info.plist`, an
@@ -89,6 +91,10 @@ Electron starts and talks to over stdin/stdout only, with no sockets.
     `EnableNodeCliInspectArguments`, and the main process must refuse `--remote-debugging-*` and
     `--inspect*` switches (there is no fuse for the Chromium ones); the spike does both and they
     close every hole it tried (see "Electron hardening");
+  - the app must ship packed into `app.asar` with `OnlyLoadAppFromAsar` and
+    `EnableEmbeddedAsarIntegrityValidation` on; on macOS and Windows an edited archive then refuses
+    to start, on Linux Electron has no such check and the install directory must be root-owned (see
+    "Electron sealed into asar");
   - on Linux, Chromium's own sandbox does not start under Ubuntu 24.04's default AppArmor policy
     (see "Electron on Linux under the default AppArmor policy");
   - Electron ships a new major about every 8 weeks; staying on a supported version is ongoing work.
@@ -194,7 +200,7 @@ and uncached requests per run, and report the process IDs of every helper so eac
 | Processes isolated | 4 of 4 in the jail netns, only `lo` | 5 of 5 sandboxed | 5 of 5 sandboxed | 5 of 5 under a rule |
 | Listeners | 0 | | | 0 TCP, 0 UDP |
 | Control: same probes reach the internet | baseline, yes | with `network.client`, yes | same | baseline, yes |
-| Size | 278 MB unpacked | 254 MB app | 260 MB app | |
+| Size | 278 MB unpacked | 254 MB app | 260 MB app | 361 MiB unpacked |
 
 On Windows, with a rule for `electron.exe` only, the page and the main process are blocked but the
 sidecar **connects**: it is a separate executable, so it needs its own rule. All Electron processes
@@ -225,9 +231,27 @@ TCP connect to it on 127.0.0.1 succeeds.
 | `--remote-debugging-port=9222` | DevTools port open | no port (the sandbox denies listening) | refused at start, no port |
 
 With the fuses off, Electron still renders and stays isolated on every OS, and the macOS signature
-stays valid when the fuses are flipped before signing. Not covered: `OnlyLoadAppFromAsar` and
-`EnableEmbeddedAsarIntegrityValidation`, which need the app packed into an asar archive and stop
-anyone from editing the shipped JavaScript.
+stays valid when the fuses are flipped before signing.
+
+### Electron sealed into asar
+
+The build as it would ship (`spike/desktop/electron-fuses/seal.mjs`): the app packed into
+`app.asar` with `@electron/asar` 4.3.4, the hash of its header embedded where Electron looks for it
+(`ElectronAsarIntegrity` in `Info.plist` plus the digest in the framework binary on macOS, an
+`INTEGRITY/ELECTRONASAR` resource in `electron.exe` on Windows, both as `@electron/packager` writes
+them), the fuses above off and `OnlyLoadAppFromAsar` and `EnableEmbeddedAsarIntegrityValidation` on.
+Then two copies are changed after install: the archive edited in place (same length, so only the
+per-file hashes catch it) and the archive replaced by a plain `app` folder. macOS copies are
+re-signed ad hoc, so only Electron's own check can stop them.
+
+| | Linux | macOS arm64 | macOS amd64 | Windows |
+|---|---|---|---|---|
+| Sealed app, isolated: renders, `fetch` and sidecar blocked | yes, 4 of 4 in the jail | yes, 5 of 5 sandboxed | yes, 5 of 5 sandboxed | yes, 5 of 5 under a rule |
+| Archive edited in place | **changed code runs** | refused: `ASAR Integrity Violation`, exit 1 | same | same |
+| Archive replaced by an `app` folder | refused, exit 1 | refused, exit 1 | refused, exit 1 | refused, exit 1 |
+
+Electron has no embedded asar integrity check on Linux, so there the shipped JavaScript is only as
+safe as the install directory: the root-installed package must keep it root-owned.
 
 ### Electron on Linux under the default AppArmor policy
 
@@ -285,7 +309,7 @@ AppArmor's restriction (Fedora, Debian) were not tested.
 | Reuses the web UI and component library | no | yes | yes | yes |
 | Runtimes to maintain | 1 | 1 | 2 | 2 |
 | Processes per app | 1 | 4 to 5 | 3 to 7 (Wails), 5 (macOS) | 3 to 7 (Wails), 1 (macOS) |
-| Size per platform | about 30 MB | 250 to 280 MB | about 20 MB, 255 MB on macOS | about 20 MB |
+| Size per platform | about 30 MB | 250 to 360 MB | about 20 MB, 255 MB on macOS | about 20 MB |
 | JavaScript and npm in the build | no | yes | yes | yes |
 | Secrets in a JS heap | no | yes | yes | yes |
 | Windows firewall rules | 1 | 2 | 2, one tied to the WebView2 version | 2, one tied to the WebView2 version |
@@ -330,7 +354,6 @@ Per option:
 
 1. Agree the option and fill in "Decision" with the pinned version.
 2. **Electron:** sign with a real Developer ID team (the spike used ad-hoc signing and a
-   placeholder team ID) and notarize; pack the app into an asar archive and turn on
-   `OnlyLoadAppFromAsar` and `EnableEmbeddedAsarIntegrityValidation`; build the Linux package with
-   the AppArmor profiles.
+   placeholder team ID) and notarize; build the Linux package with the AppArmor profiles and a
+   root-owned install directory.
 3. **Windows:** decide between installer-created firewall rules and an AppContainer.
