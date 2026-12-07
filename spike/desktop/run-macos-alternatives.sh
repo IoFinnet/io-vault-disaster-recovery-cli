@@ -74,12 +74,16 @@ if [ -n "$ESUM" ] && curl -fsSL -o "$OUT/$EZIP" "$EURL/$EZIP" &&
   (cd "$OUT" && echo "$ESUM  $EZIP" | shasum -a 256 -c - >/dev/null); then
   echo "RESULT electron: $EZIP $(stat -f %z "$OUT/$EZIP") bytes, checksum ok"
   rm -rf "$OUT/electron"; mkdir -p "$OUT/electron"; ditto -x -k "$OUT/$EZIP" "$OUT/electron"
-  for v in sandboxed:entitlements-electron-parent.plist netclient:entitlements-electron-parent-netclient.plist fused:entitlements-electron-parent.plist; do
+  for v in sandboxed:entitlements-electron-parent.plist netclient:entitlements-electron-parent-netclient.plist fused:entitlements-electron-parent.plist sealed:entitlements-electron-parent.plist; do
     A="$OUT/Electron-${v%%:*}.app"; rm -rf "$A"; ditto "$OUT/electron/Electron.app" "$A"
     mkdir -p "$A/Contents/Resources/app"; cp "$HERE"/electron-probe/* "$A/Contents/Resources/app/"
     # Fuses live in the framework binary; flip them before signing, which seals the result.
     if [ "${v%%:*}" = fused ]; then
       node "$HERE/electron-fuses/flip.mjs" "$A" || echo "RESULT fuses: flip failed"
+    fi
+    # The app as it would ship: app.asar with its hash in Info.plist and the integrity fuses on.
+    if [ "${v%%:*}" = sealed ]; then
+      node "$HERE/electron-fuses/seal.mjs" "$A" "$A/Contents/Resources/app" || echo "RESULT seal: failed"
     fi
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.iofinnet.dr-electron-spike" \
       -c "Add :ElectronTeamID string SPIKE00000" "$A/Contents/Info.plist"
@@ -99,10 +103,28 @@ if [ -n "$ESUM" ] && curl -fsSL -o "$OUT/$EZIP" "$EURL/$EZIP" &&
     codesign --force --sign - --entitlements "$HERE/${v#*:}" "$A"
     echo "RESULT electron ${v%%:*} signature: $(codesign --verify --deep --strict "$A" 2>&1 | tail -1 | grep . || echo valid)"
   done
-  echo "RESULT electron app size: $(du -sh "$OUT/Electron-sandboxed.app" | cut -f1)"
+  echo "RESULT electron app size: $(du -sh "$OUT/Electron-sandboxed.app" | cut -f1), sealed: $(du -sh "$OUT/Electron-sealed.app" | cut -f1)"
+  # Two copies of the sealed app changed after install, re-signed ad hoc so only Electron's own check
+  # can stop them: the archive edited in place, and the archive replaced by a plain app folder. The
+  # changed code prints HACKED instead of EPROBE.
+  ditto "$OUT/Electron-sealed.app" "$OUT/Electron-edited.app"
+  node "$HERE/electron-fuses/seal.mjs" tamper "$OUT/Electron-edited.app/Contents/Resources/app.asar"
+  ditto "$OUT/Electron-sealed.app" "$OUT/Electron-swapped.app"
+  rm "$OUT/Electron-swapped.app/Contents/Resources/app.asar"
+  mkdir -p "$OUT/Electron-swapped.app/Contents/Resources/app"; cp "$HERE"/electron-probe/* "$OUT/Electron-swapped.app/Contents/Resources/app/"
+  sed -i '' 's/`EPROBE /`HACKED /' "$OUT/Electron-swapped.app/Contents/Resources/app/main.js"
+  for t in edited swapped; do
+    codesign --force --sign - --entitlements "$HERE/entitlements-electron-parent.plist" "$OUT/Electron-$t.app"
+  done
   run electron-1-sandboxed EPROBE "$OUT/Electron-sandboxed.app/Contents/MacOS/Electron"
   run electron-2-sandboxed-netclient EPROBE "$OUT/Electron-netclient.app/Contents/MacOS/Electron"
   run electron-3-sandboxed-fused EPROBE "$OUT/Electron-fused.app/Contents/MacOS/Electron"
+  run electron-4-sandboxed-sealed EPROBE "$OUT/Electron-sealed.app/Contents/MacOS/Electron"
+  run electron-5-sealed-asar-edited EPROBE "$OUT/Electron-edited.app/Contents/MacOS/Electron"
+  run electron-6-sealed-asar-swapped-for-folder EPROBE "$OUT/Electron-swapped.app/Contents/MacOS/Electron"
+  for n in electron-5-sealed-asar-edited electron-6-sealed-asar-swapped-for-folder; do
+    echo "RESULT $n: changed code ran=$(grep -q HACKED "$OUT/$n.log" && echo YES || echo no) · $(grep -m1 -iE 'integrity|asar|FATAL|Error' "$OUT/$n.log" | cut -c1-200 | grep . || echo 'no error') · $(tail -1 "$OUT/$n.log")"
+  done
   # The control is the unfused sandboxed app with main.js's guard off, then the app as it would ship.
   . "$HERE/electron-debug-checks.sh"
   for v in control-unfused:sandboxed:1 fused:fused:0; do

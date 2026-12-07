@@ -97,9 +97,28 @@ run electron-5-baseline-no-jail nojail "$OUT/electron/electron"
 run electron-6-jailed jail "$OUT/electron/electron"
 run electron-7-jailed-fused jail "$OUT/electron-fused/electron"
 
+# The app as it would ship (electron-fuses/seal.mjs): packed into app.asar, OnlyLoadAppFromAsar on.
+# Then two copies of it changed after install: the archive edited in place, and the archive replaced
+# by a plain app folder. Both print HACKED instead of EPROBE if the changed code runs. Electron has
+# no embedded asar integrity check on Linux, so the edited archive is expected to run here.
+rm -rf "$OUT/electron-sealed"; cp -a "$OUT/electron" "$OUT/electron-sealed"
+node "$HERE/electron-fuses/seal.mjs" "$OUT/electron-sealed/electron" "$OUT/electron/resources/app" || echo "RESULT seal: failed"
+echo "RESULT electron sealed: unpacked $(du -sh "$OUT/electron-sealed" | cut -f1)"
+run electron-8-jailed-sealed jail "$OUT/electron-sealed/electron"
+rm -rf "$OUT/electron-edited"; cp -a "$OUT/electron-sealed" "$OUT/electron-edited"
+node "$HERE/electron-fuses/seal.mjs" tamper "$OUT/electron-edited/resources/app.asar"
+run electron-9-sealed-asar-edited nojail "$OUT/electron-edited/electron"
+rm -rf "$OUT/electron-swapped"; cp -a "$OUT/electron-sealed" "$OUT/electron-swapped"
+rm "$OUT/electron-swapped/resources/app.asar"; cp -r "$HERE/electron-probe" "$OUT/electron-swapped/resources/app"
+sed -i 's/`EPROBE /`HACKED /' "$OUT/electron-swapped/resources/app/main.js"
+run electron-10-sealed-asar-swapped-for-folder nojail "$OUT/electron-swapped/electron"
+for n in electron-9-sealed-asar-edited electron-10-sealed-asar-swapped-for-folder; do
+  echo "RESULT $n: changed code ran=$(grep -q HACKED "$OUT/$n.log" && echo YES || echo no) · $(grep -m1 -iE 'integrity|asar|FATAL|Error' "$OUT/$n.log" | cut -c1-200 | grep . || echo 'no error') · $(tail -1 "$OUT/$n.log")"
+done
+
 # Outside the jail, so a debugger port would be reachable from the host: the control is the unfused
 # build with main.js's guard off, then the build as it would ship.
 . "$HERE/electron-debug-checks.sh"
 debug_checks control-unfused 1 "$OUT/electron/electron" "$OUT/electron/resources/app" "$OUT/electron/" xvfb-run -a
 debug_checks fused 0 "$OUT/electron-fused/electron" "$OUT/electron-fused/resources/app" "$OUT/electron-fused/" xvfb-run -a
-rm -rf "$OUT/electron" "$OUT/electron-fused" "$OUT/$EZIP"
+rm -rf "$OUT/electron" "$OUT/electron-fused" "$OUT/electron-sealed" "$OUT/electron-edited" "$OUT/electron-swapped" "$OUT/$EZIP"

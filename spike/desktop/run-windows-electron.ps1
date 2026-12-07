@@ -34,7 +34,7 @@ Copy-Item (Join-Path $Here 'electron-probe\*') $appDir
 $Exe = Join-Path $Out 'electron\electron.exe'
 $SidecarExe = Join-Path $Out 'electron\eprobe-sidecar.exe'
 if ($Sidecar) { Copy-Item $Sidecar $SidecarExe }
-"RESULT electron: $zip, checksum ok"
+"RESULT electron: $zip, checksum ok, unpacked $([math]::Round(((Get-ChildItem (Join-Path $Out 'electron') -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB)) MiB with the sidecar"
 $FusedDir = Join-Path $Out 'electron-fused'
 Copy-Item (Join-Path $Out 'electron') $FusedDir -Recurse
 $FusedExe = Join-Path $FusedDir 'electron.exe'
@@ -95,6 +95,34 @@ if ($Sidecar) {
 New-NetFirewallRule -DisplayName 'dr-spike electron fused' -Direction Outbound -Action Block -Program $FusedExe | Out-Null
 New-NetFirewallRule -DisplayName 'dr-spike sidecar fused' -Direction Outbound -Action Block -Program (Join-Path $FusedDir 'eprobe-sidecar.exe') | Out-Null
 Run-Electron 'electron-4-firewalled-fused' $FusedExe
+
+# The app as it would ship (electron-fuses\seal.mjs): app.asar with its hash in an exe resource and
+# the integrity fuses on. Then two copies changed after install: the archive edited in place, and
+# the archive replaced by a plain app folder; the changed code prints HACKED instead of EPROBE.
+$SealedDir = Join-Path $Out 'electron-sealed'
+Copy-Item (Join-Path $Out 'electron') $SealedDir -Recurse
+$SealedExe = Join-Path $SealedDir 'electron.exe'
+node (Join-Path $Here 'electron-fuses\seal.mjs') $SealedExe (Join-Path $Out 'electron\resources\app')
+if ($LASTEXITCODE -ne 0) { 'RESULT seal: failed' }
+New-NetFirewallRule -DisplayName 'dr-spike electron sealed' -Direction Outbound -Action Block -Program $SealedExe | Out-Null
+New-NetFirewallRule -DisplayName 'dr-spike sidecar sealed' -Direction Outbound -Action Block -Program (Join-Path $SealedDir 'eprobe-sidecar.exe') | Out-Null
+Run-Electron 'electron-5-firewalled-sealed' $SealedExe
+$EditedDir = Join-Path $Out 'electron-edited'
+Copy-Item $SealedDir $EditedDir -Recurse
+node (Join-Path $Here 'electron-fuses\seal.mjs') tamper (Join-Path $EditedDir 'resources\app.asar')
+$SwappedDir = Join-Path $Out 'electron-swapped'
+Copy-Item $SealedDir $SwappedDir -Recurse
+Remove-Item (Join-Path $SwappedDir 'resources\app.asar')
+Copy-Item (Join-Path $Here 'electron-probe') (Join-Path $SwappedDir 'resources\app') -Recurse
+$mainJs = Join-Path $SwappedDir 'resources\app\main.js'
+(Get-Content $mainJs -Raw).Replace('`EPROBE ', '`HACKED ') | Set-Content $mainJs -NoNewline
+foreach ($t in @(@('electron-6-sealed-asar-edited', $EditedDir), @('electron-7-sealed-asar-swapped-for-folder', $SwappedDir))) {
+  Run-Electron $t[0] (Join-Path $t[1] 'electron.exe')
+  $all = (@("$($t[0]).txt", "$($t[0]).log", "$($t[0]).err.log") | ForEach-Object { Join-Path $Out $_ } | Where-Object { Test-Path $_ } | ForEach-Object { Get-Content $_ -Raw }) -join "`n"
+  $err = [regex]::Match($all, '[^\r\n]*(?i:integrity|asar|FATAL)[^\r\n]*').Value
+  if (-not $err) { $err = 'no error' }
+  "RESULT $($t[0]): changed code ran=$(if ($all -match 'HACKED') { 'YES' } else { 'no' }) · $($err.Substring(0, [math]::Min(200, $err.Length)))"
+}
 
 # Debug-Checks <label> <allow 0|1> <electron dir>: allow=1 turns main.js's guard off, for the control
 # run on the unfused build. The firewall only blocks outbound traffic, so a debugger port on
