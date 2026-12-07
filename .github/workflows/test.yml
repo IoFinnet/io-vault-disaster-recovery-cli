@@ -32,3 +32,15 @@ jobs:
       - name: Run Tests
         run: make test
 
+  windows-cli-smoke:
+    name: Windows CLI smoke tests
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+      - name: Run CLI smoke tests
+        run: go test -run TestCLI_ -count=1 -v .
+
