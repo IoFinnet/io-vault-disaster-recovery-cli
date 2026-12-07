@@ -1,6 +1,6 @@
 # ADR 0001: Desktop runtime for the recovery tool
 
-- **Status:** Proposed, decision pending
+- **Status:** Accepted, 2026-12-07
 - **Date:** 2026-12-04
 - **Ticket:** BONY-3613 (V1 gate from BONY-3592, epic BONY-3611)
 - **Spike branch:** `spike/BONY-3613-wails`
@@ -20,11 +20,25 @@
 
 ## Decision
 
-Pending. The options that meet the bar on every target OS are listed under "Options" with their
-costs; the chosen option, its pinned version and the final platform matrix are filled in here once
-it is agreed.
+**Electron 45.6.1 on every desktop OS**, with the Go recovery pipeline as a sidecar that talks to
+the UI only over stdin and stdout. Agreed on 2026-12-07 with the engineering lead and the
+cryptography lead.
 
-The spike settles two points that do not depend on the choice:
+- **Why:** it is the only option that meets the bar on every target OS, keeps the web UI and the
+  component library, and is one runtime to build and test.
+- **Accepted costs:** 250 to 360 MB per platform; a root-installed package with AppArmor profiles on
+  Linux; Electron's Mac App Store build on macOS; a firewall rule per executable on Windows; an npm
+  supply chain; an Electron upgrade about every 8 weeks.
+- **Shipped as tested:** the fuses and the debug-switch guard from "Electron hardening", and the
+  sealed `app.asar` from "Electron sealed into asar".
+- **Version:** Electron 45.6.1 is pinned. A newer Electron is adopted only after the CI evidence
+  jobs, tamper checks included, pass on it.
+- **Platforms:** as in "Supported platforms": macOS arm64 and amd64, Windows amd64 and Linux amd64.
+  Windows arm64 and Linux arm64 stay CLI-only until tested with the same evidence. FreeBSD stays
+  CLI-only.
+- **Fallback:** Fyne, if the web UI turns out not to be worth the extra attack surface.
+
+The spike also settles two points that do not depend on the choice:
 
 1. **Wails cannot be the runtime on macOS.** Its webview (WKWebView) renders nothing inside an App
    Sandbox without a network entitlement, and with the entitlement the page reaches the internet.
@@ -318,7 +332,7 @@ AppArmor's restriction (Fedora, Debian) were not tested.
 
 ## Supported platforms
 
-Applies to every option above; revisited if the chosen option changes it.
+For the chosen option, Electron.
 
 | Platform | Desktop app | CLI |
 |---|---|---|
@@ -352,8 +366,8 @@ Per option:
 
 ## Open items
 
-1. Agree the option and fill in "Decision" with the pinned version.
-2. **Electron:** sign with a real Developer ID team (the spike used ad-hoc signing and a
+1. **Electron:** sign with a real Developer ID team (the spike used ad-hoc signing and a
    placeholder team ID) and notarize; build the Linux package with the AppArmor profiles and a
    root-owned install directory.
-3. **Windows:** decide between installer-created firewall rules and an AppContainer.
+2. **Windows:** decide between installer-created firewall rules and an AppContainer.
+3. **Linux:** run the evidence jobs on distributions other than Ubuntu 24.04 (Fedora, Debian).
