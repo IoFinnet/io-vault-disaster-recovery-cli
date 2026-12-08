@@ -32,7 +32,9 @@ cryptography lead.
 - **Shipped as tested:** the fuses and the debug-switch guard from "Electron hardening", and the
   sealed `app.asar` from "Electron sealed into asar".
 - **Version:** Electron 45.6.1 is pinned. A newer Electron is adopted only after the CI evidence
-  jobs, tamper checks included, pass on it.
+  jobs, tamper checks included, pass on it. The spike jobs print their results and stay green
+  whatever they report, so they gate an upgrade only once they fail on a missing result or an
+  unexpected isolation, listener or tamper outcome (see "Open items").
 - **Platforms:** as in "Supported platforms": macOS arm64 and amd64, Windows amd64 and Linux amd64.
   Windows arm64 and Linux arm64 stay CLI-only until tested with the same evidence. FreeBSD stays
   CLI-only.
@@ -90,7 +92,12 @@ stay in Go memory and can be zeroed.
 Electron renders the existing web UI. The Go recovery code runs as a separate executable that
 Electron starts and talks to over stdin/stdout only, with no sockets.
 
-- **Passes** on Linux, macOS (arm64, amd64) and Windows, sidecar included.
+- **Passes as a probe** on Linux, macOS (arm64, amd64) and Windows: the page renders, and the
+  page, the main process and the sidecar are blocked by the OS isolation. The sidecar is a stand-in
+  that answers a ping over stdio and reports whether TCP gets out, and the probe opens its window
+  whatever the isolation check returns. Unlike the Wails and Fyne prototypes, it has not refused to
+  start without isolation or recovered fixture shares through the real Go pipeline; both are open
+  items.
 - Keeps the web UI and the component library; one runtime on every OS.
 - **Costs:**
   - 250 to 360 MB per platform (a full Chromium and Node);
@@ -173,6 +180,9 @@ contains no spike switches, then runs:
   (Wails also recovers them) and calls `fetch("https://example.com")` from the page;
 - an **idle** check of every process of the app for listening sockets.
 
+The Electron runs use a probe instead of an app (see option 2): no fail-closed control, no
+selftest, and the listener check differs per OS (see its table).
+
 The probes for other runtimes run a baseline or a control and the isolated run, use a fresh profile
 and uncached requests per run, and report the process IDs of every helper so each one is checked.
 
@@ -212,9 +222,13 @@ and uncached requests per run, and report the process IDs of every helper so eac
 | Main process TCP | blocked (ENETUNREACH) | blocked (EPERM) | blocked (EPERM) | blocked (EACCES) |
 | Sidecar TCP | blocked | blocked | blocked | blocked |
 | Processes isolated | 4 of 4 in the jail netns, only `lo` | 5 of 5 sandboxed | 5 of 5 sandboxed | 5 of 5 under a rule |
-| Listeners | 0 | | | 0 TCP, 0 UDP |
+| Listeners | 0 TCP (UDP not counted) | not enumerated, sandbox status only | same | 0 TCP, 0 UDP |
 | Control: same probes reach the internet | baseline, yes | with `network.client`, yes | same | baseline, yes |
 | Size | 278 MB unpacked | 254 MB app | 260 MB app | 361 MiB unpacked |
+
+The zero TCP and UDP listener criterion is therefore verified for Electron on Windows only. On
+Linux the check read TCP sockets only, and on macOS the runner records whether each process is
+sandboxed without listing its sockets.
 
 On Windows, with a rule for `electron.exe` only, the page and the main process are blocked but the
 sidecar **connects**: it is a separate executable, so it needs its own rule. All Electron processes
@@ -319,7 +333,7 @@ AppArmor's restriction (Fedora, Debian) were not tested.
 
 | | Fyne | Electron | Wails + Electron (macOS) | Wails + legacy WebView (macOS) |
 |---|---|---|---|---|
-| Meets the bar on all target OSes | yes | yes | yes | yes |
+| Meets the bar on all target OSes | yes | yes, as a probe (see option 2) | yes | yes |
 | Reuses the web UI and component library | no | yes | yes | yes |
 | Runtimes to maintain | 1 | 1 | 2 | 2 |
 | Processes per app | 1 | 4 to 5 | 3 to 7 (Wails), 5 (macOS) | 3 to 7 (Wails), 1 (macOS) |
@@ -367,7 +381,17 @@ Per option:
 ## Open items
 
 1. **Electron:** sign with a real Developer ID team (the spike used ad-hoc signing and a
-   placeholder team ID) and notarize; build the Linux package with the AppArmor profiles and a
-   root-owned install directory.
-2. **Windows:** decide between installer-created firewall rules and an AppContainer.
-3. **Linux:** run the evidence jobs on distributions other than Ubuntu 24.04 (Fedora, Debian).
+   placeholder team ID), notarize and staple the ticket; build the Linux package with the AppArmor
+   profiles and a root-owned install directory.
+2. **Electron app:** the main process runs the isolation check and exits with code 3 before any
+   window opens when it fails, and an isolated run recovers fixture shares through the real Go
+   sidecar, on every supported platform.
+3. **Evidence jobs:** fail on a missing result or an unexpected outcome (isolation not verified,
+   a probe reaching the internet, a listener found, changed code running after tampering), so a
+   green run can gate an Electron upgrade.
+4. **Listeners:** check TCP and UDP sockets for the packaged app, every helper and the sidecar on
+   each supported platform, macOS arm64 and amd64 included.
+5. **Release acceptance on macOS:** the downloaded, quarantined release package launches offline
+   on first run on arm64 and amd64.
+6. **Windows:** decide between installer-created firewall rules and an AppContainer.
+7. **Linux:** run the evidence jobs on distributions other than Ubuntu 24.04 (Fedora, Debian).
