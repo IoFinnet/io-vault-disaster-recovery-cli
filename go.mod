@@ -2,7 +2,7 @@ module github.com/IoFinnet/io-vault-disaster-recovery-cli
 
 go 1.25.10
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/btcsuite/btcd/btcec/v2 v2.3.3
