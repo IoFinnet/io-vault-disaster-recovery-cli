@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # The third-party actions are pinned to commit SHAs, so Dependabot keeps them
+  # current. One grouped PR per round.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns:
+          - "*"
