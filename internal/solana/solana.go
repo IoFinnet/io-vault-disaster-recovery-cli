@@ -5,8 +5,6 @@
 package solana
 
 import (
-	"encoding/base64"
-
 	"github.com/btcsuite/btcd/btcutil/base58"
 )
 
@@ -22,13 +20,3 @@ func DeriveSolanaAddress(pubKey []byte) (string, error) {
 	address := base58.Encode(pubKey)
 	return address, nil
 }
-
-// GenerateKeyPairString generates a Solana keypair string format
-// This format is used by Solana CLI and some wallets
-func GenerateKeyPairString(privateKey []byte, publicKey []byte) (string, error) {
-	// Solana keypair is [private key bytes (32) + public key bytes (32)]
-	keypair := append(privateKey, publicKey...)
-	return base64.StdEncoding.EncodeToString(keypair), nil
-}
-
-// ValidateSolanaAddress function removed - unused
