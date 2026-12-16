@@ -335,6 +335,7 @@ func run() int {
 		// Add wallet import instructions
 		fmt.Println("\nWallet Import Instructions:")
 		fmt.Println("- XRPL, TAO, SOL: Start this tool with the -web flag to enter the browser UI recovery")
+		fmt.Println("- The EdDSA private key is a raw Ed25519 scalar, not a wallet seed: a wallet that imports it as a seed shows a different address")
 	} else {
 		fmt.Println("\nNo EdDSA/Ed25519 private key found for this older vault.")
 	}

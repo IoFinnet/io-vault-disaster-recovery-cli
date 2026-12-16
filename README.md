@@ -247,7 +247,7 @@ The browser UI provides:
 
 1. Step-by-step instructions for vault recovery
 2. Balance checking functionality for XRP, Solana, and Bittensor networks
-3. Command generation for secure transactions
+3. Command generation for secure transactions (the commands never contain your private key)
 4. Address validation and key management
 
 ## Key Recovery
@@ -294,7 +294,15 @@ Please use [TronLink](https://www.tronlink.org) to recover Tron and Tron assets.
 
 ## Scripts for Other Chains
 
-Some other chains require the use of a node.js script which we have included.
+XRP Ledger, Bittensor and Solana use the EdDSA key. The tool recovers it as the raw Ed25519 secret scalar (32 bytes, hex), because a threshold-signature key has no Ed25519 seed. Wallets for these chains import a 32-byte seed and hash it into the scalar, so a wallet given the recovered key derives a different address and cannot spend the vault's funds. Use the bundled node.js tools below, which sign with the scalar directly. After any import or signing, check that the address shown matches the address this tool printed.
+
+How the tools take the private key:
+
+- **At a hidden prompt (recommended).** Leave out the key; the tool asks for it and does not echo it.
+- **From a file:** `--private-key-file <path>`. On macOS and Linux the file must not be readable by other users (`chmod 600 <path>`). Delete it when you are done.
+- The key is **never** accepted on the command line. A command-line key ends up in your shell history and is visible to other processes, so `--private-key` is rejected.
+
+Run `npm install` while online, then disconnect before you enter the key. Sign on the offline machine where you recovered the key, and broadcast the signed transaction from a separate online machine.
 
 ### XRP Ledger Recovery & Transactions
 
@@ -305,8 +313,8 @@ We use a specific key format for XRPL. You can use the browser UI to generate th
 cd scripts/xrpl-tool && npm install
 npm start -- --address rXXXYourAddressXXX --check-balance --network mainnet
 
-# Create transaction
-npm start -- --private-key YourPrivateKey --public-key YourPublicKey --destination rXXX... --amount 10 --network mainnet
+# Create transaction (asks for the private key at a hidden prompt)
+npm start -- --public-key YourPublicKey --destination rXXX... --amount 10 --network mainnet
 ```
 
 ### TAO (Bittensor) Recovery & Transactions
@@ -318,8 +326,8 @@ For Bittensor, the browser UI will provide commands, or you can use the Bittenso
 cd scripts/bittensor-tool && npm install
 npm start -- --address XXXYourAddressXXX --check-balance --network mainnet
 
-# Create transaction
-npm start -- --private-key YourPrivateKey --destination XXX... --amount 10 --network mainnet
+# Create transaction (asks for the private key at a hidden prompt)
+npm start -- --destination XXX... --amount 10 --network mainnet
 ```
 
 ### Solana Recovery & Transactions
@@ -331,13 +339,13 @@ For Solana (SOL) recovery and transactions:
 cd scripts/solana-tool && npm install
 npm start -- --address XXXYourAddressXXX --check-balance --network mainnet
 
-# Create transaction
-npm start -- --private-key YourPrivateKey --destination XXX... --amount 10 --network mainnet
+# Create transaction (asks for the private key at a hidden prompt)
+npm start -- --destination XXX... --amount 10 --network mainnet
 ```
 
 ### Others (TON, ATOM, etc.)
 
-Use the EdDSA key output for these chains that use EdDSA (Edwards / Ed25519) keys.
+These chains also use the EdDSA (Edwards / Ed25519) key, and the same caveat applies: the key is a raw scalar, not a seed, so a wallet that imports a seed will derive a different address. Only use a tool that can sign with a raw Ed25519 scalar, and check the derived address before moving funds.
 
 ## HD Address Recovery
 
