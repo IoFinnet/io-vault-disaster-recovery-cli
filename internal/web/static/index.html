@@ -229,7 +229,7 @@
 
                 <div id="eddsa-section" class="result-section">
                     <h3>EdDSA Private Key</h3>
-                    <p>For EdDSA-based assets like Solana, XRPL, and Bittensor:</p>
+                    <p>For EdDSA-based assets like Solana, XRPL, and Bittensor. This is the raw Ed25519 secret scalar (hex), not the 32-byte seed that wallets import, so a wallet would derive a different address from it. Use "Create Transaction" below to sign with it.</p>
                     <div class="key-display sensitive" id="eddsa-private-key"></div>
                     <button class="copy-btn" data-target="eddsa-private-key">Copy</button>
 
@@ -319,6 +319,7 @@
                         <li><strong>XRPL:</strong> Click the "Create Transaction" button next to the XRPL address to send XRP tokens</li>
                         <li><strong>Bittensor:</strong> Click the "Create Transaction" button next to the Bittensor address to send TAO tokens</li>
                         <li><strong>Solana:</strong> Click the "Create Transaction" button next to the Solana address to send SOL tokens</li>
+                        <li><strong>XRPL, Bittensor, Solana:</strong> The chain tool asks for the EdDSA private key at a hidden prompt; it is never part of the command</li>
                         <li><strong>Others:</strong> Some wallets may require you to prefix hex strings with 0x</li>
                     </ul>
                 </div>

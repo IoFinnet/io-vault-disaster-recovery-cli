@@ -979,7 +979,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 recoveryLoading.style.display = 'none';
 
                 if (result.success) {
-                    recoveredKeys = result; // Store the keys for transaction tools
+                    // Keep only public data for the chain tools: the private key is never put into a command.
+                    recoveredKeys = {
+                        hasEdDSA: Boolean(result.eddsaPrivateKey),
+                        eddsaPublicKey: result.eddsaPublicKey,
+                        xrplAddress: result.xrplAddress,
+                        bittensorAddress: result.bittensorAddress,
+                        solanaAddress: result.solanaAddress
+                    };
                     displayRecoveryResults(result);
                     recoveryResults.style.display = 'block';
                 } else {
@@ -1263,7 +1270,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Open a transaction dialog
     function openTransactionDialog(blockchain) {
-        if (!recoveredKeys || !recoveredKeys.eddsaPrivateKey) {
+        if (!recoveredKeys || !recoveredKeys.hasEdDSA) {
             alert('Error: No EdDSA private key recovered. This blockchain operation requires an EdDSA key.');
             return;
         }
@@ -1373,13 +1380,11 @@ document.addEventListener('DOMContentLoaded', () => {
         // Base command with npx added for cross-platform compatibility
         let scriptPath, command, args = [];
         
-        // Common arguments for all chains: private key and confirm
-        const privateKey = recoveredKeys.eddsaPrivateKey;
-        
+        // The private key is never part of the command: the tool asks for it at a hidden
+        // prompt, or reads it from a file passed with --private-key-file.
         switch (chain) {
             case 'xrpl':
                 scriptPath = "scripts/xrpl-tool";
-                args.push("--private-key", privateKey);
                 args.push("--public-key", recoveredKeys.eddsaPublicKey);
                 
                 const xrplDestination = document.getElementById('xrpl-destination').value;
@@ -1394,7 +1399,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 
             case 'bittensor':
                 scriptPath = "scripts/bittensor-tool";
-                args.push("--private-key", privateKey);
                 
                 const bittensorDestination = document.getElementById('bittensor-destination').value;
                 if (bittensorDestination) args.push("--destination", bittensorDestination);
@@ -1415,7 +1419,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 
             case 'solana':
                 scriptPath = "scripts/solana-tool";
-                args.push("--private-key", privateKey);
                 
                 const solanaDestination = document.getElementById('solana-destination').value;
                 if (solanaDestination) args.push("--destination", solanaDestination);
@@ -1586,6 +1589,7 @@ document.addEventListener('DOMContentLoaded', () => {
 <p>1. <strong>First, with an internet connection</strong>: Navigate to the recovery tool directory and run the Step 1 install command</p>
 <p>2. <strong>Then, disconnect from the internet</strong> for maximum security</p>
 <p>3. Run the Step 2 command to execute the ${escapeHTML(chain.toUpperCase())} transaction in offline mode</p>
+<p>4. When the tool asks for the private key, paste the EdDSA private key shown above. The input is hidden, and the key is never part of the command, so it does not end up in your shell history.</p>
 <p class="security-tip">For maximum security, perform Step 1 and Step 2 in separate sessions. Install dependencies while connected to the internet, then disconnect completely before performing the actual transaction with your private keys.</p>
 <p class="security-tip">Ideally, use a disposable virtual machine (VM) that you can discard after the recovery process is complete.</p>`;
         terminal.appendChild(instructions);
@@ -1619,13 +1623,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 scriptPath = "scripts/xrpl-tool";
                 
                 // For XRPL, we'll use the address directly instead of private key for balance check
-                if (recoveredKeys.xrplAddress) {
-                    args.push("--address", recoveredKeys.xrplAddress);
-                } else {
-                    // Fallback to using private key if address isn't available
-                    args.push("--private-key", recoveredKeys.eddsaPrivateKey);
-                    args.push("--public-key", recoveredKeys.eddsaPublicKey);
-                }
+                args.push("--address", recoveredKeys.xrplAddress);
                 
                 const xrplNetwork = document.querySelector('input[name="xrpl-network"]:checked').value;
                 args.push("--network", xrplNetwork);
@@ -1635,12 +1633,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 scriptPath = "scripts/bittensor-tool";
                 
                 // For Bittensor, use the address directly
-                if (recoveredKeys.bittensorAddress) {
-                    args.push("--address", recoveredKeys.bittensorAddress);
-                } else {
-                    // Fallback to using private key if address isn't available
-                    args.push("--private-key", recoveredKeys.eddsaPrivateKey);
-                }
+                args.push("--address", recoveredKeys.bittensorAddress);
                 
                 const bittensorNetwork = document.querySelector('input[name="bittensor-network"]:checked').value;
                 
@@ -1656,12 +1649,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 scriptPath = "scripts/solana-tool";
                 
                 // For Solana, use the address directly
-                if (recoveredKeys.solanaAddress) {
-                    args.push("--address", recoveredKeys.solanaAddress);
-                } else {
-                    // Fallback to using private key if address isn't available
-                    args.push("--private-key", recoveredKeys.eddsaPrivateKey);
-                }
+                args.push("--address", recoveredKeys.solanaAddress);
                 
                 const solanaNetwork = document.querySelector('input[name="solana-network"]:checked').value;
                 args.push("--network", solanaNetwork);
