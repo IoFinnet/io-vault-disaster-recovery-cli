@@ -4,6 +4,25 @@ import { webcrypto } from 'crypto';
 import * as ed from '@noble/ed25519';
 import { bytesToNumberBE, bytesToNumberLE, numberToBytesLE } from '@noble/curves/abstract/utils';
 import { sha512 } from '@noble/hashes/sha512';
+import * as fs from 'fs';
+
+/**
+ * Reads the private key from a file the user created, so the key never appears on a command line,
+ * in shell history or in the process list. On POSIX systems the file must not be readable by group
+ * or others (chmod 600). Run this tool on the offline machine where the key was recovered.
+ */
+function readPrivateKeyFile(path: string): string {
+  const stat = fs.statSync(path);
+  if (!stat.isFile()) {
+    console.error(`Error: ${path} is not a regular file.`);
+    process.exit(2);
+  }
+  if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) {
+    console.error(`Error: ${path} is readable by other users. Run: chmod 600 ${path}`);
+    process.exit(2);
+  }
+  return fs.readFileSync(path, 'utf8').trim().replace(/^0x/i, '');
+}
 
 // Polyfill for Node.js
 ed.etc.sha512Sync = (...m) => sha512(ed.etc.concatBytes(...m));
@@ -35,7 +54,13 @@ for (let i = 0; i < args.length; i++) {
   switch (args[i]) {
     case '--private-key':
     case '-p':
-      commandLineArgs.privateKey = args[++i];
+      console.error('Error: --private-key is no longer accepted, because a key on the command line ends up in shell history and the process list.');
+      console.error('Use --private-key-file <path> (a file with mode 600), or leave it out and paste the key at the hidden prompt.');
+      process.exit(2);
+      break;
+    case '--private-key-file':
+    case '-F':
+      commandLineArgs.privateKey = readPrivateKeyFile(args[++i]);
       break;
     case '--address':
     case '-a':
@@ -81,7 +106,8 @@ for (let i = 0; i < args.length; i++) {
 Usage: node main.js [options]
 
 Options:
-  -p, --private-key <key>     Private key (64 hex chars) for transaction signing
+  -F, --private-key-file <path> File holding the private key (64 hex chars), mode 600.
+                              Without it, the tool asks for the key at a hidden prompt.
   -a, --address <address>     Solana public address to check balance (use with --check-balance)
   -d, --destination <address> Destination address for transfers
   -m, --amount <amount>       Amount of SOL to transfer
@@ -95,7 +121,7 @@ Options:
   -h, --help                  Show this help message
 
 For balance checks: Use --address and --check-balance
-For transfers: Use --private-key, --destination, and --amount
+For transfers: Use --private-key-file (or the hidden prompt), --destination, and --amount
 For offline transactions: Add --offline and optionally --blockhash and --last-valid-block-height
 If any required parameter is not provided, you will be prompted for it interactively.
 `);

@@ -132,3 +132,7 @@ Enter the endpoint (default: wss://entrypoint-finney.opentensor.ai:443):
 - **Address Mismatch**: The derived address must match the expected address. Double-check the private key input.
 - **Network Issues**: Verify the Substrate endpoint URL and your internet connection.
 
+
+## Entering the private key
+
+The tool asks for the private key at a hidden prompt. To read it from a file instead, pass `--private-key-file <path>`; on macOS and Linux the file must have mode 600 (`chmod 600 <path>`). The key is not accepted on the command line (`--private-key` is rejected), so it never reaches your shell history or the process list. Enter the key only on the offline machine.

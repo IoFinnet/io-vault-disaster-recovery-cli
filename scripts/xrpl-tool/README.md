@@ -77,3 +77,7 @@ The tool includes validation for:
 - Destination address format
 - Available balance (if checked)
 - Network connectivity issues
+
+## Entering the private key
+
+The tool asks for the private key at a hidden prompt. To read it from a file instead, pass `--private-key-file <path>`; on macOS and Linux the file must have mode 600 (`chmod 600 <path>`). The key is not accepted on the command line (`--private-key` is rejected), so it never reaches your shell history or the process list. Enter the key only on the offline machine.
