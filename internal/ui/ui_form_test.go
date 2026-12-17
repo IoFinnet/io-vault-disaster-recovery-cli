@@ -76,7 +76,7 @@ func TestNewForm_KeyPressesStillWork(t *testing.T) {
 	}
 }
 
-// The private key path and transaction forms use single-line inputs, which insert text separately
+// The private key path prompt uses a single-line input, which inserts text separately
 // from the phrase's multi-line field.
 func TestNewForm_InputKeepsKeyNameWords(t *testing.T) {
 	const want = "/keys/vault home key.pem"

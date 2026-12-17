@@ -5,12 +5,18 @@
 package main
 
 import (
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/dr"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
+	"github.com/iofinnet/tss-lib/v3/crypto"
+	"github.com/iofinnet/tss-lib/v3/crypto/vss"
 	"github.com/stretchr/testify/require"
 )
 
@@ -66,4 +72,70 @@ func TestCLI_MissingKeyFile(t *testing.T) {
 	require.Equal(t, 1, code, out)
 	require.Contains(t, out, "does-not-exist.pem")
 	require.NotContains(t, out, "All mnemonics entered")
+}
+
+// The CLI ends at showing the recovered keys and addresses. Next to the EdDSA key it must warn
+// that the key is a raw scalar and point to the guide, and it must not print any chain tool
+// command, a command-line private key or a Bittensor address.
+func TestCLI_EdDSAOutput_PointsToGuide(t *testing.T) {
+	dir := t.TempDir()
+	priv, privPEM := genMLKEMKeyPEM(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "vs_priv.pem"), privPEM, 0o600))
+
+	const (
+		vaultID   = "cli-eddsa-vault"
+		requestID = "keygen-1"
+		threshold = 2
+		n         = 3
+	)
+	var (
+		ecdsaPub    *crypto.ECPoint
+		ecdsaShares vss.Shares
+	)
+	// A coordinate with a leading zero byte serializes short and fails to parse, for reasons
+	// unrelated to this test. Draw again rather than inherit that flake.
+	for {
+		_, ecdsaPub, ecdsaShares = makeVSSSharesS256(t, threshold, n)
+		if len(ecdsaPub.X().Bytes()) == 32 && len(ecdsaPub.Y().Bytes()) == 32 {
+			break
+		}
+	}
+	eddsaSecret, eddsaPub, eddsaShares := makeVSSSharesEdwards(t, threshold, n)
+
+	args := []string{"-keys", "vs_priv.pem", "-vault-id", vaultID}
+	for i := 0; i < n; i++ {
+		ecPayload := &dr.ECDSASharesAndVaultId{
+			Data:      []*dr.ECDSAShare{{Xi: ecdsaShares[i].Share, ShareID: ecdsaShares[i].ID, ECDSAPub: ecPointMirror("secp256k1", ecdsaPub)}},
+			VaultId:   vaultID,
+			Threshold: threshold,
+		}
+		ecMeta := dr.FileEnvelope{VaultId: vaultID, RequestId: requestID, Algo: "ECDSA", Curve: "secp256k1"}
+		ecName := fmt.Sprintf("device%d.ecdsa.secp256k1.dr", i)
+		writeDRFile(t, dir, ecName, priv.EncapsulationKey(), ecMeta, ecPayload)
+
+		edPayload := &dr.EdDSASharesAndVaultId{
+			Data:      []*dr.EdDSAShare{{Xi: eddsaShares[i].Share, ShareID: eddsaShares[i].ID, EDDSAPub: ecPointMirror("ed25519", eddsaPub)}},
+			VaultId:   vaultID,
+			Threshold: threshold,
+		}
+		edMeta := dr.FileEnvelope{VaultId: vaultID, RequestId: requestID, Algo: "EDDSA", Curve: "ed25519"}
+		edName := fmt.Sprintf("device%d.eddsa.ed25519.dr", i)
+		writeDRFile(t, dir, edName, priv.EncapsulationKey(), edMeta, edPayload)
+
+		args = append(args, ecName, edName)
+	}
+
+	out, code := runCLI(t, dir, args...)
+
+	require.Equal(t, 0, code, out)
+	require.Contains(t, out, hex.EncodeToString(leftPadTo32Bytes(eddsaSecret)))
+	require.Contains(t, out, "Solana Address: ")
+	require.Contains(t, out, "XRP Address: ")
+	require.Contains(t, out, "raw Ed25519 scalar")
+	require.Contains(t, out, ui.EdDSAGuideURL)
+	for _, forbidden := range []string{"Bittensor", "npm ", "--private-key", "-web flag"} {
+		require.NotContains(t, out, forbidden)
+	}
+	// Word boundaries: random base58 addresses and WIFs may contain these letters.
+	require.NotRegexp(t, `\b(TAO|SS58)\b`, out)
 }
