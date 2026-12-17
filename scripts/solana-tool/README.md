@@ -1,45 +1,45 @@
-# Solana Recovery Tool
+# Solana Transfer Tool
 
-This tool allows you to recover and transfer SOL from a Solana wallet using a private key.
+Sends SOL from an address held by the EdDSA key that the io.finnet recovery tool recovered. The key is a raw Ed25519 scalar, which wallets cannot import (they show a different, empty address). This tool signs with the scalar directly.
 
-## Prerequisites
+Read the guide first: [docs/eddsa-scalar-keys.md](../../docs/eddsa-scalar-keys.md).
 
-- Node.js (v16 or later)
-- npm (v7 or later)
+## Where to run it
 
-## Installation
+Run it on a separate machine that is online, not on the air-gapped machine you used for recovery. The recovery tool itself never connects to a network.
 
-1. Navigate to this directory:
-   ```
-   cd scripts/solana-tool
-   ```
+## Install
 
-2. Install dependencies:
-   ```
-   npm install
-   ```
+Node.js 20 or later and npm are required.
 
-## Usage
+```bash
+cd scripts/solana-tool
+npm ci --ignore-scripts
+```
 
-1. Run the tool:
-   ```
-   npm start
-   ```
+`npm ci` installs the exact versions pinned in `package-lock.json`. `--ignore-scripts` stops dependencies from running install scripts.
 
-2. Follow the interactive prompts:
-   - Select the network (Mainnet, Testnet, or Devnet)
-   - Enter your private key (64 hex characters)
-   - Check your wallet balance (optional)
-   - Enter the destination address
-   - Enter the amount of SOL to send
-   - Confirm the transaction
+## Use
 
-## Security Notes
+```bash
+npm start -- --network mainnet
+```
 
-- This tool is designed to be run on a secure, offline computer.
-- Never share your private key with anyone.
-- The private key is not stored or transmitted anywhere.
+1. Paste the EdDSA private key at the hidden prompt.
+2. Check that `Derived Solana Address` is exactly the Solana address the recovery tool printed. If not, stop with Ctrl-C.
+3. Optionally check the balance, then enter the destination and amount, review and confirm.
+4. Answer yes to broadcast.
+
+Run `npm start -- --help` for all options.
 
 ## Entering the private key
 
-The tool asks for the private key at a hidden prompt. To read it from a file instead, pass `--private-key-file <path>`; on macOS and Linux the file must have mode 600 (`chmod 600 <path>`). The key is not accepted on the command line (`--private-key` is rejected), so it never reaches your shell history or the process list. Enter the key only on the offline machine.
+- **Hidden prompt (recommended):** leave the key out of the command and paste it when asked. It is not echoed.
+- **File:** `--private-key-file <path>`. On macOS and Linux the file must have mode 600 (`chmod 600 <path>`), or the tool refuses it. Delete the file when you are done.
+- **Never on the command line:** `--private-key` is rejected, because a key in a command ends up in shell history and the process list.
+
+## Security notes
+
+- Never paste the key into a website, a wallet or a chat.
+- Send a small test amount first.
+- The key is not stored or sent anywhere by this tool; only the signed transaction is sent to the network.

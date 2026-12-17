@@ -10,7 +10,7 @@ import * as fs from 'fs';
 /**
  * Reads the private key from a file the user created, so the key never appears on a command line,
  * in shell history or in the process list. On POSIX systems the file must not be readable by group
- * or others (chmod 600). Run this tool on the offline machine where the key was recovered.
+ * or others (chmod 600). See docs/eddsa-scalar-keys.md for where and how to run this tool.
  */
 function readPrivateKeyFile(path: string): string {
   const stat = fs.statSync(path);
