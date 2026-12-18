@@ -1,5 +1,6 @@
-// Guards the rule that the private key never travels through argv, the environment or a subprocess.
-// It reads the tool's own source, so a change that brings back `--private-key <key>` fails here.
+// Guards two rules by reading the tool's own source:
+// - the private key never travels through argv, the environment or a subprocess;
+// - the tool has no built-in network endpoints: the user names their node with --rpc-url.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -37,4 +38,17 @@ test('the private key is only set from a key file or the hidden prompt', () => {
   // And promptSecret is used for nothing but the key.
   const uses = sources.flatMap(({ text }) => [...text.matchAll(/\.promptSecret\(/g)]);
   assert.equal(uses.length, 1);
+});
+
+test('no built-in endpoints: no URL with a real host in the source', () => {
+  // Placeholders in help text and comments must use the reserved .example domain.
+  for (const { file, text } of sources) {
+    for (const m of text.matchAll(/\b[a-z][a-z0-9+.-]*:\/\/([^\s'"`)<>/:?#]+)/gi)) {
+      const host = m[1].toLowerCase();
+      assert.ok(host.endsWith('.example'), `${file}: ${m[0]} names a real host`);
+    }
+    for (const host of ['solana.com', 'ripple.com', 'xrpl-labs', 'xrplcluster', 'helius', 'quicknode', 'alchemy', 'infura']) {
+      assert.ok(!text.toLowerCase().includes(host), `${file} mentions ${host}`);
+    }
+  }
 });
