@@ -40,6 +40,16 @@ Run `npm start -- --help` for all options.
 - **File:** `--private-key-file <path>`. On macOS and Linux the file must have mode 600 (`chmod 600 <path>`), or the tool refuses it. Delete the file when you are done.
 - **Never on the command line:** `--private-key` is rejected, because a key in a command ends up in shell history and the process list.
 
+## Tests
+
+```bash
+npm ci --ignore-scripts
+npm run typecheck
+npm test
+```
+
+The tests sign a transfer with the synthetic, public test keys in [`scripts/testdata`](../testdata) and check the result against independent Ed25519 implementations and committed known answers. They need no network and send nothing.
+
 ## Security notes
 
 - Never paste the key into a website, a wallet or a chat.
