@@ -3,7 +3,6 @@ import readlineSync from 'readline-sync';
 import { webcrypto } from 'crypto';
 import * as ed from '@noble/ed25519';
 import { bytesToNumberBE, bytesToNumberLE, numberToBytesLE } from '@noble/curves/abstract/utils';
-import { sha512 } from '@noble/hashes/sha512';
 import * as fs from 'fs';
 
 /**
@@ -23,9 +22,6 @@ function readPrivateKeyFile(path: string): string {
   }
   return fs.readFileSync(path, 'utf8').trim().replace(/^0x/i, '');
 }
-
-// Polyfill for Node.js
-ed.etc.sha512Sync = (...m) => sha512(ed.etc.concatBytes(...m));
 
 // Constants
 const MAINNET_URL = 'https://api.mainnet-beta.solana.com';

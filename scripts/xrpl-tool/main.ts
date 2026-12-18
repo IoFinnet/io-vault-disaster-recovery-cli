@@ -4,7 +4,6 @@ import { webcrypto } from 'crypto';
 import * as ed from '@noble/ed25519';
 import { bytesToNumberBE, bytesToNumberLE, numberToBytesLE } from '@noble/curves/abstract/utils';
 import { hashSignedTx } from 'xrpl/dist/npm/utils/hashes';
-import { sha512 } from '@noble/hashes/sha512';
 import * as fs from 'fs';
 
 /**
@@ -28,9 +27,6 @@ function readPrivateKeyFile(path: string): string {
 // Constants
 const EXIT_KEYWORD = '.exit';
 const EXIT_MESSAGE = `Type '${EXIT_KEYWORD}' at any prompt to exit the program`;
-
-// polyfill for Node.js
-ed.etc.sha512Sync = (...m) => sha512(ed.etc.concatBytes(...m));
 
 // Handle CTRL+C gracefully
 process.on('SIGINT', () => {

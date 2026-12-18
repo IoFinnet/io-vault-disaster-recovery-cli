@@ -10,14 +10,14 @@ Run it on a separate machine that is online, not on the air-gapped machine you u
 
 ## Install
 
-Node.js 20 or later and npm are required.
+Node.js 22 or later and npm are required.
 
 ```bash
 cd scripts/xrpl-tool
 npm ci --ignore-scripts
 ```
 
-`npm ci` installs the exact versions pinned in `package-lock.json`. `--ignore-scripts` stops dependencies from running install scripts.
+`npm ci` installs the exact versions pinned in `package-lock.json`. `--ignore-scripts` stops dependencies from running install scripts. Each dependency and the reason for it is listed in [DEPENDENCIES.md](../DEPENDENCIES.md).
 
 ## Use
 

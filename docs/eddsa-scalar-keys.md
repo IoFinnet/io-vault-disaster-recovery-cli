@@ -24,7 +24,7 @@ The tools in `scripts/solana-tool` and `scripts/xrpl-tool` sign with the scalar 
 You need:
 
 - From the recovery tool: the EdDSA private key, the EdDSA public key, and the Solana address or XRP address it printed. For HD addresses, see [HD-derived keys](#hd-derived-keys).
-- A separate machine with internet access, Node.js 20 or later, npm and git. Do not connect the machine you used for recovery. A freshly installed or disposable machine (or VM) is best.
+- A separate machine with internet access, Node.js 22 or later, npm and git. Do not connect the machine you used for recovery. A freshly installed or disposable machine (or VM) is best.
 
 Install the tool you need on that machine:
 
@@ -34,7 +34,7 @@ cd io-vault-disaster-recovery-cli/scripts/solana-tool   # or scripts/xrpl-tool
 npm ci --ignore-scripts
 ```
 
-`npm ci` installs the exact versions pinned in `package-lock.json`. `--ignore-scripts` stops dependencies from running install scripts. Both tools work without them.
+`npm ci` installs the exact versions pinned in `package-lock.json`. `--ignore-scripts` stops dependencies from running install scripts. Both tools work without them. The dependencies, their pinned versions and how updates are reviewed are listed in [scripts/DEPENDENCIES.md](../scripts/DEPENDENCIES.md).
 
 ## How the tools take the private key
 
