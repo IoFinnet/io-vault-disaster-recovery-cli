@@ -24,6 +24,7 @@ The tools in `scripts/solana-tool` and `scripts/xrpl-tool` sign with the scalar 
 You need:
 
 - From the recovery tool: the EdDSA private key, the EdDSA public key, and the Solana address or XRP address it printed. For HD addresses, see [HD-derived keys](#hd-derived-keys).
+- A Solana or XRPL node to talk to: your own, or a provider you trust (see [Your own node](#your-own-node---rpc-url)).
 - A separate machine with internet access, Node.js 22 or later, npm and git. Do not connect the machine you used for recovery. A freshly installed or disposable machine (or VM) is best.
 
 Install the tool you need on that machine:
@@ -47,35 +48,118 @@ npm ci --ignore-scripts
 
 - **Never on the command line.** `--private-key` is rejected: a key in a command ends up in shell history and is visible to other processes.
 
+## Your own node: `--rpc-url`
+
+The tools have no built-in network endpoints. They never pick a node for you. Anything that talks to a network (fetching the values a transaction needs, checking a balance, broadcasting) goes to the node you name with `--rpc-url`, and nowhere else.
+
+- **Run your own node, or pick a provider you trust.** The node sees your address, the transaction and your IP address, and it decides what blockhash, Sequence or fee you sign with. A node you do not trust can mislead you or drop the transaction.
+- **Solana:** a JSON-RPC URL, `https://…`. **XRP Ledger:** a WebSocket URL, `wss://…`.
+- Plain `http://` or `ws://` is accepted only for a node on the same machine (`localhost`, `127.0.0.1`, `[::1]`). URLs with a user name or password (`user:pass@host`) are refused.
+- If your provider puts an API key in the URL, the tools print only the scheme and host. The URL is still in your shell history and visible to other processes while the tool runs, so use a key you can revoke.
+
+## Sign only, or sign and broadcast
+
+By default the tools **only sign**. They print the signed transaction and send nothing:
+
+- Solana: the transaction in base64 (wire format) and its signature.
+- XRP: the signed transaction blob in hex and its hash.
+
+`--out <file>` also writes the signed transaction to a new file with mode 600. An existing file is never overwritten.
+
+To send it, add `--broadcast` (and `--rpc-url`). The tool shows the transaction and asks for confirmation before sending. `--yes` skips that question; without a terminal (for example in a script), `--broadcast` needs `--yes`. `--broadcast` without `--rpc-url` is refused before the key is read.
+
+Without `--rpc-url` the tools connect to nothing. You then give the network values yourself (see the tables), which is how you sign on a machine with no network.
+
 ## Send SOL
+
+### Options
+
+| Option | Required | What it is | Where to get it |
+| --- | --- | --- | --- |
+| `--rpc-url <url>` | For `--broadcast`, `--check-balance`, and to fetch the blockhash | Your Solana JSON-RPC node, `https://…` | Your own node, or a provider you trust |
+| `--private-key-file <path>`, `-F` | No | File with the EdDSA private key, mode 600. Without it the tool asks at a hidden prompt | The recovery tool output, `privatekey` |
+| `--destination <address>`, `-d` | Yes (asked if missing) | Solana address to send to | The recipient |
+| `--amount <SOL>`, `-m` | Yes (asked if missing) | Amount in SOL, at most 9 decimal places | You |
+| `--blockhash <hash>` | Without `--rpc-url` | A recent blockhash. It expires after about a minute. Not with `--broadcast`, which always fetches a fresh one | `getLatestBlockhash` on a node, right before signing |
+| `--out <file>` | No | Also write the signed transaction (base64) to this new file | You |
+| `--broadcast`, `-b` | No | Send the signed transaction through `--rpc-url` | |
+| `--yes`, `-y` | No | With `--broadcast`, do not ask for confirmation | |
+| `--check-balance`, `-c` | No | Show the balance instead of signing. Needs `--rpc-url` | |
+| `--address <address>`, `-a` | No | Address for `--check-balance`; no key needed then | The recovery tool output |
+
+A Solana blockhash expires after about a minute, so a transaction signed with `--blockhash` must be submitted within that time, for example with your node's `sendTransaction` method and `"encoding": "base64"`. In practice, let the tool fetch the blockhash with `--rpc-url` right before signing.
+
+### Sign only
 
 ```bash
 cd scripts/solana-tool
-npm start -- --network mainnet
+npm start -- --rpc-url https://your-node.example \
+  --destination <destination address> --amount 0.5 --out sol-tx.b64
 ```
 
 1. Paste the EdDSA private key at the hidden prompt.
-2. The tool prints `Derived Solana Address: …`. **Check that it is exactly the Solana address the recovery tool printed.** If it is not, stop with Ctrl-C: the key is wrong (for example the ECDSA key or the public key was pasted).
-3. Optionally check the balance.
-4. Enter the destination address and the amount, review the details and confirm.
-5. Answer yes to broadcast. The tool prints the transaction signature and an explorer link.
+2. The tool prints `Derived Solana address: …`. **Check that it is exactly the Solana address the recovery tool printed.** If it is not, stop with Ctrl-C: the key is wrong (for example the ECDSA key or the public key was pasted).
+3. It fetches a recent blockhash from your node, signs, and prints the signed transaction (base64) and its signature. Nothing is sent.
 
-Leave some SOL for the network fee.
+### Sign and broadcast
+
+```bash
+cd scripts/solana-tool
+npm start -- --rpc-url https://your-node.example \
+  --destination <destination address> --amount 0.5 --broadcast
+```
+
+After step 3 above, the tool asks `Broadcast this transaction through https://your-node.example?`. Answer yes to send it. It prints the transaction signature and waits until the node reports it confirmed.
+
+Leave some SOL for the network fee. To check the balance first: `npm start -- --rpc-url https://your-node.example --check-balance --address <Solana address>`.
 
 ## Send XRP
 
+### Options
+
+| Option | Required | What it is | Where to get it |
+| --- | --- | --- | --- |
+| `--rpc-url <url>` | For `--broadcast`, `--check-balance`, and to fill in Sequence, Fee and LastLedgerSequence | Your XRPL node's WebSocket URL, `wss://…` | Your own `rippled` (its WebSocket port), or a provider you trust |
+| `--public-key <hex>`, `-k` | Yes (asked if missing) | The EdDSA public key, 64 hex characters | The recovery tool output, `publickey` |
+| `--private-key-file <path>`, `-F` | No | File with the EdDSA private key, mode 600. Without it the tool asks at a hidden prompt | The recovery tool output, `privatekey` |
+| `--destination <address>`, `-d` | Yes (asked if missing) | XRP address to send to (`r…`) | The recipient |
+| `--amount <XRP>`, `-m` | Yes (asked if missing) | Amount in XRP, at most 6 decimal places | You |
+| `--sequence <n>`, `-s` | Without `--rpc-url` | The account's next Sequence | `account_info` on a node: `account_data.Sequence` |
+| `--last-ledger-sequence <n>`, `-l` | Without `--rpc-url` | The last ledger the payment may be included in; after it the blob is void | `ledger_current_index` from a node, plus a margin (for example +1000, about an hour) |
+| `--fee <drops>`, `-f` | No | Fee in drops. Default 12 without `--rpc-url`; filled in by the node with it | `fee` on a node: `drops.open_ledger_fee` |
+| `--out <file>` | No | Also write the signed blob (hex) to this new file | You |
+| `--broadcast`, `-b` | No | Submit the signed blob through `--rpc-url` | |
+| `--yes`, `-y` | No | With `--broadcast`, do not ask for confirmation | |
+| `--check-balance`, `-c` | No | Show the balance instead of signing. Needs `--rpc-url` | |
+| `--address <address>`, `-a` | No | Address for `--check-balance`; no key needed then | The recovery tool output |
+
+With `--rpc-url`, values you give with `--sequence`, `--fee` or `--last-ledger-sequence` are used as given and the node fills in only the rest.
+
+### Sign only
+
 ```bash
 cd scripts/xrpl-tool
-npm start -- --network mainnet --public-key <EdDSA public key>
+npm start -- --rpc-url wss://your-node.example --public-key <EdDSA public key> \
+  --destination <destination address> --amount 25 --out xrp-tx.hex
 ```
 
-1. Paste the EdDSA private key at the hidden prompt.
+1. Paste the EdDSA private key at the hidden prompt. The tool checks that it belongs to the public key.
 2. The tool prints `Wallet address: r…`. **Check that it is exactly the XRP address the recovery tool printed.** If it is not, stop with Ctrl-C and check the public key.
-3. Optionally check the balance.
-4. Enter the destination address and the amount, review the details and confirm.
-5. Answer yes to broadcast.
+3. It fills in Sequence, Fee and LastLedgerSequence from your node, signs, and prints the signed blob and its hash. Nothing is sent.
 
-The address comes from the public key. Before broadcasting, the tool checks the signature against that public key, so a wrong private key stops with `Signature verification failed` and nothing is sent.
+To sign without a node, leave out `--rpc-url` and give `--sequence` and `--last-ledger-sequence` (and `--fee` if 12 drops is too low). Submit the blob later with your node's `submit` method (`tx_blob`), before the ledger passes LastLedgerSequence.
+
+### Sign and broadcast
+
+```bash
+cd scripts/xrpl-tool
+npm start -- --rpc-url wss://your-node.example --public-key <EdDSA public key> \
+  --destination <destination address> --amount 25 --broadcast
+```
+
+After step 3 above, the tool asks `Submit this transaction through wss://your-node.example?`. Answer yes to send it. It prints the node's result (`tesSUCCESS` when accepted). Look the hash up on your node or an explorer you trust to see that it is validated.
+
+The tool checks that the private key belongs to the public key, and verifies the signature before printing it, so a wrong private key stops with an error and nothing is signed or sent.
 
 The XRP Ledger keeps a reserve in every account, so you cannot send the whole balance. A payment to an address that does not exist yet must be at least the reserve, or it fails.
 

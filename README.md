@@ -291,7 +291,7 @@ Please use [TronLink](https://www.tronlink.org) to recover Tron and Tron assets.
 
 The EdDSA private key is a raw Ed25519 scalar, not the 32-byte seed that wallets import. **Do not import it into a wallet**: Phantom, Solflare, Trust Wallet, Xaman and others would show a different, empty address, with no error. Trust Wallet supports XRP only on secp256k1, so an ed25519 XRP account cannot be imported there at all.
 
-To move SOL or XRP, follow [docs/eddsa-scalar-keys.md](docs/eddsa-scalar-keys.md). It uses [`scripts/solana-tool`](scripts/solana-tool) and [`scripts/xrpl-tool`](scripts/xrpl-tool) on a separate, online machine. They take the key at a hidden prompt or from a mode 600 file, never as a command-line argument.
+To move SOL or XRP, follow [docs/eddsa-scalar-keys.md](docs/eddsa-scalar-keys.md). It uses [`scripts/solana-tool`](scripts/solana-tool) and [`scripts/xrpl-tool`](scripts/xrpl-tool) on a separate, online machine. They take the key at a hidden prompt or from a mode 600 file, never as a command-line argument. They have no built-in network endpoints: you name your own node with `--rpc-url`, and by default they only sign and print the signed transaction; `--broadcast` sends it.
 
 Other EdDSA chains (TON, ATOM, etc.) have the same caveat. Only use a tool that signs with a raw Ed25519 scalar, and check the derived address before moving funds.
 
