@@ -208,3 +208,32 @@ export function solToLamports(amount: string): number {
   }
   return Number(lamports);
 }
+
+/** Formats lamports as SOL exactly, without floating point (e.g. 1500000000 -> "1.5"). */
+export function lamportsToSol(lamports: number | bigint): string {
+  const n = BigInt(lamports);
+  const whole = n / LAMPORTS_PER_SOL_BIGINT;
+  const fraction = (n % LAMPORTS_PER_SOL_BIGINT).toString().padStart(9, '0').replace(/0+$/, '');
+  return fraction === '' ? whole.toString() : `${whole}.${fraction}`;
+}
+
+const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+
+/**
+ * Base58 (Bitcoin alphabet), the encoding Solana uses for signatures and addresses. Written out
+ * here so the tool does not rely on a package it does not declare.
+ */
+export function base58Encode(bytes: Uint8Array): string {
+  let n = 0n;
+  for (const b of bytes) n = (n << 8n) | BigInt(b);
+  let out = '';
+  while (n > 0n) {
+    out = BASE58_ALPHABET[Number(n % 58n)] + out;
+    n /= 58n;
+  }
+  for (const b of bytes) {
+    if (b !== 0) break;
+    out = '1' + out;
+  }
+  return out;
+}

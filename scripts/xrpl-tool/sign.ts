@@ -1,7 +1,7 @@
 // Building and signing an XRP payment with a raw Ed25519 scalar. Nothing in this file opens a network
 // connection or writes to the console; the one online step takes the client as a parameter, so the
 // tests can call everything with fixed inputs and a stub client (see test/sign.test.ts).
-import { Client, encode, encodeForSigning, hashes, Transaction, verifySignature, Wallet, xrpToDrops } from 'xrpl';
+import { Client, encode, encodeForSigning, hashes, Payment, Transaction, verifySignature, Wallet, xrpToDrops } from 'xrpl';
 import { webcrypto } from 'crypto';
 import * as ed from '@noble/ed25519';
 import { bytesToNumberBE, bytesToNumberLE, numberToBytesLE } from '@noble/curves/abstract/utils';
@@ -45,21 +45,35 @@ export function buildOfflinePayment(p: OfflinePaymentParams): Transaction {
 }
 
 /**
- * Builds the Payment that online mode signs: the client fills in Sequence, Fee and
- * LastLedgerSequence, then LastLedgerSequence is extended by LAST_LEDGER_EXTENSION.
+ * Builds the Payment that online mode signs: the client fills in whichever of Sequence, Fee and
+ * LastLedgerSequence the user did not give. An autofilled LastLedgerSequence is extended by
+ * LAST_LEDGER_EXTENSION; one the user gave is used as is.
  */
 export async function prepareOnlinePayment(
   client: Pick<Client, 'autofill'>,
-  p: { account: string; destination: string; amount: string; signingPubKey: string },
+  p: {
+    account: string;
+    destination: string;
+    amount: string;
+    signingPubKey: string;
+    sequence?: number;
+    fee?: string;
+    lastLedgerSequence?: number;
+  },
 ): Promise<Transaction> {
-  const tx = await client.autofill({
+  const payment: Payment = {
     TransactionType: 'Payment',
     Account: p.account,
     Destination: p.destination,
     Amount: xrpToDrops(p.amount),
-  }) as Transaction;
+  };
+  if (p.sequence !== undefined) payment.Sequence = p.sequence;
+  if (p.fee !== undefined) payment.Fee = p.fee;
+  if (p.lastLedgerSequence !== undefined) payment.LastLedgerSequence = p.lastLedgerSequence;
+
+  const tx = await client.autofill(payment) as Transaction;
   tx.SigningPubKey = p.signingPubKey;
-  if (tx.LastLedgerSequence) {
+  if (p.lastLedgerSequence === undefined && tx.LastLedgerSequence) {
     tx.LastLedgerSequence = tx.LastLedgerSequence + LAST_LEDGER_EXTENSION;
   }
   return tx;
