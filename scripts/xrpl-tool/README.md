@@ -1,79 +1,57 @@
 # XRP Transfer Tool
 
-A command-line tool for transferring XRP using EdDSA keypairs. This tool
-allows you to:
-- Import EdDSA keypairs in the scalar format used by the DR tool
-- Check wallet balances (optional)
-- Create and sign XRP transfer transactions
-- Broadcast transactions to the XRPL network (optional)
+Sends XRP from an address held by the EdDSA key that the io.finnet recovery tool recovered. The key is a raw Ed25519 scalar, which wallets cannot import (they show a different, empty address, and Trust Wallet supports XRP only on secp256k1). This tool signs with the scalar directly.
 
-## Prerequisites
+Read the guide first: [docs/eddsa-scalar-keys.md](../../docs/eddsa-scalar-keys.md).
 
-- Node.js 20 or higher
-- npm or yarn
+## Where to run it
 
-## Installation
+Run it on a separate machine that is online, not on the air-gapped machine you used for recovery. The recovery tool itself never connects to a network.
 
-1. Clone this repository or download the files
-2. Install dependencies:
+## Install
+
+Node.js 22 or later and npm are required.
+
 ```bash
-npm i
+cd scripts/xrpl-tool
+npm ci --ignore-scripts
 ```
 
-## Running the Tool
+`npm ci` installs the exact versions pinned in `package-lock.json`. `--ignore-scripts` stops dependencies from running install scripts. Each dependency and the reason for it is listed in [DEPENDENCIES.md](../DEPENDENCIES.md).
 
-Run the script using tsx:
+## Use
+
 ```bash
-npx tsx main.ts
+npm start -- --network mainnet --public-key <EdDSA public key>
 ```
 
-## Usage Flow
+1. Paste the EdDSA private key at the hidden prompt.
+2. Check that `Wallet address` is exactly the XRP address the recovery tool printed. If not, stop with Ctrl-C.
+3. Optionally check the balance, then enter the destination and amount, review and confirm.
+4. Answer yes to broadcast.
 
-1. Choose network (testnet/mainnet)
-2. Enter your EdDSA keypair:
-    - Public key (64 hex chars)
-    - Private key (64 hex chars)
-3. View your wallet address
-4. Optionally check your wallet balance
-5. Create a transfer:
-    - Enter destination address
-    - Enter amount of XRP
-6. Review the signed transaction
-7. Choose to broadcast now or save for later
+The tool verifies the signature against the public key before broadcasting, so a wrong private key stops with `Signature verification failed`. The account must keep the XRP Ledger reserve, and a payment to a new address must be at least the reserve.
 
-## Offline Usage
+Run `npm start -- --help` for all options.
 
-The tool can work offline except for:
+## Entering the private key
 
-- Balance checking (optional)
-- Transaction broadcasting (optional)
+- **Hidden prompt (recommended):** leave the key out of the command and paste it when asked. It is not echoed.
+- **File:** `--private-key-file <path>`. On macOS and Linux the file must have mode 600 (`chmod 600 <path>`), or the tool refuses it. Delete the file when you are done.
+- **Never on the command line:** `--private-key` is rejected, because a key in a command ends up in shell history and the process list.
 
-If you choose not to broadcast immediately, you'll receive instructions for
-broadcasting the signed transaction later using other tools.
+## Tests
 
-## Security Notes
+```bash
+npm ci --ignore-scripts
+npm run typecheck
+npm test
+```
 
-- Your private key is never stored or transmitted
-- The tool can be used offline for the most part
-- Always verify transaction details before broadcasting
-- Use testnet first to familiarize yourself with the tool
+The tests sign a transfer with the synthetic, public test keys in [`scripts/testdata`](../testdata) and check the result against independent Ed25519 implementations and committed known answers. They need no network and send nothing.
 
-## Example Keys Format
+## Security notes
 
-Public and private keys should be in raw hex format (64 characters each).
-Example:
-
-- Public key:
-`0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF`
-- Private key:
-`0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF`
-
-## Error Handling
-
-The tool includes validation for:
-
-- Key format and length
-- XRP amount validity
-- Destination address format
-- Available balance (if checked)
-- Network connectivity issues
+- Never paste the key into a website, a wallet or a chat.
+- Use testnet or a small test amount first.
+- The key is not stored or sent anywhere by this tool; only the signed transaction is sent to the network.
