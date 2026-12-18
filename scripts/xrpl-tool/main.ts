@@ -1,10 +1,7 @@
-import { Client, decode, encode, encodeForSigning, Transaction, verifySignature, Wallet, xrpToDrops } from 'xrpl';
+import { Client } from 'xrpl';
 import readlineSync from 'readline-sync';
-import { webcrypto } from 'crypto';
-import * as ed from '@noble/ed25519';
-import { bytesToNumberBE, bytesToNumberLE, numberToBytesLE } from '@noble/curves/abstract/utils';
-import { hashSignedTx } from 'xrpl/dist/npm/utils/hashes';
 import * as fs from 'fs';
+import { buildOfflinePayment, prepareOnlinePayment, signTransaction, walletFromKeys } from './sign.js';
 
 /**
  * Reads the private key from a file the user created, so the key never appears on a command line,
@@ -328,7 +325,7 @@ async function main() {
   }
 
   // Create wallet from keys
-  const wallet = new Wallet('ed' + publicKey, 'ed' + privateKey);
+  const wallet = walletFromKeys(publicKey, privateKey);
   console.log(`\nWallet address: ${wallet.address}`);
 
   // Check balance if requested or prompt if in interactive mode
@@ -447,21 +444,14 @@ async function main() {
   if (offlineMode) {
     console.log('\nPreparing transaction in offline mode.');
 
-    // Create transaction manually without network connection
-    let tx: Transaction = {
-      TransactionType: 'Payment',
-      Account: wallet.address,
-      Destination: destination,
-      Amount: xrpToDrops(amount),
-      Flags: 0,
-      Fee: commandLineArgs.fee,
-      SigningPubKey: wallet.publicKey
-    };
+    // Collect the values the network would otherwise provide
+    let sequence: number;
+    let lastLedgerSequence: number;
 
     // If sequence number is provided, use it; otherwise prompt
     if (commandLineArgs.sequence) {
-      tx.Sequence = commandLineArgs.sequence;
-      console.log(`Using provided sequence number: ${tx.Sequence}`);
+      sequence = commandLineArgs.sequence;
+      console.log(`Using provided sequence number: ${sequence}`);
     } else {
       const sequencePrompt = readlineSync.question('\nEnter account sequence number (required for offline transactions): ');
       if (!sequencePrompt || isNaN(parseInt(sequencePrompt, 10))) {
@@ -471,39 +461,42 @@ async function main() {
         console.log('2. Or check your account on an XRPL explorer');
         process.exit(1);
       }
-      tx.Sequence = parseInt(sequencePrompt, 10);
+      sequence = parseInt(sequencePrompt, 10);
     }
 
     // If last ledger sequence is provided, use it; otherwise prompt or use default
     if (commandLineArgs.lastLedgerSequence) {
-      tx.LastLedgerSequence = commandLineArgs.lastLedgerSequence;
-      console.log(`Using provided LastLedgerSequence: ${tx.LastLedgerSequence}`);
+      lastLedgerSequence = commandLineArgs.lastLedgerSequence;
+      console.log(`Using provided LastLedgerSequence: ${lastLedgerSequence}`);
     } else {
       const lastLedgerPrompt = readlineSync.question('\nEnter last ledger sequence (leave blank for default +1000 from current): ');
 
       if (lastLedgerPrompt && !isNaN(parseInt(lastLedgerPrompt, 10))) {
-        tx.LastLedgerSequence = parseInt(lastLedgerPrompt, 10);
+        lastLedgerSequence = parseInt(lastLedgerPrompt, 10);
       } else {
         // Use sequence + 1000 as a reasonable default if no network connection
-        tx.LastLedgerSequence = tx.Sequence + 1000;
-        console.log(`Using default LastLedgerSequence: ${tx.LastLedgerSequence} (current sequence + 1000)`);
+        lastLedgerSequence = sequence + 1000;
+        console.log(`Using default LastLedgerSequence: ${lastLedgerSequence} (current sequence + 1000)`);
       }
     }
 
-    // Sign transaction
-    const preImageHex = encodeForSigning(tx);
-    console.log('Transaction Pre-image:', encodeForSigning(tx));
+    // Create transaction manually without network connection
+    const tx = buildOfflinePayment({
+      account: wallet.address,
+      destination,
+      amount,
+      fee: commandLineArgs.fee,
+      signingPubKey: wallet.publicKey,
+      sequence,
+      lastLedgerSequence,
+    });
 
-    const { signature } = await signWithScalar(preImageHex, privateKey);
-    tx.TxnSignature = signature;
+    // Sign transaction; signTransaction throws if the signature does not verify
+    const { preImageHex, txBlob: encodedTxHex, hash: signedTxHash } = await signTransaction(tx, privateKey);
+    console.log('Transaction Pre-image:', preImageHex);
     console.log('Transaction Details:', tx);
-
-    const encodedTxHex = encode(tx);
-    const signedTxHash = hashSignedTx(encodedTxHex);
     console.log('\nSigned transaction hex:');
     console.log(encodedTxHex);
-
-    if (!verifySignature(encodedTxHex, tx.SigningPubKey)) throw new Error('Signature verification failed');
 
     // In offline mode, clearly output the signed transaction hex
     console.log('\nTransaction signed successfully in offline mode!');
@@ -528,33 +521,20 @@ async function main() {
       const client = new Client(rpcUrl);
       await client.connect();
 
-      // Prepare transaction
-      let tx = await client.autofill({
-        TransactionType: 'Payment',
-        Account: wallet.address,
-        Destination: destination,
-        Amount: xrpToDrops(amount),
-      }) as Transaction;
-      tx.SigningPubKey = wallet.publicKey;
-      if (tx.LastLedgerSequence) {
-        //** Adds 15 minutes worth of ledgers (assuming 4 ledgers per second) to the existing LastLedgerSequence value. */
-        tx.LastLedgerSequence = tx.LastLedgerSequence + 15 * 60 * 4;
-      }
+      // Prepare transaction: the network fills in Sequence, Fee and LastLedgerSequence
+      const tx = await prepareOnlinePayment(client, {
+        account: wallet.address,
+        destination,
+        amount,
+        signingPubKey: wallet.publicKey,
+      });
 
-      // Sign transaction
-      const preImageHex = encodeForSigning(tx);
-      console.log('Transaction Pre-image:', encodeForSigning(tx));
-
-      const { signature } = await signWithScalar(preImageHex, privateKey);
-      tx.TxnSignature = signature;
+      // Sign transaction; signTransaction throws if the signature does not verify
+      const { preImageHex, txBlob: encodedTxHex, hash: signedTxHash } = await signTransaction(tx, privateKey);
+      console.log('Transaction Pre-image:', preImageHex);
       console.log('Transaction Details:', tx);
-
-      const encodedTxHex = encode(tx);
-      const signedTxHash = hashSignedTx(encodedTxHex);
       console.log('\nSigned transaction hex:');
       console.log(encodedTxHex);
-
-      if (!verifySignature(encodedTxHex, tx.SigningPubKey)) throw new Error('Signature verification failed');
 
       // Broadcast transaction if requested or if --confirm flag is set
       const wantToBroadcast = commandLineArgs.broadcast || commandLineArgs.confirm || readlineSync.keyInYNStrict('\nWould you like to broadcast this transaction now?');
@@ -602,73 +582,3 @@ async function main() {
 }
 
 main().catch(console.error);
-
-async function signWithScalar(messageHex: string, privateKeyHex: string): Promise<{ signature: string, publicKey: string }> {
-    // Remove '0x' prefix if present from inputs
-    messageHex = messageHex.replace(/^0x/, '');
-    privateKeyHex = privateKeyHex.replace(/^0x/, '');
-
-    // Convert hex message to Uint8Array
-    const message = Buffer.from(messageHex, 'hex');
-
-    // Convert hex private key scalar to Uint8Array
-    const privateKeyBytes = Buffer.from(privateKeyHex, 'hex');
-    const scalar = bytesToNumberBE(privateKeyBytes);
-    if (scalar >= ed.CURVE.n) {
-        throw new Error('Private key scalar must be less than curve order');
-    }
-
-    // Validate private key length (32 bytes for Ed25519)
-    if (privateKeyBytes.length !== 32) {
-        throw new Error('Private key must be 32 bytes');
-    }
-
-    // Calculate public key directly from private key scalar
-    const publicKey = ed.ExtendedPoint.BASE.multiply(bytesToNumberBE(privateKeyBytes)).toRawBytes();
-
-    // Note: This nonce generation differs from standard Ed25519, which uses
-    // the first half of SHA-512(private_key_seed). We're creating a deterministic
-    // nonce from the raw scalar and message instead.
-    const nonceInput = new Uint8Array([...privateKeyBytes, ...message]);
-    const nonceArrayBuffer = await webcrypto.subtle.digest('SHA-512', nonceInput);
-    const nonceArray = new Uint8Array(nonceArrayBuffer);
-
-    // Reduce nonce modulo L (Ed25519 curve order)
-    const reducedNonce = bytesToNumberLE(nonceArray) % ed.CURVE.n;
-
-    // Calculate R = k * G
-    const R = ed.ExtendedPoint.BASE.multiply(reducedNonce);
-
-    // Calculate S = (r + H(R,A,m) * s) mod L
-    const hramInput = new Uint8Array([
-        ...R.toRawBytes(),
-        ...publicKey,
-        ...message
-    ]);
-
-    const hArrayBuffer = await webcrypto.subtle.digest('SHA-512', hramInput);
-    const h = new Uint8Array(hArrayBuffer);
-    const hnum = bytesToNumberLE(h) % ed.CURVE.n;
-
-    const s = bytesToNumberBE(privateKeyBytes);
-    const S = (reducedNonce + (hnum * s)) % ed.CURVE.n;
-
-    // Combine R and S to form signature
-    const signature = new Uint8Array([
-        ...R.toRawBytes(),
-        ...numberToBytesLE(S, 32)
-    ]);
-
-    // Convert outputs to hex strings
-    return {
-        signature: bytesToHex(signature),
-        publicKey: bytesToHex(publicKey)
-    };
-}
-
-// Helper function to convert Uint8Array to hex string
-function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes)
-      .map(b => b.toString(16).padStart(2, '0'))
-      .join('');
-}

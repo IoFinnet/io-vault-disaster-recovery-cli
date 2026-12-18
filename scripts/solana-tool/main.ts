@@ -1,9 +1,7 @@
-import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from '@solana/web3.js';
+import { Connection, LAMPORTS_PER_SOL, PublicKey } from '@solana/web3.js';
 import readlineSync from 'readline-sync';
-import { webcrypto } from 'crypto';
-import * as ed from '@noble/ed25519';
-import { bytesToNumberBE, bytesToNumberLE, numberToBytesLE } from '@noble/curves/abstract/utils';
 import * as fs from 'fs';
+import { buildSignedTransfer, createKeypairFromPrivateKey } from './sign';
 
 /**
  * Reads the private key from a file the user created, so the key never appears on a command line,
@@ -164,33 +162,6 @@ function validateAmount(amount: string): boolean {
 }
 
 /**
- * Creates a Solana keypair from a private key.
- * @param privateKeyHex - The private key in hex format.
- * @returns A custom object with the correctly derived Solana public key and address.
- */
-function createKeypairFromPrivateKey(privateKeyHex: string): { publicKey: PublicKey, address: string } {
-  const privateKeyBytes = Buffer.from(privateKeyHex, 'hex');
-
-  // Validate private key length (32 bytes for Ed25519)
-  if (privateKeyBytes.length !== 32) {
-    throw new Error('Private key must be 32 bytes');
-  }
-
-  // Calculate public key directly from private key scalar using BASE point multiplication
-  const publicKeyBytes = ed.ExtendedPoint.BASE.multiply(bytesToNumberBE(privateKeyBytes)).toRawBytes();
-
-  // Create a public key object directly
-  const publicKey = new PublicKey(Buffer.from(publicKeyBytes));
-
-  // Return object with the public key and address
-  return {
-    publicKey: publicKey,
-    address: publicKey.toBase58()
-  };
-}
-
-
-/**
  * Transfers SOL on the Solana network.
  * @param privateKeyHex - The sender's private key in hex format.
  * @param destination - The destination address.
@@ -209,14 +180,7 @@ async function transferSOL(
     const wallet = createKeypairFromPrivateKey(privateKeyHex);
     console.log(`Using wallet address: ${wallet.address}`);
 
-    // For signing, we'll use the noble-ed25519 library directly
-    const privateKeyBytes = Buffer.from(privateKeyHex, 'hex');
-
-    const destinationPubkey = new PublicKey(destination);
     const lamports = amount * LAMPORTS_PER_SOL;
-
-    // Create a new transaction
-    const transaction = new Transaction();
 
     // Get blockhash - either from parameters or from network
     let blockhash: string;
@@ -264,48 +228,18 @@ async function transferSOL(
       }
     }
 
-    // Set the transaction blockhash
-    transaction.recentBlockhash = blockhash;
-    if (lastValidBlockHeight > 0) {
-      transaction.lastValidBlockHeight = lastValidBlockHeight;
-    }
-
-    // Set the fee payer to the correct public key
-    transaction.feePayer = wallet.publicKey;
-
-    // Add the transfer instruction using the correct public key
-    transaction.add(
-      SystemProgram.transfer({
-        fromPubkey: wallet.publicKey,
-        toPubkey: destinationPubkey,
-        lamports,
-      })
-    );
-
-    // Manually sign the transaction
-    // 1. Get the message to sign
-    const messageBytes = transaction.serializeMessage();
+    // Build and sign the transfer; buildSignedTransfer throws if the signature does not verify
+    const { transaction, messageBytes, signature, rawTransaction } = await buildSignedTransfer({
+      privateKeyHex,
+      destination,
+      lamports,
+      recentBlockhash: blockhash,
+      lastValidBlockHeight,
+    });
     console.log('Transaction message length:', messageBytes.length);
-
-    // 2. Sign the message with our private key using the same method that works in XRPL
-    const { signature } = await signWithScalar(Buffer.from(messageBytes).toString('hex'), privateKeyHex);
-    console.log('Signature length:', Buffer.from(signature, 'hex').length);
-
-    // 3. Add the signature to the transaction
-    transaction.addSignature(wallet.publicKey, Buffer.from(signature, 'hex'));
-
-    // Verify the signature
-    const isValid = transaction.verifySignatures();
-    console.log('Signature verification result:', isValid);
-
-    if (!isValid) {
-      throw new Error('Transaction signature verification failed');
-    }
-
+    console.log('Signature length:', signature.length);
+    console.log('Signature verification result:', transaction.verifySignatures());
     console.log('Transaction signatures verified successfully');
-
-    // Serialize the transaction
-    const rawTransaction = transaction.serialize();
     console.log('Transaction serialized successfully, length:', rawTransaction.length);
 
     // Save the transaction to a file if in offline mode
@@ -650,86 +584,5 @@ process.on('SIGINT', () => {
   console.log('\nProcess terminated by user (CTRL+C)');
   process.exit(0);
 });
-
-/**
- * Signs a message with a private key scalar using Ed25519.
- * Using the exact same implementation as in XRPL tool.
- * @param messageHex - The message to sign in hex format.
- * @param privateKeyHex - The private key in hex format.
- * @returns An object containing the signature and public key in hex format.
- */
-async function signWithScalar(messageHex: string, privateKeyHex: string): Promise<{ signature: string, publicKey: string }> {
-  // Remove '0x' prefix if present from inputs
-  messageHex = messageHex.replace(/^0x/, '');
-  privateKeyHex = privateKeyHex.replace(/^0x/, '');
-
-  // Convert hex message to Uint8Array
-  const message = Buffer.from(messageHex, 'hex');
-
-  // Convert hex private key scalar to Uint8Array
-  const privateKeyBytes = Buffer.from(privateKeyHex, 'hex');
-  const scalar = bytesToNumberBE(privateKeyBytes);
-  if (scalar >= ed.CURVE.n) {
-    throw new Error('Private key scalar must be less than curve order');
-  }
-
-  // Validate private key length (32 bytes for Ed25519)
-  if (privateKeyBytes.length !== 32) {
-    throw new Error('Private key must be 32 bytes');
-  }
-
-  // Calculate public key directly from private key scalar
-  const publicKey = ed.ExtendedPoint.BASE.multiply(bytesToNumberBE(privateKeyBytes)).toRawBytes();
-
-  // Note: This nonce generation differs from standard Ed25519, which uses
-  // the first half of SHA-512(private_key_seed). We're creating a deterministic
-  // nonce from the raw scalar and message instead.
-  const nonceInput = new Uint8Array([...privateKeyBytes, ...message]);
-  const nonceArrayBuffer = await webcrypto.subtle.digest('SHA-512', nonceInput);
-  const nonceArray = new Uint8Array(nonceArrayBuffer);
-
-  // Reduce nonce modulo L (Ed25519 curve order)
-  const reducedNonce = bytesToNumberLE(nonceArray) % ed.CURVE.n;
-
-  // Calculate R = k * G
-  const R = ed.ExtendedPoint.BASE.multiply(reducedNonce);
-
-  // Calculate S = (r + H(R,A,m) * s) mod L
-  const hramInput = new Uint8Array([
-    ...R.toRawBytes(),
-    ...publicKey,
-    ...message
-  ]);
-
-  const hArrayBuffer = await webcrypto.subtle.digest('SHA-512', hramInput);
-  const h = new Uint8Array(hArrayBuffer);
-  const hnum = bytesToNumberLE(h) % ed.CURVE.n;
-
-  const s = bytesToNumberBE(privateKeyBytes);
-  const S = (reducedNonce + (hnum * s)) % ed.CURVE.n;
-
-  // Combine R and S to form signature
-  const signature = new Uint8Array([
-    ...R.toRawBytes(),
-    ...numberToBytesLE(S, 32)
-  ]);
-
-  // Convert outputs to hex strings
-  return {
-    signature: bytesToHex(signature),
-    publicKey: bytesToHex(publicKey)
-  };
-}
-
-/**
- * Converts a Uint8Array to a hex string.
- * @param bytes - The Uint8Array to convert.
- * @returns The hex string representation.
- */
-function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes)
-    .map(b => b.toString(16).padStart(2, '0'))
-    .join('');
-}
 
 main().catch(console.error);
