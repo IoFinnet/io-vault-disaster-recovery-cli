@@ -1,0 +1,59 @@
+# Checks the SOL and XRP tools in scripts/: a clean install from the lockfile without install
+# scripts, the type check, the known-answer tests (no network) and the dependency audit.
+name: Scripts
+on:
+  push:
+    branches:
+      - master
+      - release/*
+  pull_request:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    name: ${{ matrix.tool }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        tool:
+          - solana-tool
+          - xrpl-tool
+
+    defaults:
+      run:
+        working-directory: scripts/${{ matrix.tool }}
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # The oldest Node.js the tools support (engines.node), pinned to a patch release.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22.24.0
+          package-manager-cache: false
+
+      - name: Install from the lockfile, without install scripts
+        run: npm ci --ignore-scripts
+
+      - name: Type check
+        run: npx --no-install tsc --noEmit
+
+      - name: Known-answer tests
+        run: npm test
+
+      - name: Audit runtime dependencies
+        run: npm audit --audit-level=high --omit=dev

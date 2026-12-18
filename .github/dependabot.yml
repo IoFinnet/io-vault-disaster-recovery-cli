@@ -11,3 +11,20 @@ updates:
       github-actions:
         patterns:
           - "*"
+
+  # The SOL and XRP tools in scripts/ pin exact versions. One grouped PR per
+  # tool per round. A new release waits a week before it is proposed.
+  - package-ecosystem: "npm"
+    directories:
+      - "/scripts/solana-tool"
+      - "/scripts/xrpl-tool"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    versioning-strategy: increase
+    cooldown:
+      default-days: 7
+    groups:
+      scripts-npm:
+        patterns:
+          - "*"
