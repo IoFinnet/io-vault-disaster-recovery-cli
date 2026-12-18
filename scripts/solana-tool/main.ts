@@ -1,7 +1,7 @@
 import { Connection, LAMPORTS_PER_SOL, PublicKey } from '@solana/web3.js';
 import readlineSync from 'readline-sync';
 import * as fs from 'fs';
-import { buildSignedTransfer, createKeypairFromPrivateKey } from './sign';
+import { buildSignedTransfer, createKeypairFromPrivateKey, solToLamports } from './sign';
 
 /**
  * Reads the private key from a file the user created, so the key never appears on a command line,
@@ -157,21 +157,25 @@ function validateSolanaAddress(address: string): boolean {
  * @returns True if the amount is valid; otherwise, false.
  */
 function validateAmount(amount: string): boolean {
-  const num = Number(amount);
-  return !isNaN(num) && num > 0;
+  try {
+    solToLamports(amount);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
  * Transfers SOL on the Solana network.
  * @param privateKeyHex - The sender's private key in hex format.
  * @param destination - The destination address.
- * @param amount - The amount to transfer in SOL.
+ * @param amount - The amount to transfer in SOL, as typed (at most 9 decimal places).
  * @param connection - The Solana connection.
  */
 async function transferSOL(
   privateKeyHex: string,
   destination: string,
-  amount: number,
+  amount: string,
   connection: Connection,
   offlineMode: boolean
 ): Promise<string> {
@@ -180,7 +184,7 @@ async function transferSOL(
     const wallet = createKeypairFromPrivateKey(privateKeyHex);
     console.log(`Using wallet address: ${wallet.address}`);
 
-    const lamports = amount * LAMPORTS_PER_SOL;
+    const lamports = solToLamports(amount);
 
     // Get blockhash - either from parameters or from network
     let blockhash: string;
@@ -528,7 +532,7 @@ async function main() {
     if (offlineMode) {
       console.log('\nSigning transaction in offline mode...');
       try {
-        const signature = await transferSOL(privateKey, destination, Number(amount), connection, offlineMode);
+        const signature = await transferSOL(privateKey, destination, amount, connection, offlineMode);
         console.log('\nTransaction signed successfully!');
         console.log(`Transaction ID: ${signature}`);
 
@@ -548,7 +552,7 @@ async function main() {
     if (wantToBroadcast) {
       console.log('\nSigning and broadcasting transaction...');
       try {
-        const signature = await transferSOL(privateKey, destination, Number(amount), connection, offlineMode);
+        const signature = await transferSOL(privateKey, destination, amount, connection, offlineMode);
         console.log('\nTransaction successful!');
         console.log(`Transaction signature: ${signature}`);
 

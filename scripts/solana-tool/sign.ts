@@ -184,3 +184,27 @@ function bytesToHex(bytes: Uint8Array): string {
     .map(b => b.toString(16).padStart(2, '0'))
     .join('');
 }
+
+const LAMPORTS_PER_SOL_BIGINT = 1_000_000_000n;
+
+/**
+ * Converts a SOL amount, as typed by the user, to lamports without floating point.
+ * Accepts a plain decimal with at most 9 decimal places; throws on anything else,
+ * on zero and on amounts above Number.MAX_SAFE_INTEGER lamports.
+ */
+export function solToLamports(amount: string): number {
+  const match = amount.trim().match(/^(\d+)(?:\.(\d{1,9}))?$/);
+  if (!match) {
+    throw new Error('Amount must be a positive number with at most 9 decimal places');
+  }
+  const whole = BigInt(match[1]);
+  const fraction = BigInt((match[2] ?? '').padEnd(9, '0'));
+  const lamports = whole * LAMPORTS_PER_SOL_BIGINT + fraction;
+  if (lamports <= 0n) {
+    throw new Error('Amount must be greater than zero');
+  }
+  if (lamports > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error('Amount is too large');
+  }
+  return Number(lamports);
+}
