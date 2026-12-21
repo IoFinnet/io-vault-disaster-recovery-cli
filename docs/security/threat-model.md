@@ -89,12 +89,9 @@ The requirements reduce risk. None of them, alone or together, makes the tool or
   `manifest.json` are not authenticated. The pipeline takes the vault ID and threshold from the
   decrypted payload; a manifest hash mismatch produces a warning and does not drop the file.
 - After reconstruction the tool derives the public key from the recovered ECDSA and EdDSA keys and
-  compares each with the public key recorded in the first share used. A mismatch stops the
-  recovery. The public keys in the other shares are not compared.
-- `-web` serves the UI from `127.0.0.1`, rejects cross-origin POST and OPTIONS requests, sets a
-  CSP, and returns recovered keys to the browser page as JSON. It has no per-launch token.
-- The CLI takes the wallet V3 export password as a `-password` command-line argument.
-- ZIP archives are extracted to a temporary directory; entry sizes are not limited.
+  compares it with the public key recorded in the shares; a mismatch stops the recovery.
+- `-web` serves the UI from `127.0.0.1` with a CSP and cross-origin checks. It is to be replaced by
+  the desktop app.
 
 The desktop app does not exist on `master` yet. Its isolation, hardening and tamper checks were
 measured in the ADR 0001 spike; the requirements below assume those mechanisms ship as tested.
@@ -300,7 +297,7 @@ build from CI.
 | SR-25 | Exports that contain private keys are written by the sidecar, never through JavaScript, to a new file (no overwrite) readable only by the user (mode 0600 or an owner-only ACL). | A7, A2 | BONY-3618 | test |
 | SR-26 | No plaintext secret is written to a temporary file. Archive contents are extracted to a per-run directory readable only by the user and removed when the run ends, including on error. | A7 | BONY-3618 | test, evidence (leftover scan) |
 | SR-27 | The Electron/Chromium profile (`userData`, caches, session data) lives in a per-run directory readable only by the user and is removed on exit. HTTP cache and spell-check downloads are off. After a run, no fixture secret is found on disk. | A7 | BONY-3618, BONY-3624 | evidence (leftover-secret scan) |
-| SR-28 | The CLI takes no secret (mnemonic, export password, key) as a command-line argument or env var; it prompts with echo off or reads a file the user names. This replaces today's `-password` argument. | A7 | BONY-3618 | test |
+| SR-28 | The CLI takes no secret (mnemonic, export password, key) as a command-line argument or env var; it prompts with echo off or reads a file the user names. | A7 | BONY-3618 | test |
 
 ### Inputs and correctness of the result
 
@@ -308,7 +305,7 @@ build from CI.
 |---|---|---|---|---|
 | SR-29 | Every parser (`.dr`, JSON, ZIP, PEM, CSV, manifest, sidecar protocol) enforces limits: file size, uncompressed size and entry count for archives, nesting depth, field lengths. Limits are documented; a breach is an error, not a crash. Each parser has a fuzz target run in CI. | A1 | BONY-3620 | test, fuzzing |
 | SR-30 | Unauthenticated metadata (manifest, `.dr` envelope fields) never decides on its own which shares are combined. Security-relevant values (vault ID, threshold) come from the authenticated payload. A mismatch between metadata and content is shown to the user as a warning with its reason. | A1 | BONY-4368, BONY-3620 | test |
-| SR-31 | Before any key is shown or exported, the public key derived from each reconstructed key equals the public key carried in every share used, for ECDSA and EdDSA. Today only the first share is compared. | A1 | gap (could join BONY-3620 or BONY-3621) | test (fixture with one share carrying a different public key) |
+| SR-31 | Before any key is shown or exported, the public key derived from each reconstructed key equals the public key carried in every share used, for ECDSA and EdDSA. | A1 | gap (could join BONY-3620 or BONY-3621) | test (fixture with one share carrying a different public key) |
 | SR-32 | Decryption shows that a file was encrypted to the user's key, not who made it: anyone with the ML-KEM public key can make a decryptable `.dr` file. The tool therefore shows the vault's public keys and main addresses before reveal and asks the user to compare them with a record kept outside the backup (for example the addresses shown in io.vault). The runbook explains how. | A1 | BONY-3615, BONY-3626 | review, test (prompt shown before reveal) |
 | SR-33 | A fixed set of synthetic inputs recovers to fixed keys and addresses, identical in the CLI and the desktop sidecar, for every supported format and curve, HD derivation included. | A1, A3 | BONY-3621 | test |
 
