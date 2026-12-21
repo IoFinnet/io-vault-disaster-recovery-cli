@@ -1,6 +1,6 @@
 // The command line of the Solana tool: option parsing and the sign / broadcast flow. Prompts, output
 // and the RPC node come in through `Deps`, so the tests can run the whole flow with a stub node and
-// no network (see test/cli.test.ts). main.ts wires in the terminal and @solana/web3.js.
+// no network (see test/cli.test.ts). main.ts wires in the terminal, node.ts @solana/web3.js.
 import { PublicKey } from '@solana/web3.js';
 import * as fs from 'fs';
 import { base58Encode, buildSignedTransfer, createKeypairFromPrivateKey, lamportsToSol, solToLamports } from './sign';
@@ -14,13 +14,25 @@ class ExitRequested extends Error {}
 
 const EXIT_KEYWORD = '.exit';
 
-/** What the tool needs from a Solana JSON-RPC node. main.ts implements it with @solana/web3.js. */
+/** What a node reports for one transaction signature. */
+export interface SignatureStatus {
+  confirmationStatus?: 'processed' | 'confirmed' | 'finalized';
+  /** The transaction error, or null when it succeeded. */
+  err: unknown;
+}
+
+/**
+ * What the tool needs from a Solana JSON-RPC node. node.ts implements it with @solana/web3.js. Every
+ * method is a plain HTTP request: many providers offer no WebSocket, so nothing may depend on one.
+ */
 export interface SolanaNode {
   getLatestBlockhash(): Promise<{ blockhash: string; lastValidBlockHeight: number }>;
   getBalance(address: PublicKey): Promise<number>;
   sendRawTransaction(rawTransaction: Buffer): Promise<string>;
-  /** Waits until the transaction is confirmed or the blockhash expires; returns the error, if any. */
-  confirmTransaction(signature: string, blockhash: string, lastValidBlockHeight: number): Promise<{ err: unknown }>;
+  /** The status of the signature, searching the node's history; null when the node does not know it. */
+  getSignatureStatus(signature: string): Promise<SignatureStatus | null>;
+  /** The current block height at 'confirmed' commitment. */
+  getBlockHeight(): Promise<number>;
 }
 
 /** The terminal. */
@@ -39,7 +51,54 @@ export interface Deps {
   io: Io;
   /** Creates a client for the user's node. Called only when --rpc-url is given. */
   connect(url: URL): SolanaNode;
+  /** Waits between confirmation polls. Tests pass one that returns at once. */
+  sleep?(ms: number): Promise<void>;
 }
+
+/** How often the tool asks the node whether a sent transaction is confirmed. */
+export const CONFIRM_POLL_MS = 2_000;
+/**
+ * The most polls before giving up: 5 minutes. A blockhash is valid for 150 blocks, about a minute,
+ * so this is reached only when the node stops answering or its block height stops moving.
+ */
+export const CONFIRM_MAX_POLLS = 150;
+
+type Confirmation =
+  | { outcome: 'confirmed'; err: unknown }
+  | { outcome: 'expired' }
+  | { outcome: 'timeout' };
+
+function isConfirmed(status: SignatureStatus | null): status is SignatureStatus {
+  return status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized';
+}
+
+/**
+ * Polls the node over HTTP until the transaction is confirmed, or its blockhash has expired and the
+ * node still does not know the signature. A status is checked once more after the block height has
+ * passed lastValidBlockHeight, so a transaction that landed in the last valid block is not
+ * reported as expired.
+ */
+async function waitForConfirmation(
+  node: SolanaNode,
+  signature: string,
+  lastValidBlockHeight: number,
+  sleep: (ms: number) => Promise<void>,
+): Promise<Confirmation> {
+  for (let poll = 0; poll < CONFIRM_MAX_POLLS; poll++) {
+    if (poll > 0) await sleep(CONFIRM_POLL_MS);
+    const status = await node.getSignatureStatus(signature);
+    if (isConfirmed(status)) return { outcome: 'confirmed', err: status.err };
+    if (await node.getBlockHeight() > lastValidBlockHeight) {
+      const last = await node.getSignatureStatus(signature);
+      if (isConfirmed(last)) return { outcome: 'confirmed', err: last.err };
+      // A transaction the node has seen in a block may still be confirmed: keep polling.
+      if (last === null) return { outcome: 'expired' };
+    }
+  }
+  return { outcome: 'timeout' };
+}
+
+const realSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 export interface Options {
   privateKeyFile?: string;
@@ -396,9 +455,28 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
     const txid = await node.sendRawTransaction(signed.rawTransaction);
     io.log(`Sent. Transaction signature: ${txid}`);
     io.log('Waiting for confirmation...');
-    const { err } = await node.confirmTransaction(txid, blockhash, lastValidBlockHeight);
-    if (err) {
-      io.error(`Transaction failed: ${JSON.stringify(err)}`);
+    const checkFirst = `Check signature ${txid} on a Solana explorer before you sign and send again, ` +
+      'so the same amount is not sent twice.';
+    let result: Confirmation;
+    try {
+      result = await waitForConfirmation(node, txid, lastValidBlockHeight, deps.sleep ?? realSleep);
+    } catch (e) {
+      io.error(`Error while waiting for confirmation: ${e instanceof Error ? e.message : String(e)}`);
+      io.error(`The transaction was sent and may still be confirmed. ${checkFirst}`);
+      return 1;
+    }
+    if (result.outcome === 'expired') {
+      io.error('The blockhash expired and the node does not know the transaction, so it was most likely not included.');
+      io.error(checkFirst);
+      return 1;
+    }
+    if (result.outcome === 'timeout') {
+      io.error('The node did not report the transaction as confirmed in time.');
+      io.error(`It may still be confirmed. ${checkFirst}`);
+      return 1;
+    }
+    if (result.err) {
+      io.error(`Transaction failed: ${JSON.stringify(result.err)}`);
       return 1;
     }
     io.log('Transaction confirmed.');

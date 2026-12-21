@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PublicKey, Transaction } from '@solana/web3.js';
-import { Deps, Io, run, SolanaNode } from '../cli';
+import { CONFIRM_MAX_POLLS, CONFIRM_POLL_MS, Deps, Io, run, SignatureStatus, SolanaNode } from '../cli';
 import { base58Encode, buildSignedTransfer } from '../sign';
 
 interface VectorKey { name: string; scalar: string; publicKey: string; xrpAddress: string; solanaAddress: string }
@@ -32,13 +32,33 @@ const expected = buildSignedTransfer({
   recentBlockhash: BLOCKHASH,
 });
 
-function harness(opts: { interactive?: boolean; confirm?: boolean; answers?: string[] } = {}) {
+const CONFIRMED: SignatureStatus = { confirmationStatus: 'confirmed', err: null };
+const PROCESSED: SignatureStatus = { confirmationStatus: 'processed', err: null };
+
+/** Returns the values one after another, then keeps returning the last one. */
+function sequence<T>(values: T[]): () => T {
+  let i = 0;
+  return () => values[Math.min(i++, values.length - 1)];
+}
+
+function harness(opts: {
+  interactive?: boolean;
+  confirm?: boolean;
+  answers?: string[];
+  /** What getSignatureStatus returns, call by call. Default: confirmed at once. */
+  statuses?: (SignatureStatus | null | Error)[];
+  /** What getBlockHeight returns, call by call. Default: below lastValidBlockHeight. */
+  heights?: number[];
+} = {}) {
   const out: string[] = [];
   const err: string[] = [];
   const calls: string[] = [];
   const sent: Buffer[] = [];
   const connected: URL[] = [];
+  const sleeps: number[] = [];
   const answers = [...(opts.answers ?? [])];
+  const nextStatus = sequence(opts.statuses ?? [CONFIRMED]);
+  const nextHeight = sequence(opts.heights ?? [LAST_VALID_BLOCK_HEIGHT - 100]);
   const io: Io = {
     interactive: opts.interactive ?? false,
     log: l => out.push(l),
@@ -71,13 +91,23 @@ function harness(opts: { interactive?: boolean; confirm?: boolean; answers?: str
       sent.push(raw);
       return base58Encode(Transaction.from(raw).signature!);
     },
-    confirmTransaction: async (signature, blockhash, height) => {
-      calls.push(`confirmTransaction ${blockhash} ${height}`);
-      return { err: null };
+    getSignatureStatus: async signature => {
+      calls.push(`getSignatureStatus ${signature}`);
+      const status = nextStatus();
+      if (status instanceof Error) throw status;
+      return status;
+    },
+    getBlockHeight: async () => {
+      calls.push('getBlockHeight');
+      return nextHeight();
     },
   };
-  const deps: Deps = { io, connect: url => { connected.push(url); return node; } };
-  return { deps, out, err, calls, sent, connected, text: () => out.join('\n') };
+  const deps: Deps = {
+    io,
+    connect: url => { connected.push(url); return node; },
+    sleep: async ms => { sleeps.push(ms); },
+  };
+  return { deps, out, err, calls, sent, connected, sleeps, text: () => out.join('\n') };
 }
 
 const transfer = ['-F', keyFile, '-d', recipient.solanaAddress, '-m', '0.001234567'];
@@ -123,10 +153,69 @@ test('--broadcast sends the signed bytes once after confirmation and waits for t
   const { rawTransaction, signature } = await expected;
   assert.equal(h.sent.length, 1);
   assert.deepEqual(h.sent[0], rawTransaction);
-  assert.ok(h.calls.includes(`confirmTransaction ${BLOCKHASH} ${LAST_VALID_BLOCK_HEIGHT}`));
+  assert.ok(h.calls.includes(`getSignatureStatus ${base58Encode(signature)}`));
+  assert.match(h.text(), /Transaction confirmed/);
   assert.match(h.text(), new RegExp(`Sent. Transaction signature: ${base58Encode(signature)}`));
   assert.equal(h.connected.length, 1);
   assert.equal(h.connected[0].hostname, 'your-node.example');
+});
+
+const broadcast = [...transfer, '--rpc-url', RPC, '--broadcast', '--yes'];
+
+test('confirmation: a transfer confirmed over HTTP after the block height passed is reported as confirmed', async () => {
+  // The case @solana/web3.js confirmTransaction got wrong without a WebSocket: the block height
+  // passes lastValidBlockHeight while the signature is already confirmed.
+  const h = harness({ statuses: [null, null, CONFIRMED], heights: [LAST_VALID_BLOCK_HEIGHT - 1, LAST_VALID_BLOCK_HEIGHT + 1] });
+  assert.equal(await run(broadcast, h.deps), 0, h.err.join('\n'));
+  assert.equal(h.sent.length, 1);
+  assert.match(h.text(), /Transaction confirmed/);
+  assert.doesNotMatch(h.err.join('\n'), /expired/);
+  assert.deepEqual(h.sleeps, [CONFIRM_POLL_MS]);
+});
+
+test('confirmation: finalized counts; processed is not enough and polling goes on past expiry', async () => {
+  const fin = harness({ statuses: [{ confirmationStatus: 'finalized', err: null }] });
+  assert.equal(await run(broadcast, fin.deps), 0, fin.err.join('\n'));
+
+  const h = harness({ statuses: [PROCESSED, PROCESSED, PROCESSED, CONFIRMED], heights: [LAST_VALID_BLOCK_HEIGHT + 5] });
+  assert.equal(await run(broadcast, h.deps), 0, h.err.join('\n'));
+  assert.match(h.text(), /Transaction confirmed/);
+  assert.equal(h.sent.length, 1);
+});
+
+test('confirmation: a blockhash that expired with the signature unknown is reported, with a warning to check first', async () => {
+  const h = harness({ statuses: [null], heights: [LAST_VALID_BLOCK_HEIGHT - 1, LAST_VALID_BLOCK_HEIGHT, LAST_VALID_BLOCK_HEIGHT + 1] });
+  assert.equal(await run(broadcast, h.deps), 1);
+  const { signature } = await expected;
+  const errors = h.err.join('\n');
+  assert.match(errors, /blockhash expired/);
+  assert.match(errors, new RegExp(`Check signature ${base58Encode(signature)} on a Solana explorer before you sign and send again`));
+  assert.doesNotMatch(h.text(), /Transaction confirmed/);
+  assert.equal(h.sent.length, 1);
+  // Expiry is reported only after a status check that follows the block height passing.
+  assert.deepEqual(h.calls.slice(-2), ['getBlockHeight', `getSignatureStatus ${base58Encode(signature)}`]);
+  assert.equal(h.calls.filter(c => c === 'getBlockHeight').length, 3);
+});
+
+test('confirmation: a failed transaction exits with 1', async () => {
+  const h = harness({ statuses: [{ confirmationStatus: 'confirmed', err: { InstructionError: [0, 'Custom'] } }] });
+  assert.equal(await run(broadcast, h.deps), 1);
+  assert.match(h.err.join('\n'), /Transaction failed: .*InstructionError/);
+});
+
+test('confirmation: a node that never answers in time or fails gives up with the same warning', async () => {
+  const stuck = harness({ statuses: [null], heights: [LAST_VALID_BLOCK_HEIGHT] });
+  assert.equal(await run(broadcast, stuck.deps), 1);
+  assert.match(stuck.err.join('\n'), /did not report the transaction as confirmed in time/);
+  assert.match(stuck.err.join('\n'), /on a Solana explorer before you sign and send again/);
+  assert.equal(stuck.sleeps.length, CONFIRM_MAX_POLLS - 1);
+  assert.equal(stuck.sent.length, 1);
+
+  const failing = harness({ statuses: [new Error('fetch failed')] });
+  assert.equal(await run(broadcast, failing.deps), 1);
+  assert.match(failing.err.join('\n'), /fetch failed/);
+  assert.match(failing.err.join('\n'), /may still be confirmed.*on a Solana explorer/);
+  assert.equal(failing.sent.length, 1);
 });
 
 test('--broadcast --yes skips the prompt; without a terminal --broadcast needs --yes', async () => {

@@ -1,21 +1,8 @@
-// Entry point: connects the command line in cli.ts to the terminal and to @solana/web3.js.
+// Entry point: connects the command line in cli.ts to the terminal and to the node client in node.ts.
 // See docs/eddsa-scalar-keys.md for where and how to run this tool.
-import { Connection } from '@solana/web3.js';
 import readlineSync from 'readline-sync';
-import { Io, run, SolanaNode } from './cli';
-
-/** A client for the node the user named with --rpc-url. Nothing is sent until a method is called. */
-function connect(url: URL): SolanaNode {
-  const connection = new Connection(url.toString(), 'confirmed');
-  return {
-    getLatestBlockhash: () => connection.getLatestBlockhash('confirmed'),
-    getBalance: address => connection.getBalance(address),
-    sendRawTransaction: rawTransaction =>
-      connection.sendRawTransaction(rawTransaction, { skipPreflight: false, preflightCommitment: 'confirmed' }),
-    confirmTransaction: async (signature, blockhash, lastValidBlockHeight) =>
-      (await connection.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, 'confirmed')).value,
-  };
-}
+import { Io, run } from './cli';
+import { connect } from './node';
 
 const io: Io = {
   interactive: Boolean(process.stdin.isTTY),
