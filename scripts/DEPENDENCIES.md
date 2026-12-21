@@ -5,8 +5,8 @@ The SOL and XRP tools in this directory handle a raw private key, so their depen
 ## How they are pinned
 
 - `package.json` lists every direct dependency at an exact version (no `^` or `~`). `package-lock.json` pins the whole tree with integrity hashes.
-- Install with `npm ci --ignore-scripts`. It installs exactly what the lockfile says and fails if `package.json` and the lockfile disagree.
-- Each tool has an `.npmrc` with `save-exact=true` (new dependencies are saved exactly), `ignore-scripts=true` (no install scripts from dependencies) and `engine-strict=true` (refuse an unsupported Node.js).
+- Install with `npm ci --ignore-scripts --loglevel=warn`. It installs exactly what the lockfile says and fails if `package.json` and the lockfile disagree.
+- Each tool has an `.npmrc` with `save-exact=true` (new dependencies are saved exactly), `ignore-scripts=true` (no install scripts from dependencies), `engine-strict=true` (refuse an unsupported Node.js) and `loglevel=silent` (npm does not print the `npm start` command line, which can hold an API key in `--rpc-url`; add `--loglevel=warn` to see npm's own errors).
 - Node.js 22 or later is required (`engines.node`). CI runs on Node.js 22.
 - `overrides` force transitive versions that the direct dependencies would otherwise resolve to an older, vulnerable release.
 
@@ -47,4 +47,4 @@ Development only: `typescript` 5.7.3, `tsx` 4.19.3, `@types/node` 22.10.2.
 - Dependabot opens one grouped pull request per tool per week, and waits a few days after a release before proposing it.
 - CI (`Scripts` workflow) runs `npm ci --ignore-scripts`, the type check, the tests and `npm audit --audit-level=high --omit=dev` for both tools. The tests include known-answer tests that sign with a synthetic key and check the result against independent Ed25519 implementations, so a dependency that changes the signed bytes fails the build.
 - A reviewer checks the lockfile diff: new packages, changed maintainers or `resolved` hosts other than `registry.npmjs.org`, and new install scripts.
-- To update by hand: change the exact version in `package.json`, run `npm install --package-lock-only --ignore-scripts`, then `npm ci --ignore-scripts && npm run typecheck && npm test`.
+- To update by hand: change the exact version in `package.json`, run `npm install --package-lock-only --ignore-scripts --loglevel=warn`, then `npm ci --ignore-scripts --loglevel=warn && npm run typecheck && npm test`.

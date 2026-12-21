@@ -115,7 +115,7 @@ export interface Options {
 }
 
 export const HELP = `
-Usage: npm start -- [options]
+Usage: npm --silent start -- [options]
 
 Signs a SOL transfer with the EdDSA key from the io.finnet recovery tool. By default it only signs and
 prints the signed transaction; it sends nothing unless you add --broadcast. The tool has no built-in
@@ -139,9 +139,9 @@ Options:
   -a, --address <address>        Address for --check-balance.
   -h, --help                     Show this help.
 
-Sign only:           npm start -- --rpc-url <url> -d <address> -m <SOL>
-Sign and broadcast:  npm start -- --rpc-url <url> -d <address> -m <SOL> --broadcast
-Sign offline:        npm start -- --blockhash <hash> -d <address> -m <SOL> --out tx.b64
+Sign only:           npm --silent start -- --rpc-url <url> -d <address> -m <SOL>
+Sign and broadcast:  npm --silent start -- --rpc-url <url> -d <address> -m <SOL> --broadcast
+Sign offline:        npm --silent start -- --blockhash <hash> -d <address> -m <SOL> --out tx.b64
 
 See docs/eddsa-scalar-keys.md for every option and where to get each value.
 `;

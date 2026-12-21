@@ -14,10 +14,10 @@ Node.js 22 or later and npm are required.
 
 ```bash
 cd scripts/xrpl-tool
-npm ci --ignore-scripts
+npm ci --ignore-scripts --loglevel=warn
 ```
 
-`npm ci` installs the exact versions pinned in `package-lock.json`. `--ignore-scripts` stops dependencies from running install scripts. Each dependency and the reason for it is listed in [DEPENDENCIES.md](../DEPENDENCIES.md).
+`npm ci` installs the exact versions pinned in `package-lock.json`. `--ignore-scripts` stops dependencies from running install scripts. `.npmrc` turns npm's own messages off so that `npm start` does not print your command line, `--rpc-url` included; `--loglevel=warn` brings them back for the install, so you see why it fails if it does. Each dependency and the reason for it is listed in [DEPENDENCIES.md](../DEPENDENCIES.md).
 
 ## Your node
 
@@ -43,14 +43,14 @@ By default the tool **only signs**: it prints the signed transaction and sends n
 | `--check-balance`, `-c` | No | Show the balance instead of signing. Needs `--rpc-url` | |
 | `--address <address>`, `-a` | No | Address for `--check-balance`; no key needed then | The recovery tool output |
 
-The full guide, with where to find each value: [docs/eddsa-scalar-keys.md](../../docs/eddsa-scalar-keys.md). `npm start -- --help` lists the options.
+The full guide, with where to find each value: [docs/eddsa-scalar-keys.md](../../docs/eddsa-scalar-keys.md). `npm --silent start -- --help` lists the options.
 
 ## Examples
 
 ### Sign only
 
 ```bash
-npm start -- --rpc-url wss://your-node.example --public-key <EdDSA public key> \
+npm --silent start -- --rpc-url wss://your-node.example --public-key <EdDSA public key> \
   --destination <destination address> --amount 25 --out xrp-tx.hex
 ```
 
@@ -63,7 +63,7 @@ To sign without a node, leave out `--rpc-url` and give `--sequence` and `--last-
 ### Sign and broadcast
 
 ```bash
-npm start -- --rpc-url wss://your-node.example --public-key <EdDSA public key> \
+npm --silent start -- --rpc-url wss://your-node.example --public-key <EdDSA public key> \
   --destination <destination address> --amount 25 --broadcast
 ```
 
@@ -82,7 +82,7 @@ The XRP Ledger keeps a reserve in every account, so you cannot send the whole ba
 ## Tests
 
 ```bash
-npm ci --ignore-scripts
+npm ci --ignore-scripts --loglevel=warn
 npm run typecheck
 npm test
 ```

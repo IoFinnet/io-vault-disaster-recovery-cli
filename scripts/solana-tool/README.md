@@ -14,10 +14,10 @@ Node.js 22 or later and npm are required.
 
 ```bash
 cd scripts/solana-tool
-npm ci --ignore-scripts
+npm ci --ignore-scripts --loglevel=warn
 ```
 
-`npm ci` installs the exact versions pinned in `package-lock.json`. `--ignore-scripts` stops dependencies from running install scripts. Each dependency and the reason for it is listed in [DEPENDENCIES.md](../DEPENDENCIES.md).
+`npm ci` installs the exact versions pinned in `package-lock.json`. `--ignore-scripts` stops dependencies from running install scripts. `.npmrc` turns npm's own messages off so that `npm start` does not print your command line, `--rpc-url` included; `--loglevel=warn` brings them back for the install, so you see why it fails if it does. Each dependency and the reason for it is listed in [DEPENDENCIES.md](../DEPENDENCIES.md).
 
 ## Your node
 
@@ -40,14 +40,14 @@ By default the tool **only signs**: it prints the signed transaction and sends n
 | `--check-balance`, `-c` | No | Show the balance instead of signing. Needs `--rpc-url` | |
 | `--address <address>`, `-a` | No | Address for `--check-balance`; no key needed then | The recovery tool output |
 
-The full guide, with where to find each value: [docs/eddsa-scalar-keys.md](../../docs/eddsa-scalar-keys.md). `npm start -- --help` lists the options.
+The full guide, with where to find each value: [docs/eddsa-scalar-keys.md](../../docs/eddsa-scalar-keys.md). `npm --silent start -- --help` lists the options.
 
 ## Examples
 
 ### Sign only
 
 ```bash
-npm start -- --rpc-url https://your-node.example \
+npm --silent start -- --rpc-url https://your-node.example \
   --destination <destination address> --amount 0.5 --out sol-tx.b64
 ```
 
@@ -58,13 +58,13 @@ npm start -- --rpc-url https://your-node.example \
 ### Sign and broadcast
 
 ```bash
-npm start -- --rpc-url https://your-node.example \
+npm --silent start -- --rpc-url https://your-node.example \
   --destination <destination address> --amount 0.5 --broadcast
 ```
 
 After step 3 above, the tool asks `Broadcast this transaction through https://your-node.example?`. Answer yes to send it. It prints the transaction signature and waits until the node reports it confirmed.
 
-Leave some SOL for the network fee. To check the balance first: `npm start -- --rpc-url https://your-node.example --check-balance --address <Solana address>`.
+Leave some SOL for the network fee. To check the balance first: `npm --silent start -- --rpc-url https://your-node.example --check-balance --address <Solana address>`.
 
 ## Entering the private key
 
@@ -75,7 +75,7 @@ Leave some SOL for the network fee. To check the balance first: `npm start -- --
 ## Tests
 
 ```bash
-npm ci --ignore-scripts
+npm ci --ignore-scripts --loglevel=warn
 npm run typecheck
 npm test
 ```

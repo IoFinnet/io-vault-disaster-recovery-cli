@@ -68,7 +68,7 @@ export interface Options {
 }
 
 export const HELP = `
-Usage: npm start -- [options]
+Usage: npm --silent start -- [options]
 
 Signs an XRP payment with the EdDSA key pair from the io.finnet recovery tool. By default it only
 signs and prints the signed transaction; it sends nothing unless you add --broadcast. The tool has no
@@ -97,9 +97,9 @@ Options:
 
 Values given with --sequence, --fee or --last-ledger-sequence are used as given, also with --rpc-url.
 
-Sign only:           npm start -- --rpc-url <url> -k <pubkey> -d <address> -m <XRP>
-Sign and broadcast:  npm start -- --rpc-url <url> -k <pubkey> -d <address> -m <XRP> --broadcast
-Sign offline:        npm start -- -k <pubkey> -d <address> -m <XRP> -s <n> -l <n> --out tx.hex
+Sign only:           npm --silent start -- --rpc-url <url> -k <pubkey> -d <address> -m <XRP>
+Sign and broadcast:  npm --silent start -- --rpc-url <url> -k <pubkey> -d <address> -m <XRP> --broadcast
+Sign offline:        npm --silent start -- -k <pubkey> -d <address> -m <XRP> -s <n> -l <n> --out tx.hex
 
 See docs/eddsa-scalar-keys.md for every option and where to get each value.
 `;

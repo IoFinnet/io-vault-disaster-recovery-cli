@@ -32,10 +32,10 @@ Install the tool you need on that machine:
 ```bash
 git clone https://github.com/IoFinnet/io-vault-disaster-recovery-cli.git
 cd io-vault-disaster-recovery-cli/scripts/solana-tool   # or scripts/xrpl-tool
-npm ci --ignore-scripts
+npm ci --ignore-scripts --loglevel=warn
 ```
 
-`npm ci` installs the exact versions pinned in `package-lock.json`. `--ignore-scripts` stops dependencies from running install scripts. Both tools work without them. The dependencies, their pinned versions and how updates are reviewed are listed in [scripts/DEPENDENCIES.md](../scripts/DEPENDENCIES.md).
+`npm ci` installs the exact versions pinned in `package-lock.json`. `--ignore-scripts` stops dependencies from running install scripts. Both tools work without them. Each tool's `.npmrc` turns npm's own messages off, so that `npm start` does not print your command line, `--rpc-url` included; `--loglevel=warn` brings them back for the install, so you see why it fails if it does. The dependencies, their pinned versions and how updates are reviewed are listed in [scripts/DEPENDENCIES.md](../scripts/DEPENDENCIES.md).
 
 ## How the tools take the private key
 
@@ -98,7 +98,7 @@ A Solana blockhash expires after about a minute, so a transaction signed with `-
 
 ```bash
 cd scripts/solana-tool
-npm start -- --rpc-url https://your-node.example \
+npm --silent start -- --rpc-url https://your-node.example \
   --destination <destination address> --amount 0.5 --out sol-tx.b64
 ```
 
@@ -110,13 +110,13 @@ npm start -- --rpc-url https://your-node.example \
 
 ```bash
 cd scripts/solana-tool
-npm start -- --rpc-url https://your-node.example \
+npm --silent start -- --rpc-url https://your-node.example \
   --destination <destination address> --amount 0.5 --broadcast
 ```
 
 After step 3 above, the tool asks `Broadcast this transaction through https://your-node.example?`. Answer yes to send it. It prints the transaction signature and waits until the node reports it confirmed.
 
-Leave some SOL for the network fee. To check the balance first: `npm start -- --rpc-url https://your-node.example --check-balance --address <Solana address>`.
+Leave some SOL for the network fee. To check the balance first: `npm --silent start -- --rpc-url https://your-node.example --check-balance --address <Solana address>`.
 
 ## Send XRP
 
@@ -144,7 +144,7 @@ With `--rpc-url`, values you give with `--sequence`, `--fee` or `--last-ledger-s
 
 ```bash
 cd scripts/xrpl-tool
-npm start -- --rpc-url wss://your-node.example --public-key <EdDSA public key> \
+npm --silent start -- --rpc-url wss://your-node.example --public-key <EdDSA public key> \
   --destination <destination address> --amount 25 --out xrp-tx.hex
 ```
 
@@ -158,7 +158,7 @@ To sign without a node, leave out `--rpc-url` and give `--sequence` and `--last-
 
 ```bash
 cd scripts/xrpl-tool
-npm start -- --rpc-url wss://your-node.example --public-key <EdDSA public key> \
+npm --silent start -- --rpc-url wss://your-node.example --public-key <EdDSA public key> \
   --destination <destination address> --amount 25 --broadcast
 ```
 
