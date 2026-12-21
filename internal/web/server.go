@@ -110,9 +110,9 @@ func NewServer(config ServerConfig) (*Server, error) {
 	}, nil
 }
 
-// Start starts the http server
-func (s *Server) Start() (string, error) {
-	// Create a new mux for our server
+// routes returns the server's handlers. Start wraps them in the origin and security-header
+// middleware.
+func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	// Define static file handler for embedded files
@@ -163,7 +163,12 @@ func (s *Server) Start() (string, error) {
 	// API endpoint to list files in a ZIP archive
 	mux.HandleFunc("POST /api/list-zip-files", s.handleListZipFiles)
 
-	// No validation endpoints needed
+	return mux
+}
+
+// Start starts the http server
+func (s *Server) Start() (string, error) {
+	mux := s.routes()
 
 	// Find an available port
 	port := s.config.Port
@@ -500,6 +505,7 @@ func (s *Server) processFilesAndMnemonics(r *http.Request) (ui.VaultsDataFiles, 
 	}
 
 	vaultsDataFiles := make([]ui.VaultsDataFile, 0)
+	// This request's temp dirs: ZIP extraction dirs and the dirs holding uploaded bundles.
 	zipExtractedDirs := make([]string, 0)
 
 	// Process all files
@@ -551,7 +557,20 @@ func (s *Server) processFilesAndMnemonics(r *http.Request) (ui.VaultsDataFiles, 
 		closeFiles(&file, outFile)
 
 		// Process the file based on its type
-		if ziputils.IsZipFile(filePath) {
+		if ziputils.IsBundleZip(filePath) {
+			// A Virtual Signer bundle is kept intact, as the CLI does: the recovery pipeline reads
+			// its manifest.json to check the .dr files' hashes, pick the current reshare and report
+			// what the signer recorded. It moves to a private dir of its own, removed with this
+			// request's other dirs, and keeps its name, which the warnings show.
+			bundlePath, err := s.keepBundle(filePath)
+			if err != nil {
+				cleanUpZipExtractedDirs()
+				return nil, noopCleanup, fmt.Errorf("failed to keep bundle %s: %w", filepath.Base(fileHeader.Filename), fileutils.StripPathFromError(err))
+			}
+			zipExtractedDirs = append(zipExtractedDirs, filepath.Dir(bundlePath))
+			vaultsDataFiles = append(vaultsDataFiles, ui.VaultsDataFile{File: bundlePath})
+			jsonFileCount++
+		} else if ziputils.IsZipFile(filePath) {
 			// Extract JSON files from the ZIP
 			extractedFiles, err := ziputils.ProcessZipFile(filePath)
 			// Delete the uploaded ZIP file — it's no longer needed after extraction, regardless if it succeeded or failed
@@ -667,6 +686,23 @@ func (s *Server) processFilesAndMnemonics(r *http.Request) (ui.VaultsDataFiles, 
 
 	reqCleanup := func() { s.cleanupRequestDirs(zipExtractedDirs) }
 	return vaultsDataFiles, reqCleanup, nil
+}
+
+// keepBundle moves an uploaded bundle from the shared upload dir into a new private dir under
+// it and returns its new path. On error the upload is removed and no dir is left behind.
+func (s *Server) keepBundle(uploadPath string) (string, error) {
+	dir, err := os.MkdirTemp(s.tempDir, "bundle-")
+	if err != nil {
+		os.Remove(uploadPath)
+		return "", err
+	}
+	bundlePath := filepath.Join(dir, filepath.Base(uploadPath))
+	if err := os.Rename(uploadPath, bundlePath); err != nil {
+		os.Remove(uploadPath)
+		os.RemoveAll(dir)
+		return "", err
+	}
+	return bundlePath, nil
 }
 
 // securityHeaders wraps an http.Handler to add security headers to every response.
@@ -835,8 +871,9 @@ func (s *Server) handleListZipFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Track all extracted files
-	allExtractedFiles := []string{}
+	// Names to show: the base names of the files extracted from legacy ZIPs, and the .dr paths
+	// inside each bundle (they name the signer, so two bundles' files stay apart).
+	fileNames := []string{}
 
 	// Extracted dirs from this request; cleaned up on every return path below,
 	// with a copy also kept on the server as a Stop() fallback.
@@ -883,6 +920,19 @@ func (s *Server) handleListZipFiles(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// A Virtual Signer bundle is not extracted here: list its .dr files from the archive's
+		// directory, as the recovery reads it intact.
+		if ziputils.IsBundleZip(filePath) {
+			entries, err := ziputils.BundleDREntries(filePath)
+			onZipFileProcessingFinished(&file, outFile, &filePath)
+			if err != nil {
+				http.Error(w, fmt.Sprintf("Failed to process ZIP file %s: %v", fileHeader.Filename, err), http.StatusBadRequest)
+				return
+			}
+			fileNames = append(fileNames, entries...)
+			continue
+		}
+
 		// Process the ZIP file to extract JSON files
 		extractedFiles, err := ziputils.ProcessZipFile(filePath)
 		// Delete the uploaded ZIP file — it's no longer needed after extraction, regardless if it succeeded or failed
@@ -897,33 +947,35 @@ func (s *Server) handleListZipFiles(w http.ResponseWriter, r *http.Request) {
 			extractDir := filepath.Dir(extractedFiles[0])
 			requestExtractedDirs = append(requestExtractedDirs, extractDir)
 			s.trackZipExtractedDirs([]string{extractDir})
-			allExtractedFiles = append(allExtractedFiles, extractedFiles...)
+			for _, extracted := range extractedFiles {
+				fileNames = append(fileNames, filepath.Base(extracted))
+			}
 		}
 	}
 
 	// Check if any JSON files were found across all ZIPs
-	if len(allExtractedFiles) == 0 {
-		http.Error(w, "No JSON files found in any of the ZIP archives", http.StatusBadRequest)
+	if len(fileNames) == 0 {
+		http.Error(w, "No JSON or .dr files found in any of the ZIP archives", http.StatusBadRequest)
 		return
 	}
 
 	// Use a map to handle duplicate filenames - last one wins
 	uniqueFiles := make(map[string]bool)
-	var fileNames []string
+	var uniqueNames []string
 
 	// Process files in reverse order so first ZIP's files appear first in the list
 	// but duplicates from later ZIPs still override earlier ones
-	for i := len(allExtractedFiles) - 1; i >= 0; i-- {
-		baseName := filepath.Base(allExtractedFiles[i])
-		if _, exists := uniqueFiles[baseName]; !exists {
-			uniqueFiles[baseName] = true
-			fileNames = append([]string{baseName}, fileNames...) // Prepend to maintain order
+	for i := len(fileNames) - 1; i >= 0; i-- {
+		name := fileNames[i]
+		if _, exists := uniqueFiles[name]; !exists {
+			uniqueFiles[name] = true
+			uniqueNames = append([]string{name}, uniqueNames...) // Prepend to maintain order
 		}
 	}
 
 	// Return the filenames as JSON
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(fileNames); err != nil {
+	if err := json.NewEncoder(w).Encode(uniqueNames); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to encode response: %v", err), http.StatusInternalServerError)
 		return
 	}
