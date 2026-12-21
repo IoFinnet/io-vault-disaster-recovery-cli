@@ -56,7 +56,7 @@ npm --silent start -- --rpc-url wss://your-node.example --public-key <EdDSA publ
 
 1. Paste the EdDSA private key at the hidden prompt. The tool checks that it belongs to the public key.
 2. The tool prints `Wallet address: r…`. **Check that it is exactly the XRP address the recovery tool printed.** If it is not, stop with Ctrl-C and check the public key.
-3. It fills in Sequence, Fee and LastLedgerSequence from your node, signs, and prints the signed blob and its hash. Nothing is sent.
+3. It fills in Sequence, Fee and LastLedgerSequence from your node, signs, and prints the signed blob and its hash. Nothing is sent. LastLedgerSequence is set about 3,600 ledgers ahead, so the blob can be submitted for roughly 3 to 5 hours.
 
 To sign without a node, leave out `--rpc-url` and give `--sequence` and `--last-ledger-sequence` (and `--fee` if 12 drops is too low). Submit the blob later with your node's `submit` method (`tx_blob`), before the ledger passes LastLedgerSequence.
 

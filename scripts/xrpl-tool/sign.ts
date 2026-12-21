@@ -6,8 +6,12 @@ import { webcrypto } from 'crypto';
 import * as ed from '@noble/ed25519';
 import { bytesToNumberBE, bytesToNumberLE, numberToBytesLE } from '@noble/curves/abstract/utils';
 
-/** Ledgers added to the autofilled LastLedgerSequence: 15 minutes at about 4 ledgers per second. */
-export const LAST_LEDGER_EXTENSION = 15 * 60 * 4;
+/**
+ * Ledgers added to the autofilled LastLedgerSequence, so a blob signed now can still be submitted a
+ * few hours later: at 3 to 5 seconds per ledger, 3,600 ledgers are about 3 to 5 hours. The account
+ * Sequence keeps a payment from being applied twice however long the window is.
+ */
+export const LAST_LEDGER_EXTENSION = 3600;
 
 /**
  * The wallet for the EdDSA key pair the recovery tool printed. The address comes from the public key.
