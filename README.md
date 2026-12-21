@@ -26,6 +26,8 @@ You may be required to run another script located in the [scripts](./scripts) ar
 > - Balance checking can be done using only public addresses
 > - Two-step transaction process allows you to disconnect from the internet before executing transactions
 
+The threat model and security requirements for the tool are in [docs/security/threat-model.md](docs/security/threat-model.md).
+
 ## Build from Source
 
 You can build the code from source. Clone the repo, and make sure the latest [Go](http://go.dev) is installed.
