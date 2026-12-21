@@ -244,10 +244,13 @@ that scripts can match:
 
 A `.dr` file that does not match the manifest is still used. The manifest is not signed, so
 anyone able to change a file could change the manifest too, and a match proves nothing. What
-protects the keys is the AES-GCM authentication of each `.dr` file: a changed file fails to
-decrypt and the recovery stops with an error, shown under the warning that names the file. A
-file that still decrypts (for example the same share encrypted again) recovers normally, and
-the warning tells you it is not the file that was backed up.
+protects the keys is the AES-GCM authentication of each `.dr` file's encrypted payload
+(`dataB64`): a changed payload fails to decrypt and the recovery stops with an error, shown
+under the warning that names the file. The JSON envelope around the payload (vault and request
+ids, algorithm, format fields) is not authenticated, so a change there gives a hash mismatch
+without a decryption failure; the tool uses the vault id and threshold from the decrypted
+payload. A file that still decrypts (for example the same share encrypted again, or a changed
+envelope) recovers normally, and the warning tells you it is not the file that was backed up.
 
 ### .dr file format and version compatibility
 
