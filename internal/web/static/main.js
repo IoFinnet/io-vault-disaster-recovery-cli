@@ -997,7 +997,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Show the recovery warnings (shares ignored as duplicates, an older reshare used, dropped
-    // input). Lines are set as text: they can carry names from an untrusted archive.
+    // input, a bundle manifest not used or not matching its files). Each line starts with its
+    // warning code in brackets. Lines are set as text: they can carry names from an untrusted
+    // archive.
     function displayWarnings(box, list, warnings, display) {
         list.innerHTML = '';
         (warnings || []).forEach(warning => {
