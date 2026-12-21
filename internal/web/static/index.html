@@ -229,7 +229,8 @@
 
                 <div id="eddsa-section" class="result-section">
                     <h3>EdDSA Private Key</h3>
-                    <p>For EdDSA-based assets like Solana, XRPL, and Bittensor:</p>
+                    <p>For EdDSA-based assets like Solana and XRPL.</p>
+                    <p><strong>Do not import this key into a wallet.</strong> It is a raw Ed25519 scalar, not the 32-byte seed that wallets expect, so a wallet shows a different, empty address. To move SOL or XRP, follow the guide at https://github.com/IoFinnet/io-vault-disaster-recovery-cli/blob/master/docs/eddsa-scalar-keys.md (docs/eddsa-scalar-keys.md in this repository) on a separate, online machine.</p>
                     <div class="key-display sensitive" id="eddsa-private-key"></div>
                     <button class="copy-btn" data-target="eddsa-private-key">Copy</button>
 
@@ -243,28 +244,13 @@
                         <div class="sub-section">
                             <label>XRPL Address:</label>
                             <div class="key-display" id="xrpl-address"></div>
-                            <div class="action-buttons">
-                                <button class="copy-btn" data-target="xrpl-address">Copy</button>
-                                <button class="transaction-btn" data-blockchain="xrpl">Create Transaction</button>
-                            </div>
-                        </div>
-
-                        <div class="sub-section">
-                            <label>Bittensor Address (SS58):</label>
-                            <div class="key-display" id="bittensor-address"></div>
-                            <div class="action-buttons">
-                                <button class="copy-btn" data-target="bittensor-address">Copy</button>
-                                <button class="transaction-btn" data-blockchain="bittensor">Create Transaction</button>
-                            </div>
+                            <button class="copy-btn" data-target="xrpl-address">Copy</button>
                         </div>
 
                         <div class="sub-section">
                             <label>Solana Address:</label>
                             <div class="key-display" id="solana-address"></div>
-                            <div class="action-buttons">
-                                <button class="copy-btn" data-target="solana-address">Copy</button>
-                                <button class="transaction-btn" data-blockchain="solana">Create Transaction</button>
-                            </div>
+                            <button class="copy-btn" data-target="solana-address">Copy</button>
                         </div>
                     </div>
                 </div>
@@ -316,9 +302,7 @@
                     <ul>
                         <li><strong>Ethereum & MetaMask:</strong> Import using the hex ECDSA private key or the exported wallet.json file</li>
                         <li><strong>Bitcoin & Electrum:</strong> Import using WIF with p2wpkh: prefix</li>
-                        <li><strong>XRPL:</strong> Click the "Create Transaction" button next to the XRPL address to send XRP tokens</li>
-                        <li><strong>Bittensor:</strong> Click the "Create Transaction" button next to the Bittensor address to send TAO tokens</li>
-                        <li><strong>Solana:</strong> Click the "Create Transaction" button next to the Solana address to send SOL tokens</li>
+                        <li><strong>Solana &amp; XRPL:</strong> Do not import the EdDSA private key into a wallet; see the note in the EdDSA section above</li>
                         <li><strong>Others:</strong> Some wallets may require you to prefix hex strings with 0x</li>
                     </ul>
                 </div>
@@ -335,226 +319,6 @@
             </div>
         </div>
 
-        <!-- Transaction Dialogs -->
-        <div id="xrpl-transaction-dialog" class="transaction-dialog">
-            <div class="transaction-dialog-content">
-                <span class="close-dialog">&times;</span>
-                <h3>XRPL Transaction</h3>
-
-                <div class="transaction-form">
-                    <div class="network-selection">
-                        <label>Network:</label>
-                        <div class="radio-group">
-                            <label>
-                                <input type="radio" name="xrpl-network" value="testnet" checked>
-                                Testnet
-                            </label>
-                            <label>
-                                <input type="radio" name="xrpl-network" value="mainnet">
-                                Mainnet
-                            </label>
-                        </div>
-                    </div>
-
-                    <!-- Tabs for different actions -->
-                    <div class="transaction-tabs">
-                        <div class="tab-header">
-                            <button class="tab-button active" data-tab="xrpl-balance-tab">Check Balance</button>
-                            <button class="tab-button" data-tab="xrpl-transaction-tab">Create Transaction</button>
-                        </div>
-                        
-                        <!-- Check Balance Tab -->
-                        <div id="xrpl-balance-tab" class="tab-content active">
-                            <p class="tab-description">Check the balance of your XRPL account using the address from your recovered key.</p>
-                            <div class="transaction-actions">
-                                <button id="xrpl-check-balance" class="primary">Check Balance</button>
-                            </div>
-                        </div>
-                        
-                        <!-- Create Transaction Tab -->
-                        <div id="xrpl-transaction-tab" class="tab-content">
-                            <div class="form-group">
-                                <label for="xrpl-destination">Destination Address:</label>
-                                <input type="text" id="xrpl-destination" placeholder="Enter XRP destination address" 
-                                       pattern="^r[1-9A-HJ-NP-Za-km-z]{25,34}$" 
-                                       title="XRPL address must start with 'r' and be 25-35 characters long" required>
-                                <small class="form-hint">Must be a valid XRPL address (starts with 'r')</small>
-                            </div>
-
-                            <div class="form-group">
-                                <label for="xrpl-amount">Amount (XRP):</label>
-                                <input type="number" id="xrpl-amount" placeholder="Enter amount to send" 
-                                       min="0.000001" max="100000000000" step="0.000001" required>
-                                <small class="form-hint">Must be greater than 0 and less than 100 billion</small>
-                            </div>
-
-                            <div class="transaction-actions">
-                                <button id="xrpl-create-tx" class="primary">Create Transaction</button>
-                            </div>
-                        </div>
-                    </div>
-                    
-                    <!-- Command display for transaction execution -->
-                    <div id="xrpl-terminal-container" class="terminal-container" style="display: none;">
-                        <div class="terminal-header">
-                            <div class="terminal-controls">
-                                <div class="terminal-control terminal-close" id="xrpl-terminal-close"></div>
-                            </div>
-                            <div class="terminal-title">XRPL Transaction Command</div>
-                        </div>
-                        <div id="xrpl-terminal" class="terminal"></div>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <div id="bittensor-transaction-dialog" class="transaction-dialog">
-            <div class="transaction-dialog-content">
-                <span class="close-dialog">&times;</span>
-                <h3>Bittensor Transaction</h3>
-
-                <div class="transaction-form">
-                    <div class="network-selection">
-                        <label>Network:</label>
-                        <div class="radio-group">
-                            <label>
-                                <input type="radio" name="bittensor-network" value="mainnet" checked>
-                                Mainnet (Finney)
-                            </label>
-                            <label>
-                                <input type="radio" name="bittensor-network" value="testnet">
-                                Testnet
-                            </label>
-                        </div>
-                    </div>
-
-                    <!-- Tabs for different actions -->
-                    <div class="transaction-tabs">
-                        <div class="tab-header">
-                            <button class="tab-button active" data-tab="bittensor-balance-tab">Check Balance</button>
-                            <button class="tab-button" data-tab="bittensor-transaction-tab">Create Transaction</button>
-                        </div>
-                        
-                        <!-- Check Balance Tab -->
-                        <div id="bittensor-balance-tab" class="tab-content active">
-                            <p class="tab-description">Check the balance of your Bittensor account using the address from your recovered key.</p>
-                            <div class="transaction-actions">
-                                <button id="bittensor-check-balance" class="primary">Check Balance</button>
-                            </div>
-                        </div>
-                        
-                        <!-- Create Transaction Tab -->
-                        <div id="bittensor-transaction-tab" class="tab-content">
-                            <div class="form-group">
-                                <label for="bittensor-destination">Destination Address:</label>
-                                <input type="text" id="bittensor-destination" placeholder="Enter Bittensor destination address" 
-                                       pattern="^[1-9A-HJ-NP-Za-km-z]{48}$" 
-                                       title="Bittensor address must be 48 characters long" required>
-                                <small class="form-hint">Must be a valid 48-character Bittensor address</small>
-                            </div>
-
-                            <div class="form-group">
-                                <label for="bittensor-amount">Amount (TAO):</label>
-                                <input type="number" id="bittensor-amount" placeholder="Enter amount to send" 
-                                       min="0.000001" step="0.000001" required>
-                                <small class="form-hint">Must be greater than 0</small>
-                            </div>
-
-                            <div class="transaction-actions">
-                                <button id="bittensor-create-tx" class="primary">Create Transaction</button>
-                            </div>
-                        </div>
-                    </div>
-                    
-                    <!-- Command display for transaction execution -->
-                    <div id="bittensor-terminal-container" class="terminal-container" style="display: none;">
-                        <div class="terminal-header">
-                            <div class="terminal-controls">
-                                <div class="terminal-control terminal-close" id="bittensor-terminal-close"></div>
-                            </div>
-                            <div class="terminal-title">Bittensor Transaction Command</div>
-                        </div>
-                        <div id="bittensor-terminal" class="terminal"></div>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <div id="solana-transaction-dialog" class="transaction-dialog">
-            <div class="transaction-dialog-content">
-                <span class="close-dialog">&times;</span>
-                <h3>Solana Transaction</h3>
-
-                <div class="transaction-form">
-                    <div class="network-selection">
-                        <label>Network:</label>
-                        <div class="radio-group">
-                            <label>
-                                <input type="radio" name="solana-network" value="mainnet">
-                                Mainnet
-                            </label>
-                            <label>
-                                <input type="radio" name="solana-network" value="testnet">
-                                Testnet
-                            </label>
-                            <label>
-                                <input type="radio" name="solana-network" value="devnet" checked>
-                                Devnet
-                            </label>
-                        </div>
-                    </div>
-
-                    <!-- Tabs for different actions -->
-                    <div class="transaction-tabs">
-                        <div class="tab-header">
-                            <button class="tab-button active" data-tab="solana-balance-tab">Check Balance</button>
-                            <button class="tab-button" data-tab="solana-transaction-tab">Create Transaction</button>
-                        </div>
-                        
-                        <!-- Check Balance Tab -->
-                        <div id="solana-balance-tab" class="tab-content active">
-                            <p class="tab-description">Check the balance of your Solana account using the address from your recovered key.</p>
-                            <div class="transaction-actions">
-                                <button id="solana-check-balance" class="primary">Check Balance</button>
-                            </div>
-                        </div>
-                        
-                        <!-- Create Transaction Tab -->
-                        <div id="solana-transaction-tab" class="tab-content">
-                            <div class="form-group">
-                                <label for="solana-destination">Destination Address:</label>
-                                <input type="text" id="solana-destination" placeholder="Enter Solana destination address" 
-                                       pattern="^[1-9A-HJ-NP-Za-km-z]{32,44}$" 
-                                       title="Solana address must be 32-44 characters long" required>
-                                <small class="form-hint">Must be a valid Solana address (32-44 characters)</small>
-                            </div>
-
-                            <div class="form-group">
-                                <label for="solana-amount">Amount (SOL):</label>
-                                <input type="number" id="solana-amount" placeholder="Enter amount to send" 
-                                       min="0.000001" step="0.000001" required>
-                                <small class="form-hint">Must be greater than 0</small>
-                            </div>
-
-                            <div class="transaction-actions">
-                                <button id="solana-create-tx" class="primary">Create Transaction</button>
-                            </div>
-                        </div>
-                    </div>
-                    
-                    <!-- Command display for transaction execution -->
-                    <div id="solana-terminal-container" class="terminal-container" style="display: none;">
-                        <div class="terminal-header">
-                            <div class="terminal-controls">
-                                <div class="terminal-control terminal-close" id="solana-terminal-close"></div>
-                            </div>
-                            <div class="terminal-title">Solana Transaction Command</div>
-                        </div>
-                        <div id="solana-terminal" class="terminal"></div>
-                    </div>
-                </div>
-            </div>
-        </div>
     </div>
 </body>
 </html>

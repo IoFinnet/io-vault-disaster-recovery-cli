@@ -14,7 +14,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/bittensor"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/config"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/hd"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
@@ -99,8 +98,6 @@ func run() int {
 	addressesCSV := flag.String("addresses-csv", "", "(Optional) CSV file with HD addresses to derive child keys for. "+
 		"Input columns: address,xpub,path,algorithm,curve,flags. "+
 		"Output CSV will be written with _recovered suffix containing derived publickey, privatekey and wif (Bitcoin WIF, ECDSA/secp256k1 rows only).")
-
-	// Note: Transaction modes have been removed - use scripts in scripts/ directory instead
 
 	// Web mode flags
 	webMode := flag.Bool("web", false, "Launch in browser UI mode")
@@ -314,13 +311,6 @@ func run() int {
 			fmt.Println("XRP Address: " + ui.Bold(xrplAddress))
 		}
 
-		// Generate Bittensor-specific formats
-		bittensorAddress, err := bittensor.GenerateSS58Address(edPKC)
-		if err == nil {
-			fmt.Printf("\nBittensor Information:\n")
-			fmt.Println("Bittensor Address (SS58): " + ui.Bold(bittensorAddress))
-		}
-
 		// Generate Solana-specific formats
 		solanaAddress, err := solana.DeriveSolanaAddress(edPKC)
 		if err == nil {
@@ -332,9 +322,7 @@ func run() int {
 			fmt.Println("\nWallet v3 file exported to:", ui.Bold(ui.PlainText(*exportedKsFile)))
 		}
 
-		// Add wallet import instructions
-		fmt.Println("\nWallet Import Instructions:")
-		fmt.Println("- XRPL, TAO, SOL: Start this tool with the -web flag to enter the browser UI recovery")
+		fmt.Println("\n" + ui.EdDSAScalarKeyNote)
 	} else {
 		fmt.Println("\nNo EdDSA/Ed25519 private key found for this older vault.")
 	}

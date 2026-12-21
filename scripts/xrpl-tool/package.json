@@ -4,23 +4,29 @@
   "private": true,
   "type": "module",
   "main": "main.ts",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "start": "npx tsx main.ts"
+    "start": "tsx main.ts",
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@noble/ed25519": "^2.1.0",
-    "@noble/hashes": "^1.6.1",
-    "readline-sync": "^1.4.10",
-    "xrpl": "^4.0.0"
+    "@noble/curves": "1.7.0",
+    "@noble/ed25519": "2.1.0",
+    "readline-sync": "1.4.10",
+    "xrpl": "4.0.0"
   },
   "author": "io finnet group, inc.",
   "description": "Loads in a scalar format EDDSA keypair for onchain recovery of XRPL assets.",
   "devDependencies": {
-    "@types/node": "^22.10.2",
-    "tsx": "^4.19.3"
+    "@types/node": "22.10.2",
+    "tsx": "4.19.3",
+    "typescript": "5.7.3"
   },
   "overrides": {
-    "esbuild": "^0.28.1",
-    "ws": "^8.23.0"
+    "esbuild": "0.28.1",
+    "ws": "8.23.0"
   }
 }

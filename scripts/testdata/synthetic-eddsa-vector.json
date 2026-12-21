@@ -1,0 +1,20 @@
+{
+  "warning": "SYNTHETIC TEST KEYS. These scalars are counting and repeating byte patterns, published here for tests only. Anyone can sign with them. Never send funds to these addresses and never use these keys for anything else.",
+  "description": "Raw Ed25519 secret scalars (big-endian hex, as the recovery tool prints them), with the public key, XRP address and Solana address the recovery tool derives from each. Checked by eddsa_scalar_vector_test.go (Go) and by the tests in scripts/solana-tool and scripts/xrpl-tool (TypeScript).",
+  "keys": [
+    {
+      "name": "sender",
+      "scalar": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      "publicKey": "80334024b705b5fd76b1bce1b26d96234ab7b2d989987895fa72c43b3e5c5f85",
+      "xrpAddress": "rdV8N44P9ZLCK4tdV9x9YKkSj5oUrsxMB",
+      "solanaAddress": "9dSWfvCHCTjJeoH1UkQCS6q1Mqd5c75ptdugEr1FHr3E"
+    },
+    {
+      "name": "recipient",
+      "scalar": "0101010101010101010101010101010101010101010101010101010101010101",
+      "publicKey": "130ae82201d7072e6fbfc0a1884fb54636554d14945b799125cf7ce38d477f51",
+      "xrpAddress": "rJXeeecaCPyPNgHXqcs8dt53wE76yDKVJa",
+      "solanaAddress": "2HLPkZUQbkV9x1aVNMTbBL9bNi5u7rSNYmhe1budKMR2"
+    }
+  ]
+}
