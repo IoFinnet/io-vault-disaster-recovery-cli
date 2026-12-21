@@ -200,6 +200,55 @@ while v4 carries neither, so a v4-only vault needs an explicit `-threshold`.
 > own run, with only its mnemonic. And a legacy ZIP archive of JSON exports cannot be
 > combined with a Virtual Signer bundle zip - they are separate recovery paths.
 
+#### Bundle manifest versions
+
+The tool reads `manifest.json` format versions **2, 3 and 4**, which are the versions
+`signerctl share backup` has written. From the manifest it takes the SHA-256 and size of
+every `.dr` file, to check the files in the zip, and each vault's `currentRequestId`, to
+choose the current reshare. It also reports the problems the Virtual Signer recorded when it
+made the backup.
+
+| Version | Changes | What the tool reads |
+| --- | --- | --- |
+| 2 | Per-file `sha256`, `bytes`, `problems`; per-vault `currentRequestId` and `integrity` | Everything listed above |
+| 3 | Adds `wrappedKek` and the file problems `main-storage-copy-differs` and `file-too-large` | Same as 2. `wrappedKek` restores a signer, not a vault key, so it is not read |
+| 4 | Adds `integrity.contentsVerified` / `integrity.contentsError` and the vault integrity `corrupt_share` | Same as 3, plus `contentsError` |
+
+A manifest the tool cannot use is not silently skipped. The tool reports it as
+`manifest.ignored` with the reason (a newer or older format version, invalid JSON, or a
+required field that is missing or invalid) and then reads the `.dr` files without it, as
+before. Without the manifest the file hashes are not checked and the current reshare is
+found only by following the `.dr` files' `previousRequestId` links. If those links cannot
+order the reshares, the tool asks for `-request-id`. A newer format version means a newer
+recovery tool is needed.
+
+#### Warnings
+
+Warnings are printed before the recovered keys, or before the error if recovery fails. The
+browser UI shows them in the same places. Each line starts with a stable code in brackets
+that scripts can match:
+
+```
+⚠ [manifest.ignored] backup-signer1.zip: ignoring manifest.json (unsupported bundle manifest version: format version 5 is newer than this tool reads (2 to 4); use a newer recovery tool); reading the .dr files without it, so file hashes are not checked and the current request id is not known
+```
+
+| Code | Meaning |
+| --- | --- |
+| `manifest.ignored` | The bundle's `manifest.json` was not used, for the reason given. |
+| `manifest.integrity` | The Virtual Signer's share-integrity check found something when it made the backup: the check did not run, it could not verify that its live shares decrypt (`contentsError`), or a vault's live share was `missing_share`, `corrupt_share` or `indeterminate`. This describes the signer's live shares, not the `.dr` files, but it can explain a vault that is short on shares. |
+| `bundle.file-mismatch` | A `.dr` file's size or SHA-256 differs from its manifest entry, the manifest lists a file the zip does not contain, or the zip contains a `.dr` file the manifest does not list. |
+| `bundle.file-problem` | The Virtual Signer flagged the file when it made the backup (for example `envelope-parse-failed` or `main-storage-copy-differs`). The label and its meaning are shown. A file flagged `file-too-large` was left out of the bundle by the signer, so it is reported here and not as missing. |
+| `bundle.entry-ignored` | A zip entry was not read (an unsafe path, not a `.dr` file, a name collision, or the size limit). |
+| `input.duplicate-share`, `reshare.fallback-older`, `reshare.ambiguous-root` | Share selection: a signer supplied more than once, an older reshare used because the newest one is short on shares, or reshares the tool cannot order. |
+| `cleanup.failed` | Temporary files could not be removed. |
+
+A `.dr` file that does not match the manifest is still used. The manifest is not signed, so
+anyone able to change a file could change the manifest too, and a match proves nothing. What
+protects the keys is the AES-GCM authentication of each `.dr` file: a changed file fails to
+decrypt and the recovery stops with an error, shown under the warning that names the file. A
+file that still decrypts (for example the same share encrypted again) recovers normally, and
+the warning tells you it is not the file that was backed up.
+
 ### .dr file format and version compatibility
 
 Each `.dr` file is a JSON envelope wrapping the encrypted share payload. Alongside the vault and
