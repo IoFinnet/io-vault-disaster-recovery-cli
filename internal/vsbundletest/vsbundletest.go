@@ -97,21 +97,15 @@ func NewECDSARound(t testing.TB, threshold, n int) ECDSARound {
 	for i := range indexes {
 		indexes[i] = big.NewInt(int64(i + 1))
 	}
-	// A public key coordinate with a leading zero byte serializes short, which address
-	// derivation rejects for reasons unrelated to bundles; draw again instead.
-	for {
-		secret, err := rand.Int(rand.Reader, ec.Params().N)
+	var secret *big.Int
+	for secret == nil || secret.Sign() == 0 {
+		var err error
+		secret, err = rand.Int(rand.Reader, ec.Params().N)
 		require.NoError(t, err)
-		if secret.Sign() == 0 {
-			continue
-		}
-		commitments, shares, err := vss.Create(ec, threshold-1, secret, indexes)
-		require.NoError(t, err)
-		pub := commitments[0]
-		if len(pub.X().Bytes()) == 32 && len(pub.Y().Bytes()) == 32 {
-			return ECDSARound{Secret: secret, Pub: pub, Shares: shares, Threshold: threshold}
-		}
 	}
+	commitments, shares, err := vss.Create(ec, threshold-1, secret, indexes)
+	require.NoError(t, err)
+	return ECDSARound{Secret: secret, Pub: commitments[0], Shares: shares, Threshold: threshold}
 }
 
 // ShareFile returns signer i's share of this round as a bundle file at the path the Virtual
