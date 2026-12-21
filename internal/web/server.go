@@ -26,7 +26,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/bittensor"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/hd"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/solana"
@@ -63,21 +62,20 @@ type HDAddressResult struct {
 
 // RecoveryResult stores the recovery data to be sent to the frontend
 type RecoveryResult struct {
-	Success          bool              `json:"success"`
-	ErrorMessage     string            `json:"errorMessage,omitempty"`
-	Address          string            `json:"address,omitempty"`
-	EcdsaPrivateKey  string            `json:"ecdsaPrivateKey,omitempty"`
-	TestnetWIF       string            `json:"testnetWIF,omitempty"`
-	MainnetWIF       string            `json:"mainnetWIF,omitempty"`
-	EddsaPrivateKey  string            `json:"eddsaPrivateKey,omitempty"`
-	EddsaPublicKey   string            `json:"eddsaPublicKey,omitempty"`
-	XRPLAddress      string            `json:"xrplAddress,omitempty"`
-	BittensorAddress string            `json:"bittensorAddress,omitempty"`
-	SolanaAddress    string            `json:"solanaAddress,omitempty"`
-	ExportedKsFile   string            `json:"exportedKsFile,omitempty"`
-	HDAddresses      []HDAddressResult `json:"hdAddresses,omitempty"`
-	HDError          string            `json:"hdError,omitempty"`
-	Warnings         []string          `json:"warnings,omitempty"`
+	Success         bool              `json:"success"`
+	ErrorMessage    string            `json:"errorMessage,omitempty"`
+	Address         string            `json:"address,omitempty"`
+	EcdsaPrivateKey string            `json:"ecdsaPrivateKey,omitempty"`
+	TestnetWIF      string            `json:"testnetWIF,omitempty"`
+	MainnetWIF      string            `json:"mainnetWIF,omitempty"`
+	EddsaPrivateKey string            `json:"eddsaPrivateKey,omitempty"`
+	EddsaPublicKey  string            `json:"eddsaPublicKey,omitempty"`
+	XRPLAddress     string            `json:"xrplAddress,omitempty"`
+	SolanaAddress   string            `json:"solanaAddress,omitempty"`
+	ExportedKsFile  string            `json:"exportedKsFile,omitempty"`
+	HDAddresses     []HDAddressResult `json:"hdAddresses,omitempty"`
+	HDError         string            `json:"hdError,omitempty"`
+	Warnings        []string          `json:"warnings,omitempty"`
 
 	// Which reshare and threshold the keys were rebuilt from. Identifiers only. RequestID is the
 	// reshare request id, or the reshare nonce for a legacy flat-nonce export.
@@ -459,15 +457,6 @@ func (s *Server) handleRecovery(w http.ResponseWriter, r *http.Request) {
 					log.Printf("XRPL Address: %s", result.XRPLAddress)
 				} else {
 					log.Printf("Error deriving XRPL address: %v", err)
-				}
-
-				// Generate Bittensor address
-				bittensorAddress, err := bittensor.GenerateSS58Address(edPKC)
-				if err == nil {
-					result.BittensorAddress = bittensorAddress
-					log.Printf("Bittensor Address: %s", result.BittensorAddress)
-				} else {
-					log.Printf("Error deriving Bittensor address: %v", err)
 				}
 
 				// Generate Solana address

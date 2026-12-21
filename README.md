@@ -13,18 +13,14 @@ This offline terminal app recovers the private keys of vaults by combining the s
 It exports a WIF for Bitcoin key import to Electrum and will also create a wallet V3 file for importing to MetaMask, Phantom and other Ethereum wallets.
 
 For other coins and wallets, please see the specific recovery information below or on our [guides page](https://docs.iofinnet.com/docs/disaster-recovery).
-You may be required to run another script located in the [scripts](./scripts) area of this repository.
+To move SOL or XRP, follow [docs/eddsa-scalar-keys.md](docs/eddsa-scalar-keys.md), which uses the tools in the [scripts](./scripts) area of this repository on a separate machine.
 
 > [!IMPORTANT]
 > This app does not do ANY communication with any external host or service. It does not need an Internet connection at all.
 >
 > It is recommended that you run it on a non internet connected ("air gapped") device such as a laptop not connected to any network.
 >
-> The browser UI and transaction tools are designed with a security-first approach:
-> - All processing happens locally in your browser or terminal
-> - Command-line scripts run transaction operations offline
-> - Balance checking can be done using only public addresses
-> - Two-step transaction process allows you to disconnect from the internet before executing transactions
+> The app ends at showing your recovered keys and addresses. It does not check balances, and it does not build or broadcast transactions.
 
 ## Build from Source
 
@@ -234,7 +230,7 @@ the only suite Virtual Signer has ever produced.
 
 ## Browser UI
 
-The recovery tool includes a browser UI that provides a more user-friendly way to work with your recovered keys and blockchain assets. The browser UI runs locally in your browser and requires no internet connection.
+The recovery tool includes a browser UI that provides a more user-friendly way to recover your keys. The browser UI runs locally in your browser and requires no internet connection.
 
 To use the browser UI, run the recovery tool and navigate to the provided local URL (typically http://localhost:8080):
 
@@ -248,9 +244,8 @@ The browser UI provides:
 1. **Verify backup**: checks which of your files holds a share for which vault, and whether each
    vault has enough current shares to meet its threshold. It never reconstructs a private key (see below).
 2. **Recover keys**: step-by-step recovery of one vault's keys, which stay hidden until you reveal them
-3. Balance checking functionality for XRP, Solana, and Bittensor networks
-4. Command generation for transactions. The private key is masked on screen and only included in the copied command
-5. Address validation and key management
+3. The recovered ECDSA and EdDSA keys, the Ethereum, XRP and Solana addresses, and Bitcoin WIFs
+4. Optional HD address derivation and wallet v3 export
 
 The page loads no remote resources, so it works on an air-gapped device.
 
@@ -304,8 +299,8 @@ Verification uses the same reshare selection as recovery. The report shows:
   shares' public keys, so you can match them against io.vault. Solana and XRP Ledger need the vault's
   EdDSA shares.
 
-A conflict means two files disagree, for example on the reshare or the public key, or two files hold
-the same share.
+A conflict means two files disagree, for example on the reshare or the public key. A share that two
+files both hold counts once, as it does in a recovery.
 
 You can also add your [HD addresses CSV](#hd-addresses-csv). Verification checks each row with
 public keys only, because derivation is non-hardened: the child public key follows from the xpub's
@@ -368,52 +363,13 @@ After syncing up the chain (may take a while), Electrum should show your balance
 
 Please use [TronLink](https://www.tronlink.org) to recover Tron and Tron assets. [Follow this guide](https://support.tronlink.org/hc/en-us/articles/5982285631769-How-to-Import-Your-Account-in-TronLink-Wallet-Extension) and import your vault's private key output by the tool.
 
-## Scripts for Other Chains
+### Solana, XRP and other EdDSA chains
 
-Some other chains require the use of a node.js script which we have included.
+The EdDSA private key is a raw Ed25519 scalar, not the 32-byte seed that wallets import. **Do not import it into a wallet**: Phantom, Solflare, Trust Wallet, Xaman and others would show a different, empty address, with no error. Trust Wallet supports XRP only on secp256k1, so an ed25519 XRP account cannot be imported there at all.
 
-### XRP Ledger Recovery & Transactions
+To move SOL or XRP, follow [docs/eddsa-scalar-keys.md](docs/eddsa-scalar-keys.md). It uses [`scripts/solana-tool`](scripts/solana-tool) and [`scripts/xrpl-tool`](scripts/xrpl-tool) on a separate, online machine. They take the key at a hidden prompt or from a mode 600 file, never as a command-line argument. They have no built-in network endpoints: you name your own node with `--rpc-url`, and by default they only sign and print the signed transaction; `--broadcast` sends it.
 
-We use a specific key format for XRPL. You can use the browser UI to generate the appropriate commands, or directly use the XRPL tool:
-
-```
-# Check balance
-cd scripts/xrpl-tool && npm install
-npm start -- --address rXXXYourAddressXXX --check-balance --network mainnet
-
-# Create transaction
-npm start -- --private-key YourPrivateKey --public-key YourPublicKey --destination rXXX... --amount 10 --network mainnet
-```
-
-### TAO (Bittensor) Recovery & Transactions
-
-For Bittensor, the browser UI will provide commands, or you can use the Bittensor tool directly:
-
-```
-# Check balance
-cd scripts/bittensor-tool && npm install
-npm start -- --address XXXYourAddressXXX --check-balance --network mainnet
-
-# Create transaction
-npm start -- --private-key YourPrivateKey --destination XXX... --amount 10 --network mainnet
-```
-
-### Solana Recovery & Transactions
-
-For Solana (SOL) recovery and transactions:
-
-```
-# Check balance
-cd scripts/solana-tool && npm install
-npm start -- --address XXXYourAddressXXX --check-balance --network mainnet
-
-# Create transaction
-npm start -- --private-key YourPrivateKey --destination XXX... --amount 10 --network mainnet
-```
-
-### Others (TON, ATOM, etc.)
-
-Use the EdDSA key output for these chains that use EdDSA (Edwards / Ed25519) keys.
+Other EdDSA chains (TON, ATOM, etc.) have the same caveat. Only use a tool that signs with a raw Ed25519 scalar, and check the derived address before moving funds.
 
 ## HD Address Recovery
 
@@ -455,7 +411,7 @@ address,xpub,path,algorithm,curve,flags
 | Algorithm | Curve | Use Case |
 |-----------|-------|----------|
 | ECDSA | secp256k1 | Ethereum, Bitcoin (legacy/segwit), Tron |
-| EDDSA | Edwards25519 | XRP Ledger, Solana, Bittensor |
+| EDDSA | Edwards25519 | XRP Ledger, Solana |
 
 Other combinations, such as `SCHNORR/secp256k1` or `ECDSA/P-256`, are rejected: a vault backup only holds the ECDSA/secp256k1 and EdDSA/Edwards25519 keys, so no other key can be recovered from it.
 
@@ -481,7 +437,7 @@ The browser UI shows the same values in its HD table, and "Copy All HD Addresses
 Using the derived keys:
 - **EVM**: import `privatekey` into MetaMask, as described in [Ethereum & Ethereum-Like Recovery](#ethereum--ethereum-like-recovery).
 - **Bitcoin (SegWit)**: import `wif` into Electrum with the `p2wpkh:` prefix, as described in [Bitcoin Recovery](#bitcoin-recovery).
-- **Solana, XRP, TAO**: pass `privatekey` (and `publickey` for XRP) to the scripts in [Scripts for Other Chains](#scripts-for-other-chains). A new XRP HD address needs the reserve before it is active.
+- **Solana, XRP**: do not import `privatekey` into a wallet. Follow [docs/eddsa-scalar-keys.md](docs/eddsa-scalar-keys.md#hd-derived-keys), using `privatekey` (and `publickey` for XRP), and check the printed address against the row's `address` before sending. A new XRP HD address needs the reserve before it is active.
 
 > [!NOTE]
 > - Only non-hardened derivation paths are supported (no `'` or `h` suffix)

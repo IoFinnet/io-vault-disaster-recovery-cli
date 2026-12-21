@@ -17,7 +17,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/bittensor"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/solana"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/xrpl"
 	"github.com/btcsuite/btcd/btcutil/base58"
@@ -288,8 +287,6 @@ func AddressesForPublicKey(pub []byte, curve Curve) []ChainAddress {
 		add(ChainSolana, address, err)
 		address, err = xrpl.DeriveXRPLAddress(pub)
 		add(ChainXRPL, address, err)
-		address, err = bittensor.GenerateSS58Address(pub)
-		add(ChainBittensor, address, err)
 	}
 	return out
 }
@@ -303,7 +300,6 @@ const (
 	ChainTron           = "Tron"
 	ChainSolana         = "Solana"
 	ChainXRPL           = "XRP Ledger"
-	ChainBittensor      = "Bittensor"
 )
 
 func sha256Sum(b []byte) []byte {
@@ -360,7 +356,6 @@ var (
 	bech32AddressPattern = regexp.MustCompile(`^(?i)(bc1|tb1)[02-9ac-hj-np-z]{8,87}$`)
 	tronAddressPattern   = regexp.MustCompile(`^T[1-9A-HJ-NP-Za-km-z]{33}$`)
 	xrplAddressPattern   = regexp.MustCompile(`^r[1-9A-HJ-NP-Za-km-z]{24,34}$`)
-	ss58AddressPattern   = regexp.MustCompile(`^5[1-9A-HJ-NP-Za-km-z]{47}$`)
 	legacyBTCPattern     = regexp.MustCompile(`^[13][1-9A-HJ-NP-Za-km-z]{25,34}$`)
 	solanaAddressPattern = regexp.MustCompile(`^[1-9A-HJ-NP-Za-km-z]{32,44}$`)
 )
@@ -381,8 +376,6 @@ func addressFamily(address string) string {
 		return ChainTron
 	case xrplAddressPattern.MatchString(a):
 		return ChainXRPL
-	case ss58AddressPattern.MatchString(a):
-		return ChainBittensor
 	case legacyBTCPattern.MatchString(a):
 		return ChainBitcoinLegacy
 	case solanaAddressPattern.MatchString(a):

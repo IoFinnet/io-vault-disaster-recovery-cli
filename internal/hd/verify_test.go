@@ -130,7 +130,6 @@ func TestAddressesForPublicKey_Edwards25519(t *testing.T) {
 	addrs := addressMap(AddressesForPublicKey(pub, CurveEdwards25519))
 	assert.NotEmpty(t, addrs[ChainSolana])
 	assert.True(t, strings.HasPrefix(addrs[ChainXRPL], "r"))
-	assert.True(t, strings.HasPrefix(addrs[ChainBittensor], "5"))
 }
 
 func TestCheckRecords(t *testing.T) {

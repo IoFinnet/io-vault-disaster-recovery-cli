@@ -11,6 +11,16 @@ import (
 
 const (
 	WORDS = 24
+
+	// EdDSAGuideURL points to the guide on moving funds held by a recovered EdDSA key.
+	EdDSAGuideURL = "https://github.com/IoFinnet/io-vault-disaster-recovery-cli/blob/master/docs/eddsa-scalar-keys.md"
+
+	// EdDSAScalarKeyNote is printed wherever the recovered EdDSA private key is shown. The key is
+	// a raw Ed25519 scalar, so a wallet that imports it as a seed shows a different, empty address.
+	EdDSAScalarKeyNote = "Do not import the EdDSA private key into a wallet. It is a raw Ed25519 scalar, not the\n" +
+		"32-byte seed that wallets expect, so a wallet shows a different, empty address.\n" +
+		"To move SOL or XRP, follow docs/eddsa-scalar-keys.md on a separate, online machine:\n" +
+		EdDSAGuideURL
 )
 
 var (

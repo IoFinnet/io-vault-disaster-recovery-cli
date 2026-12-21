@@ -23,7 +23,6 @@
             <button type="button" class="nav-item" data-nav="home"><span class="icon" data-icon="home"></span><span class="label">Overview</span></button>
             <button type="button" class="nav-item" data-nav="verify"><span class="icon" data-icon="shieldCheck"></span><span class="label">Verify backup</span><span class="badge info">New</span></button>
             <button type="button" class="nav-item" data-nav="recover"><span class="icon" data-icon="key"></span><span class="label">Recover keys</span></button>
-            <button type="button" class="nav-item" data-nav="tools" aria-disabled="true" title="Recover a vault to use chain tools"><span class="icon" data-icon="terminal"></span><span class="label">Chain tools</span></button>
             <div class="nav-group-label">Help</div>
             <a class="nav-item" href="https://docs.iofinnet.com/docs/disaster-recovery" target="_blank" rel="noopener noreferrer"><span class="icon" data-icon="book"></span><span class="label">Recovery guides</span><span class="icon icon-14" data-icon="externalLink"></span></a>
         </nav>
@@ -39,9 +38,13 @@
     </main>
 </div>
 
-<dialog class="modal" id="chain-dialog" aria-labelledby="chain-dialog-title">
-    <div class="modal-inner" id="chain-dialog-inner"></div>
-</dialog>
+<!-- Shown with the recovered EdDSA private key (main.js: eddsaScalarNote). The guide is named as
+     text, not as a link: this page is offline and must not open one. -->
+<template id="eddsa-scalar-note">
+    It is a raw Ed25519 scalar, not the 32-byte seed that wallets expect, so a wallet shows a different, empty address.
+    To move SOL or XRP, follow the guide at <span class="mono wrap-anywhere">https://github.com/IoFinnet/io-vault-disaster-recovery-cli/blob/master/docs/eddsa-scalar-keys.md</span>
+    (docs/eddsa-scalar-keys.md in this repository) on a separate, online machine.
+</template>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>

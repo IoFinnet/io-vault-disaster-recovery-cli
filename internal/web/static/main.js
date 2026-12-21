@@ -5,11 +5,15 @@
 /*
  * io.finnet Disaster Recovery Tool — browser UI.
  *
- * A dependency-free single page app. It talks only to this tool's own localhost API:
+ * A dependency-free single page app. It talks only to this tool's own localhost API (see API):
  *   POST /api/list-zip-files  list the entries of an uploaded ZIP
  *   POST /api/verify          check which file holds which vault share (no key is rebuilt)
  *   POST /api/list-vaults     list the vaults the files can recover
  *   POST /api/recover         rebuild one vault's keys
+ *   POST /api/network-status  list the active network adapters (the offline check)
+ *
+ * The app ends at the recovered keys and addresses. It builds no chain commands and sends nothing
+ * to a network: moving SOL or XRP is a separate step, on another machine (see the EdDSA guide).
  *
  * Security notes:
  * - Every value that came from a file or the server is HTML-escaped before rendering.
@@ -27,7 +31,6 @@
         home: ['M5 12l-2 0l9 -9l9 9l-2 0', 'M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-7', 'M9 21v-6a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v6'],
         shieldCheck: ['M11.46 20.846a12 12 0 0 1 -7.96 -14.846a12 12 0 0 0 8.5 -3a12 12 0 0 0 8.5 3a12 12 0 0 1 -.09 7.06', 'M15 19l2 2l4 -4'],
         key: ['M16.555 3.843l3.602 3.602a2.877 2.877 0 0 1 0 4.069l-2.643 2.643a2.877 2.877 0 0 1 -4.069 0l-.301 -.301l-6.558 6.558a2 2 0 0 1 -1.239 .578l-.175 .008h-1.172a1 1 0 0 1 -.993 -.883l-.007 -.117v-1.172a2 2 0 0 1 .467 -1.284l.119 -.13l.414 -.414h2v-2h2v-2l2.144 -2.144l-.301 -.301a2.877 2.877 0 0 1 0 -4.069l2.643 -2.643a2.877 2.877 0 0 1 4.069 0z', 'M15 9h.01'],
-        terminal: ['M5 7l5 5l-5 5', 'M12 19l7 0'],
         book: ['M3 19a9 9 0 0 1 9 0a9 9 0 0 1 9 0', 'M3 6a9 9 0 0 1 9 0a9 9 0 0 1 9 0', 'M3 6l0 13', 'M12 6l0 13', 'M21 6l0 13'],
         file: ['M14 3v4a1 1 0 0 0 1 1h4', 'M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2z'],
         lock: ['M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6z', 'M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0', 'M8 11v-4a4 4 0 1 1 8 0v4'],
@@ -47,7 +50,6 @@
         copy: ['M7 9.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667z', 'M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1'],
         download: ['M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2', 'M7 11l5 5l5 -5', 'M12 4l0 12'],
         history: ['M12 8l0 4l2 2', 'M3.05 11a9 9 0 1 1 .5 4m-.5 5v-5h5'],
-        x: ['M18 6l-12 12', 'M6 6l12 12'],
         externalLink: ['M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6', 'M11 13l9 -9', 'M15 4h5v5'],
         loader: ['M12 3a9 9 0 1 0 9 9'],
         wallet: ['M17 8v-3a1 1 0 0 0 -1 -1h-10a2 2 0 0 0 0 4h12a1 1 0 0 1 1 1v3m0 4v3a1 1 0 0 1 -1 1h-12a2 2 0 0 1 -2 -2v-12', 'M20 12v4h-4a2 2 0 0 1 0 -4h4'],
@@ -124,10 +126,7 @@
         area.setAttribute('readonly', '');
         area.style.position = 'fixed';
         area.style.opacity = '0';
-        // An open modal <dialog> (the chain tool) makes everything outside it inert, so a textarea
-        // appended to <body> could not be selected. Put it inside the open dialog instead.
-        const host = document.querySelector('dialog[open]') || document.body;
-        host.appendChild(area);
+        document.body.appendChild(area);
         area.select();
         let ok = false;
         try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
@@ -145,12 +144,26 @@
         toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
     }
 
-    async function postForm(url, formData) {
-        const res = await fetch(url, { method: 'POST', body: formData, credentials: 'same-origin' });
+    // The page's only requests. Each names its endpoint as a literal at the fetch call, so a test
+    // (static_ui_test.go) can check that the page talks to nothing but this tool's local API.
+    const API = {
+        listZipFiles: (body) => fetch('/api/list-zip-files', postInit(body)),
+        verify: (body) => fetch('/api/verify', postInit(body)),
+        listVaults: (body) => fetch('/api/list-vaults', postInit(body)),
+        recover: (body) => fetch('/api/recover', postInit(body)),
+        networkStatus: (body) => fetch('/api/network-status', postInit(body)),
+    };
+    function postInit(body) {
+        return { method: 'POST', body: body, credentials: 'same-origin' };
+    }
+
+    // Sends formData with one of the API requests and returns the decoded JSON response.
+    async function postForm(request, formData) {
+        const res = await request(formData);
         if (!res.ok) {
             const text = (await res.text()).trim();
             if (res.status === 404) {
-                throw new Error('This build of the recovery tool does not support this action (' + url + ').');
+                throw new Error('This build of the recovery tool does not support this action (' + new URL(res.url, location.href).pathname + ').');
             }
             throw new Error(text || ('Request failed with status ' + res.status));
         }
@@ -269,7 +282,6 @@
         recovered: null,
         recoveredVault: null,
         revealed: {},
-        chain: null,
         network: null, // null until the first check: { connected, adapters, unknown? }
         allowConnected: false, // the user confirmed recovering on a connected computer
     };
@@ -362,7 +374,7 @@
         const fd = new FormData();
         fd.append('zipFile', entry.file, entry.name);
         try {
-            const names = await postForm('/api/list-zip-files', fd);
+            const names = await postForm(API.listZipFiles, fd);
             const list = Array.isArray(names) ? names : [];
             // The server lists a signer bundle's .dr files only (never its manifest). A ZIP holding
             // only .dr files is treated the same way: it needs a key, not mnemonics.
@@ -589,7 +601,7 @@
         if (networkInFlight) { return; }
         networkInFlight = true;
         try {
-            const status = await postForm('/api/network-status', new FormData());
+            const status = await postForm(API.networkStatus, new FormData());
             state.network = { connected: !!status.connected, adapters: Array.isArray(status.adapters) ? status.adapters : [] };
         } catch (err) {
             state.network = { unknown: true, connected: false, adapters: [] };
@@ -745,9 +757,9 @@
             sections: [
                 ['What it\'s for', [
                     'Rebuild the vault\'s ECDSA and EdDSA private keys from a quorum of shares.',
-                    'Get the keys in formats wallets accept: hex private keys, Bitcoin WIF and, optionally, a MetaMask wallet file.',
+                    'Get the ECDSA key in formats wallets accept: a hex private key, Bitcoin WIF and, optionally, a MetaMask wallet file.',
                     'Recover the private keys of your HD addresses from a CSV.',
-                    'Move funds on Ethereum and EVM chains, Bitcoin, Tron, Solana, XRP Ledger and Bittensor.',
+                    'See the vault\'s addresses on Ethereum and EVM chains, Bitcoin, Tron, Solana and the XRP Ledger. Moving SOL or XRP is a separate step, on another computer.',
                 ]],
                 ['You\'ll need', [
                     'Backup files holding enough current shares to meet the vault\'s threshold.',
@@ -1457,18 +1469,14 @@
             secretBlock('wifTest', 'Bitcoin WIF — testnet (tb1)', 'For Electrum in testnet mode, with the p2wpkh: prefix.') + '</div>');
 
         if (r.eddsaPrivateKey) {
-            const chainRow = (chainId) => {
-                const c = CHAINS[chainId];
-                const addr = r[c.addressKey];
-                return '<div class="share-row" style="flex-wrap:wrap">' + icon(c.glyph) +
-                    '<span class="share-text" style="flex:1 1 200px"><span style="font-weight:500">' + esc(c.name) + '</span>' +
-                    (addr ? copyField(addr, { label: 'Copy ' + c.name + ' address', head: 8, tail: 6 }) : '<span class="small muted">Address unavailable</span>') + '</span>' +
-                    '<button type="button" class="btn btn-outline btn-sm" data-action="open-chain" data-chain="' + chainId + '"' + (addr ? '' : ' disabled') + '>' + icon('terminal', 'icon-16') + 'Open chain tool</button></div>';
-            };
-            html += '<div id="eddsa-card">' + card('EdDSA keys', 'Solana, XRP Ledger and Bittensor.',
+            const addressRow = (name, addr) => '<div class="share-row" style="flex-wrap:wrap">' + icon('coin') +
+                '<span class="share-text" style="flex:1 1 200px"><span style="font-weight:500">' + esc(name) + '</span>' +
+                (addr ? copyField(addr, { label: 'Copy ' + name + ' address', head: 8, tail: 6 }) : '<span class="small muted">Address unavailable</span>') + '</span></div>';
+            html += '<div id="eddsa-card">' + card('EdDSA keys', 'Solana and XRP Ledger.',
+                alertBox('warning', 'Do not import this key into a wallet', eddsaScalarNote()) +
                 '<div>' + secretBlock('eddsa', 'Private key (hex)', '') + '</div>' +
                 (r.eddsaPublicKey ? kv('Public key', copyField(r.eddsaPublicKey, { label: 'Copy EdDSA public key', head: 8, tail: 6 })) : '') +
-                '<div><span class="small muted">Addresses</span>' + ['solana', 'xrpl', 'bittensor'].map(chainRow).join('') + '</div>') + '</div>';
+                '<div><span class="small muted">Addresses</span>' + addressRow('Solana', r.solanaAddress) + addressRow('XRP Ledger', r.xrplAddress) + '</div>') + '</div>';
         }
 
         if (r.hdAddresses && r.hdAddresses.length) {
@@ -1517,7 +1525,7 @@
             ['MetaMask', 'Import the wallet file with its password, or paste the ECDSA private key.'],
             ['Electrum (Bitcoin)', 'Import the WIF with the p2wpkh: prefix.'],
             ['TronLink (Tron)', 'Import the ECDSA private key.'],
-            ['Solana, XRP Ledger, Bittensor', 'Use Open chain tool to check a balance or build a transfer command.'],
+            ['Solana, XRP Ledger', 'Do not import the EdDSA private key into a wallet. See the note on the EdDSA key.'],
         ]));
         html += '</aside></div>';
 
@@ -1535,149 +1543,12 @@
             '<button type="button" class="icon-btn" data-action="copy-secret" data-secret="' + esc(id) + '" aria-label="Copy value">' + icon('copy') + '</button></span>';
     }
 
-    // ------------------------------------------------------------------
-    // Chain tools (XRPL, Solana, Bittensor). The tool builds commands for the bundled
-    // scripts; the user runs them. The private key is masked on screen and only included
-    // in what is copied to the clipboard.
-    // ------------------------------------------------------------------
-    const BASE58 = '[1-9A-HJ-NP-Za-km-z]';
-    const CHAINS = {
-        xrpl: {
-            name: 'XRP Ledger', glyph: 'coin', unit: 'XRP', script: 'scripts/xrpl-tool', addressKey: 'xrplAddress',
-            networks: [['testnet', 'Testnet'], ['mainnet', 'Mainnet']], defaultNetwork: 'testnet',
-            pattern: new RegExp('^r' + BASE58 + '{24,34}$'), destHint: 'An XRPL address starts with r and is 25 to 35 characters.', max: 100000000000,
-        },
-        solana: {
-            name: 'Solana', glyph: 'coin', unit: 'SOL', script: 'scripts/solana-tool', addressKey: 'solanaAddress',
-            networks: [['mainnet', 'Mainnet'], ['testnet', 'Testnet'], ['devnet', 'Devnet']], defaultNetwork: 'devnet',
-            pattern: new RegExp('^' + BASE58 + '{32,44}$'), destHint: 'A Solana address is 32 to 44 characters.',
-        },
-        bittensor: {
-            name: 'Bittensor', glyph: 'coin', unit: 'TAO', script: 'scripts/bittensor-tool', addressKey: 'bittensorAddress',
-            networks: [['mainnet', 'Mainnet (Finney)'], ['testnet', 'Testnet']], defaultNetwork: 'mainnet',
-            pattern: new RegExp('^' + BASE58 + '{48}$'), destHint: 'A Bittensor address is 48 characters.',
-        },
-    };
-    const BITTENSOR_ENDPOINTS = { mainnet: 'wss://entrypoint-finney.opentensor.ai:443', testnet: 'wss://test.finney.opentensor.ai:443' };
-    const MASKED_KEY = '••••••••';
-
-    function detectShell() {
-        return /Win/i.test(navigator.platform || navigator.userAgent || '') ? 'windows' : 'posix';
-    }
-
-    function chainInputsValid() {
-        const ch = state.chain;
-        const c = CHAINS[ch.id];
-        const amount = Number(ch.amount);
-        const destOk = c.pattern.test(ch.destination.trim());
-        const amountOk = /^\d+(\.\d{1,9})?$/.test(ch.amount.trim()) && amount > 0 && (!c.max || amount < c.max);
-        return { destOk: destOk, amountOk: amountOk };
-    }
-
-    function chainArgs(reveal) {
-        const ch = state.chain;
-        const c = CHAINS[ch.id];
-        const r = state.recovered;
-        const key = reveal ? secrets.get('eddsa') : MASKED_KEY;
-        if (ch.tab === 'balance') {
-            return ['--check-balance', '--address', r[c.addressKey], '--network', ch.network];
-        }
-        const dest = ch.destination.trim();
-        const amount = ch.amount.trim();
-        if (ch.id === 'xrpl') {
-            return ['--private-key', key, '--public-key', r.eddsaPublicKey, '--destination', dest, '--amount', amount, '--network', ch.network];
-        }
-        if (ch.id === 'bittensor') {
-            return ['--private-key', key, '--destination', dest, '--amount', amount, '--endpoint', BITTENSOR_ENDPOINTS[ch.network], '--network', ch.network];
-        }
-        return ['--private-key', key, '--destination', dest, '--amount', amount, '--network', ch.network];
-    }
-
-    function chainCommands(reveal) {
-        const ch = state.chain;
-        const c = CHAINS[ch.id];
-        const win = ch.shell === 'windows';
-        const dir = win ? c.script.replace(/\//g, '\\') : c.script;
-        const args = chainArgs(reveal).join(' ');
-        return {
-            install: win ? 'pushd ' + dir + ' && npm install && popd' : 'cd ' + dir + ' && npm install && cd -',
-            run: win ? 'pushd ' + dir + ' && npm start -- ' + args + ' && popd' : 'cd ' + dir + ' && npm start -- ' + args + ' && cd -',
-        };
-    }
-
-    function openChain(chainId) {
-        const c = CHAINS[chainId];
-        state.chain = { id: chainId, network: c.defaultNetwork, tab: 'balance', shell: detectShell(), destination: '', amount: '' };
-        renderChain();
-        const dialog = document.getElementById('chain-dialog');
-        if (!dialog.open) {
-            dialog.showModal();
-        }
-    }
-
-    function renderChain() {
-        const ch = state.chain;
-        const c = CHAINS[ch.id];
-        const r = state.recovered;
-        const inner = document.getElementById('chain-dialog-inner');
-        const transfer = ch.tab === 'transfer';
-        inner.innerHTML =
-            '<div class="modal-header"><div class="stack-sm" style="gap:4px"><h2 class="modal-title" id="chain-dialog-title">' + esc(c.name) + ' chain tool</h2>' +
-            '<p class="muted">Check the balance or build a transfer. You run the command yourself, in a terminal on this device.</p></div>' +
-            '<button type="button" class="icon-btn" data-action="close-chain" aria-label="Close">' + icon('x') + '</button></div>' +
-            '<div class="modal-body">' +
-            '<div class="stack-sm"><span class="field-label">Network</span><div class="toggle-group" role="group" aria-label="Network">' +
-            c.networks.map((n) => '<button type="button" data-action="chain-network" data-value="' + n[0] + '" aria-pressed="' + (ch.network === n[0]) + '">' + esc(n[1]) + '</button>').join('') + '</div></div>' +
-            '<div class="tabs" role="tablist"><button type="button" role="tab" data-action="chain-tab" data-value="balance" aria-selected="' + !transfer + '">Check balance</button>' +
-            '<button type="button" role="tab" data-action="chain-tab" data-value="transfer" aria-selected="' + transfer + '">Create transfer</button></div>' +
-            (transfer
-                ? '<div class="stack">' + kv('From', copyField(r[c.addressKey], { label: 'Copy source address', head: 8, tail: 6 })) +
-                  '<div class="field"><label class="field-label" for="chain-dest">Destination address</label>' +
-                  '<input class="input" id="chain-dest" type="text" autocomplete="off" spellcheck="false" data-chain-input="destination" value="' + esc(ch.destination) + '">' +
-                  '<span class="field-hint" id="chain-dest-hint">' + esc(c.destHint) + '</span></div>' +
-                  '<div class="field"><label class="field-label" for="chain-amount">Amount</label><div class="input-wrap">' +
-                  '<input class="input has-suffix" id="chain-amount" type="text" inputmode="decimal" autocomplete="off" data-chain-input="amount" value="' + esc(ch.amount) + '">' +
-                  '<span class="input-suffix">' + esc(c.unit) + '</span></div><span class="field-hint" id="chain-amount-hint">Must be greater than 0.</span></div></div>'
-                : '<p class="small muted">The balance check uses only the public address, so it is safe to run on a connected computer.</p>') +
-            '<div class="stack-sm"><div class="spread"><span class="field-label">Commands</span>' +
-            '<div class="toggle-group" role="group" aria-label="Terminal"><button type="button" data-action="chain-shell" data-value="posix" aria-pressed="' + (ch.shell === 'posix') + '">macOS / Linux</button>' +
-            '<button type="button" data-action="chain-shell" data-value="windows" aria-pressed="' + (ch.shell === 'windows') + '">Windows</button></div></div>' +
-            '<div id="chain-commands"></div></div>' +
-            '<div class="note-box">' + icon('info') + '<span>The commands need Node.js. Run step 1 while connected to install the tool, then disconnect if you can before step 2.' +
-            (transfer ? ' The private key is masked here and added only when you copy. Clear your terminal history afterwards.' : '') + '</span></div>' +
-            '</div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-action="close-chain">Close</button>' +
-            '<button type="button" class="btn btn-primary" data-action="copy-chain-run" id="chain-copy-run">' + icon('copy', 'icon-16') + (transfer ? 'Copy transfer command' : 'Copy balance command') + '</button></div>';
-        renderChainCommands();
-    }
-
-    function renderChainCommands() {
-        const ch = state.chain;
-        const target = document.getElementById('chain-commands');
-        if (!target) { return; }
-        const transfer = ch.tab === 'transfer';
-        const valid = chainInputsValid();
-        const ready = !transfer || (valid.destOk && valid.amountOk);
-        const cmds = chainCommands(false);
-        const block = (step, text, action) => '<div class="command"><div class="stack-sm" style="gap:4px;flex:1;min-width:0">' +
-            '<span class="small muted">' + esc(step) + '</span><code>' + esc(text) + '</code></div>' +
-            '<button type="button" class="icon-btn" data-action="' + action + '" aria-label="Copy: ' + esc(step) + '">' + icon('copy') + '</button></div>';
-        target.innerHTML = '<div class="stack-sm">' + block('1. Install the tool (needs a network connection)', cmds.install, 'copy-chain-install') +
-            (ready ? block(transfer ? '2. Send the transfer' : '2. Check the balance', cmds.run, 'copy-chain-run')
-                   : '<div class="note-box">' + icon('info') + '<span>Enter a valid destination and amount to build the transfer command.</span></div>') + '</div>';
-        const copyRun = document.getElementById('chain-copy-run');
-        if (copyRun) { copyRun.disabled = !ready; }
-        if (transfer) {
-            const dh = document.getElementById('chain-dest-hint');
-            const ah = document.getElementById('chain-amount-hint');
-            const destTouched = ch.destination.trim() !== '';
-            const amountTouched = ch.amount.trim() !== '';
-            if (dh) { dh.className = 'field-hint' + (destTouched && !valid.destOk ? ' error' : ''); }
-            if (ah) { ah.className = 'field-hint' + (amountTouched && !valid.amountOk ? ' error' : ''); }
-            const di = document.getElementById('chain-dest');
-            const ai = document.getElementById('chain-amount');
-            if (di) { di.classList.toggle('error', destTouched && !valid.destOk); }
-            if (ai) { ai.classList.toggle('error', amountTouched && !valid.amountOk); }
-        }
+    // The note shown with the EdDSA private key. Its text lives in index.html (#eddsa-scalar-note),
+    // where static_ui_test.go checks that it calls the key a raw scalar and names the guide as text,
+    // not as a link: this page is offline and must not open one.
+    function eddsaScalarNote() {
+        const template = document.getElementById('eddsa-scalar-note');
+        return template ? template.innerHTML.trim() : '';
     }
 
     // ------------------------------------------------------------------
@@ -1721,7 +1592,7 @@
             if (state.options.hdFile) {
                 fd.append('hdAddressesCSV', state.options.hdFile, state.options.hdFile.name);
             }
-            report = await postForm('/api/verify', fd);
+            report = await postForm(API.verify, fd);
         } catch (err) {
             if (!ownsOp(op)) { return; }
             state.error = err.message;
@@ -1740,7 +1611,7 @@
         state.busyText = 'Reading vaults from ' + plural(state.files.length, 'file') + '…';
         state.loadingFor = 'select-vault';
         go('loading');
-        const results = await Promise.allSettled([postForm('/api/list-vaults', buildForm()), postForm('/api/verify', buildForm())]);
+        const results = await Promise.allSettled([postForm(API.listVaults, buildForm()), postForm(API.verify, buildForm())]);
         if (!ownsOp(op)) { return; }
         if (results[0].status === 'rejected') {
             state.error = results[0].reason.message;
@@ -1801,7 +1672,7 @@
         go('loading');
         let result;
         try {
-            result = await postForm('/api/recover', fd);
+            result = await postForm(API.recover, fd);
         } catch (err) {
             if (!ownsOp(op)) { return; }
             state.error = err.message;
@@ -1838,7 +1709,6 @@
             eddsaPublicKey: result.eddsaPublicKey,
             xrplAddress: result.xrplAddress,
             solanaAddress: result.solanaAddress,
-            bittensorAddress: result.bittensorAddress,
             exportedKsFile: result.exportedKsFile,
             hdError: result.hdError,
             warnings: warningLines(result),
@@ -1890,14 +1760,11 @@
         // A response still in flight must not refill the session after it is cleared.
         cancelOps();
         wipeSecrets();
-        const dialog = document.getElementById('chain-dialog');
-        if (dialog.open) { dialog.close(); }
-        document.getElementById('chain-dialog-inner').innerHTML = '';
         Object.keys(state.mnemonics).forEach((k) => { state.mnemonics[k] = ''; });
         Object.assign(state, {
             sources: { mobile: false, vs: false, hd: false }, phraseIndex: 0, skipped: freshKeyed(),
             files: [], keys: [], mnemonics: freshKeyed(), error: '', errorNotes: null, report: null, vaults: null, vaultInfo: {}, vaultSources: [], selectedVaultId: null,
-            options: freshOptions(), recovered: null, recoveredVault: null, revealed: {}, chain: null, allowConnected: false,
+            options: freshOptions(), recovered: null, recoveredVault: null, revealed: {}, allowConnected: false,
         });
         updateNav();
         go('home');
@@ -1950,13 +1817,6 @@
             wrapper.innerHTML = secretBlock(id, labels[id][0], labels[id][1]);
         }
         el.replaceWith(wrapper.firstElementChild);
-    }
-
-    // renderChain() rebuilds the whole dialog, which drops keyboard focus from the option just
-    // chosen. Put it back on that option's replacement.
-    function focusChainOption(action, value) {
-        const again = document.querySelector('#chain-dialog [data-action="' + action + '"][data-value="' + CSS.escape(value) + '"]');
-        if (again) { again.focus(); }
     }
 
     // Puts the cursor in the phrase field after moving between exports.
@@ -2191,38 +2051,6 @@
                 toast(ok ? 'Copied all HD addresses, including private keys.' : 'Copy failed');
                 break;
             }
-            case 'open-chain':
-                openChain(el.getAttribute('data-chain'));
-                break;
-            case 'close-chain':
-                document.getElementById('chain-dialog').close();
-                break;
-            case 'chain-network':
-                state.chain.network = el.getAttribute('data-value');
-                renderChain();
-                focusChainOption(action, state.chain.network);
-                break;
-            case 'chain-tab':
-                state.chain.tab = el.getAttribute('data-value');
-                renderChain();
-                focusChainOption(action, state.chain.tab);
-                break;
-            case 'chain-shell':
-                state.chain.shell = el.getAttribute('data-value');
-                renderChain();
-                focusChainOption(action, state.chain.shell);
-                break;
-            case 'copy-chain-install': {
-                const ok = await copyText(chainCommands(false).install);
-                toast(ok ? 'Install command copied' : 'Copy failed');
-                break;
-            }
-            case 'copy-chain-run': {
-                const transfer = state.chain.tab === 'transfer';
-                const ok = await copyText(chainCommands(transfer).run);
-                toast(ok ? (transfer ? 'Transfer command copied. It contains the private key: clear your clipboard and terminal history afterwards.' : 'Balance command copied') : 'Copy failed');
-                break;
-            }
             case 'clear-all':
                 clearAll();
                 break;
@@ -2240,11 +2068,6 @@
         document.querySelectorAll('.nav-item[data-nav]').forEach((el) => {
             const nav = el.getAttribute('data-nav');
             if (nav === active) { el.setAttribute('aria-current', 'page'); } else { el.removeAttribute('aria-current'); }
-            if (nav === 'tools') {
-                const enabled = !!(state.recovered && state.recovered.eddsaPrivateKey);
-                el.setAttribute('aria-disabled', enabled ? 'false' : 'true');
-                el.title = enabled ? '' : 'Recover a vault to use chain tools';
-            }
         });
     }
 
@@ -2282,11 +2105,6 @@
         } else if (nav === 'recover') {
             state.task = 'recover';
             go(state.recovered ? 'recover-results' : (state.vaults ? 'select-vault' : start));
-        } else if (nav === 'tools' && state.recovered && state.recovered.eddsaPrivateKey) {
-            state.task = 'recover';
-            go('recover-results');
-            const target = document.getElementById('eddsa-card');
-            if (target) { target.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
         }
     }
 
@@ -2348,9 +2166,6 @@
                 onMnemonicInput(el);
             } else if (el.hasAttribute('data-model')) {
                 setModel(el.getAttribute('data-model'), el.value);
-            } else if (el.hasAttribute('data-chain-input')) {
-                state.chain[el.getAttribute('data-chain-input')] = el.value;
-                renderChainCommands();
             }
         });
 
@@ -2390,11 +2205,6 @@
         });
         // Dropping a file anywhere else must not navigate away and lose the session.
         window.addEventListener('dragover', (event) => event.preventDefault());
-
-        const dialog = document.getElementById('chain-dialog');
-        dialog.addEventListener('click', (event) => {
-            if (event.target === dialog) { dialog.close(); }
-        });
 
         render();
 

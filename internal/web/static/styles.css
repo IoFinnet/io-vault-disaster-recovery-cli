@@ -27,7 +27,6 @@
     --io-layer-1: #f1f4f9;
     --io-layer-2: #ecf0f6;
     --io-hover-main: #f1f4f9;
-    --io-scrim: rgba(23, 27, 33, 0.45);
     --io-border-subtle: #ebebeb;
     --io-border-light: #dddddd;
     --io-border-main: #c9c9c9;
@@ -424,7 +423,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .choice-desc.with-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
 .choice-card.has-actions .copy-field { position: relative; z-index: 1; }
 
-/* ---------- Toggle group and tabs ---------- */
+/* ---------- Toggle group ---------- */
 .toggle-group { align-self: flex-start; display: inline-flex; padding: 3px; gap: 2px; background: var(--io-layer-2); border-radius: var(--io-radius-full); flex-wrap: wrap; }
 .toggle-group button {
     border: 0; background: transparent; border-radius: var(--io-radius-full);
@@ -436,12 +435,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
    outline. It matches the ring (2px, primary, following the radius) and does not depend on the
    pressed state, so focus stays visible on the selected option too. */
 .toggle-group button:focus-visible { outline: 2px solid var(--io-primary); outline-offset: 0; }
-.tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--io-border-light); }
-.tabs button {
-    border: 0; background: transparent; padding: 8px 0; margin-bottom: -1px; cursor: pointer;
-    border-bottom: 2px solid transparent; color: var(--io-text-dimmed-700); font-weight: 500;
-}
-.tabs button[aria-selected="true"] { color: var(--io-text); border-bottom-color: var(--io-primary); }
 
 /* ---------- Forms ---------- */
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -458,9 +451,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .input:focus { outline: none; border-color: var(--io-primary); box-shadow: 0 0 0 1px var(--io-primary); }
 .input.error { border-color: var(--io-danger); }
 .input-wrap .input.has-action { padding-right: 44px; }
-.input-wrap .input.has-suffix { padding-right: 56px; }
 .input-action { position: absolute; right: 8px; }
-.input-suffix { position: absolute; right: 12px; color: var(--io-text-dimmed-700); font-size: var(--io-text-label); pointer-events: none; }
 .checkbox { display: inline-flex; gap: 10px; align-items: flex-start; cursor: pointer; }
 .checkbox input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--io-primary); flex-shrink: 0; }
 .grid-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
@@ -660,25 +651,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
     padding: 48px 24px; background: var(--io-layer-white); border: 1px solid var(--io-border-light); border-radius: var(--io-radius-md);
 }
 .loading-panel .icon { width: 28px; height: 28px; color: var(--io-primary); }
-
-/* ---------- Modal ---------- */
-.modal {
-    width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 48px);
-    padding: 0; border: 0; border-radius: var(--io-radius-lg);
-    background: var(--io-layer-white); color: var(--io-text);
-    box-shadow: var(--io-shadow-medium);
-}
-.modal::backdrop { background: var(--io-scrim); }
-.modal-inner { display: flex; flex-direction: column; max-height: calc(100vh - 48px); }
-.modal-header { padding: 20px 24px 12px; display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
-.modal-title { font-size: var(--io-text-xl); line-height: var(--io-lh-xl); font-weight: 600; }
-.modal-body { padding: 4px 24px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 20px; }
-.modal-footer { padding: 16px 24px; border-top: 1px solid var(--io-border-light); display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-.command {
-    background: var(--io-layer-1); border-radius: var(--io-radius-md); padding: 12px;
-    display: flex; gap: 12px; align-items: flex-start;
-}
-.command code { font-size: var(--io-text-xs); line-height: var(--io-lh-xs-hash); overflow-wrap: anywhere; }
 
 /* ---------- Toast ---------- */
 .toast {
