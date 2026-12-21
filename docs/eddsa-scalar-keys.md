@@ -40,11 +40,16 @@ npm ci --ignore-scripts
 ## How the tools take the private key
 
 - **Hidden prompt (recommended).** Leave the key out of the command. The tool asks for it and does not echo what you paste.
-- **File.** Pass `--private-key-file <path>`. On macOS and Linux the file must not be readable by other users, or the tool refuses it. One way to create it without the key reaching your shell history:
+- **File.** Pass `--private-key-file <path>`. On macOS and Linux the file must not be readable by other users, or the tool refuses it. Create a new file for it with `mktemp`, outside the clone, so it starts empty and readable only by you (mode 600), and the key never reaches your shell history:
 
   ```bash
-  umask 077 && cat > key.txt    # paste the key, press Enter, then Ctrl-D
+  KEYFILE="$(mktemp)"
+  cat > "$KEYFILE"    # paste the key, press Enter, then Ctrl-D
+  npm --silent start -- --private-key-file "$KEYFILE" …
+  shred -u "$KEYFILE"    # Linux. On macOS, which has no shred: rm "$KEYFILE"
   ```
+
+  Do not reuse a file you made earlier, such as a `key.txt` in the clone: a file that already exists keeps its old permissions, so it may be readable by others before the tool refuses it. On Windows, use the hidden prompt.
 
 - **Never on the command line.** `--private-key` is rejected: a key in a command ends up in shell history and is visible to other processes.
 
@@ -178,5 +183,5 @@ A new XRP HD address must first receive at least the reserve before it can send.
 - Run the tools on a separate machine, not the air-gapped one you recovered on.
 - Never paste the key into a website, a wallet, a chat or an online "converter".
 - Send a small test amount first, then the rest.
-- When done, delete the key file (`rm key.txt`), clear your clipboard and close the terminal.
+- When done, delete the key file (`shred -u "$KEYFILE"` on Linux, `rm "$KEYFILE"` on macOS), clear your clipboard and close the terminal. On SSDs neither is guaranteed to erase the data, which is one more reason to treat the key as exposed (next point).
 - Treat a key that has been on an online machine as exposed: move all funds to a wallet you control.

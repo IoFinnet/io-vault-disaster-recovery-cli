@@ -18,6 +18,8 @@ CLAUDE.md
 # If a genuine non-secret fixture is ever needed, add it deliberately with `git add -f`.
 *.pem
 *.key
+# A pasted private key. The EdDSA guide puts it in a mktemp file outside the clone instead.
+key.txt
 
 # Claude Code personal files
 .claude/plans/

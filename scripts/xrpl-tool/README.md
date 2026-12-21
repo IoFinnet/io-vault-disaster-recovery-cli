@@ -76,7 +76,7 @@ The XRP Ledger keeps a reserve in every account, so you cannot send the whole ba
 ## Entering the private key
 
 - **Hidden prompt (recommended):** leave the key out of the command and paste it when asked. It is not echoed.
-- **File:** `--private-key-file <path>`. On macOS and Linux the file must have mode 600 (`chmod 600 <path>`), or the tool refuses it. Delete the file when you are done.
+- **File:** `--private-key-file <path>`. On macOS and Linux the file must have mode 600, or the tool refuses it. Create a new one outside the clone with `KEYFILE="$(mktemp)"`, then `cat > "$KEYFILE"`, paste the key, press Enter and Ctrl-D, and pass `--private-key-file "$KEYFILE"`. Delete it when you are done: `shred -u "$KEYFILE"` on Linux, `rm "$KEYFILE"` on macOS. See [the guide](../../docs/eddsa-scalar-keys.md#how-the-tools-take-the-private-key).
 - **Never on the command line:** `--private-key` is rejected, because a key in a command ends up in shell history and the process list.
 
 ## Tests
