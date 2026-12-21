@@ -12,7 +12,6 @@
     "@polkadot/api": "^15.0.2",
     "@polkadot/util-crypto": "^13.2.3",
     "bn.js": "^5.2.3",
-    "elliptic": "^6.6.1",
     "readline-sync": "^1.4.10"
   },
   "author": "io finnet group, inc.",
@@ -23,9 +22,6 @@
   },
   "overrides": {
     "esbuild": "^0.28.1",
-    "ws": "^8.20.1",
-    "elliptic": {
-      "bn.js": "^4.12.3"
-    }
+    "ws": "^8.23.0"
   }
 }
