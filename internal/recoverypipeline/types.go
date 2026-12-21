@@ -21,7 +21,8 @@ const (
 type WarningCode string
 
 const (
-	WarningManifestIgnored      WarningCode = "manifest.ignored"
+	WarningManifestIgnored      WarningCode = "manifest.ignored"     // manifest not used; .dr files read without it
+	WarningManifestIntegrity    WarningCode = "manifest.integrity"   // signer's share-integrity check flagged something
 	WarningBundleEntryIgnored   WarningCode = "bundle.entry-ignored" // entry DROPPED
 	WarningBundleFileProblem    WarningCode = "bundle.file-problem"  // kept; manifest flags it
 	WarningBundleFileMismatch   WarningCode = "bundle.file-mismatch" // kept anyway, or declared-but-absent

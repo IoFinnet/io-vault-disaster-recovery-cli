@@ -8,12 +8,12 @@ import (
 	"archive/zip"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
@@ -69,6 +69,7 @@ func expandBundle(zipPath, tempDir string, presentation ErrorPresentation) (
 
 	manifest, manifestWarnings := readBundleManifest(&reader.Reader, sourceID)
 	warnings = append(warnings, manifestWarnings...)
+	warnings = append(warnings, integrityWarnings(manifest, sourceID)...)
 
 	info, declared, declaredTotal := indexManifest(manifest, sourceID)
 	st := &expandState{
@@ -217,21 +218,24 @@ func computeBundleCap(manifest *bundleManifest, declaredTotal int64, reader *zip
 }
 
 // reconcileKept emits mismatch/problem/undeclared warnings but never drops the
-// file — metadata is unauthenticated; decrypt decides usability later.
+// file — the manifest is unauthenticated (whoever can alter a file can alter the manifest
+// too), and AES-GCM decryption decides whether the file is usable.
 func reconcileKept(entryName, sourceID string, written int64, sum string, df declaredFile, isDeclared, hasManifest bool) []Warning {
 	var warnings []Warning
 
 	if isDeclared {
-		if written != df.Bytes || !strings.EqualFold(sum, df.SHA256) {
+		if differs := mismatchDetail(written, sum, df.manifestFile); differs != "" {
 			warnings = append(warnings, Warning{
 				Code: WarningBundleFileMismatch, SourceID: sourceID, VaultID: df.vaultID,
-				Message: fmt.Sprintf("%q does not match its manifest size or hash; keeping it anyway", entryName),
+				Message: fmt.Sprintf("%q does not match its manifest entry (%s): the file or the manifest changed after the backup was made; "+
+					"keeping it, decryption decides whether it is usable", entryName, differs),
 			})
 		}
 		if len(df.Problems) > 0 {
 			warnings = append(warnings, Warning{
 				Code: WarningBundleFileProblem, SourceID: sourceID, VaultID: df.vaultID,
-				Message: fmt.Sprintf("manifest flags %q with problems %v; keeping it anyway", entryName, df.Problems),
+				Message: fmt.Sprintf("the signer flagged %q when it made the backup: %s; keeping it anyway",
+					entryName, describeProblems(df.Problems)),
 			})
 		}
 		return warnings
@@ -246,6 +250,21 @@ func reconcileKept(entryName, sourceID string, written int64, sum string, df dec
 	return warnings
 }
 
+// mismatchDetail names what differs between an extracted file and its manifest entry, or
+// returns "" when both size and hash match.
+func mismatchDetail(written int64, sum string, mf manifestFile) string {
+	var differs []string
+	if written != mf.Bytes {
+		differs = append(differs, fmt.Sprintf("%d bytes, manifest says %d", written, mf.Bytes))
+	}
+	if !strings.EqualFold(sum, mf.SHA256) {
+		differs = append(differs, "sha256 differs")
+	}
+	return strings.Join(differs, "; ")
+}
+
+// warnDeclaredAbsent reports manifest entries with no archive entry. A file the signer itself
+// left out (file-too-large) is reported once, as the problem the manifest records.
 func warnDeclaredAbsent(manifest *bundleManifest, extractedByKey map[string]string, sourceID string) []Warning {
 	if manifest == nil {
 		return nil
@@ -254,10 +273,20 @@ func warnDeclaredAbsent(manifest *bundleManifest, extractedByKey map[string]stri
 	var warnings []Warning
 	for _, v := range manifest.Vaults {
 		for _, mf := range v.Files {
-			if _, ok := extractedByKey[strings.ToLower(path.Clean(mf.Path))]; !ok {
+			if _, ok := extractedByKey[strings.ToLower(path.Clean(mf.Path))]; ok {
+				continue
+			}
+			if !slices.Contains(mf.Problems, problemFileTooLarge) {
 				warnings = append(warnings, Warning{
 					Code: WarningBundleFileMismatch, SourceID: sourceID, VaultID: v.VaultID,
 					Message: fmt.Sprintf("manifest declares %q but the archive does not contain it", mf.Path),
+				})
+			}
+			if len(mf.Problems) > 0 {
+				warnings = append(warnings, Warning{
+					Code: WarningBundleFileProblem, SourceID: sourceID, VaultID: v.VaultID,
+					Message: fmt.Sprintf("the signer flagged %q when it made the backup: %s; it is not in the archive",
+						mf.Path, describeProblems(mf.Problems)),
 				})
 			}
 		}
@@ -270,12 +299,14 @@ func entryIgnored(sourceID, vaultID, message string) Warning {
 }
 
 // readBundleManifest loads the root manifest.json. Any failure downgrades to
-// envelope-only expansion (nil manifest + manifest.ignored); only healthy v2 returns non-nil.
+// envelope-only expansion (nil manifest + manifest.ignored, which names the reason); only a
+// valid manifest of a supported format version returns non-nil.
 func readBundleManifest(reader *zip.Reader, sourceID string) (*bundleManifest, []Warning) {
 	ignored := func(reason string) []Warning {
 		return []Warning{{
 			Code: WarningManifestIgnored, SourceID: sourceID,
-			Message: fmt.Sprintf("ignoring manifest.json (%s); reading .dr envelopes directly", reason),
+			Message: fmt.Sprintf("ignoring manifest.json (%s); reading the .dr files without it, "+
+				"so file hashes are not checked and the current request id is not known", reason),
 		}}
 	}
 
@@ -300,9 +331,6 @@ func readBundleManifest(reader *zip.Reader, sourceID string) (*bundleManifest, [
 
 		m, err := parseBundleManifest(raw)
 		if err != nil {
-			if errors.Is(err, errUnsupportedManifestVersion) {
-				return nil, ignored(fmt.Sprintf("%s — this tool may be too old for this bundle", err))
-			}
 			return nil, ignored(err.Error())
 		}
 		return m, nil
