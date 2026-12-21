@@ -38,6 +38,7 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 
 	inputs, err := recoverypipeline.Discover(vaultsDataFile, opts.Presentation)
 	if err != nil {
+		warnings = warningLines(inputs.Warnings())
 		inputs.Close()
 		welp = fileutils.StripPathFromError(err)
 		return
@@ -47,10 +48,9 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 	res, err := recoverypipeline.Prepare(inputs, opts)
 	if err != nil {
 		// What was found while reading the inputs (an unusable manifest, a file that does not
-		// match it) often explains the failure, so it is returned with the error.
-		if vaultID != "" {
-			warnings = warningLines(inputs.Warnings())
-		}
+		// match it) often explains the failure, so it is returned with the error, also when only
+		// listing the vaults.
+		warnings = warningLines(inputs.Warnings())
 		switch {
 		case errors.Is(err, recoverypipeline.ErrPrivateKeyRequired):
 			welp = fmt.Errorf("%s; supply the ML-KEM-768 private key PEM to decrypt it", err)

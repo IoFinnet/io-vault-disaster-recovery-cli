@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -193,5 +194,28 @@ func TestListZipFiles_VSBundle(t *testing.T) {
 	}
 	require.Equal(t, 3, legacy, "the legacy ZIP's JSON files are listed: %v", names)
 	require.Len(t, names, len(want)+legacy)
+	requireNoRequestFiles(t, srv)
+}
+
+// A bundle file replaced by one that does not decrypt stops the vault listing, the page's first
+// step. The error comes back as JSON with the warning that names the file, so the page can show
+// why.
+func TestListVaults_UndecryptableBundleFileIsReported(t *testing.T) {
+	scenario := vsbundletest.NewScenario(t, 4)
+	other, _ := vsbundletest.NewKey(t)
+	f := &scenario.Manifests[0].Vaults[0].Files[1]
+	f.ArchiveData = scenario.Current.ShareFile(t, other.EncapsulationKey(), 0, scenario.VaultID,
+		scenario.Manifests[0].SignerID, vsbundletest.CurrentRequestID, "").Data
+	srv := newTestServer(t)
+
+	rec := postForm(t, srv, "/api/list-vaults", bundleForm(t, scenario), nil)
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	require.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	var body ListVaultsError
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Contains(t, body.Error, "wrong private key or corrupted file")
+	require.True(t, slices.ContainsFunc(body.Warnings, func(w string) bool {
+		return strings.HasPrefix(w, "[bundle.file-mismatch] backup-signer1.zip: ") && strings.Contains(w, f.Path)
+	}), "%v", body.Warnings)
 	requireNoRequestFiles(t, srv)
 }

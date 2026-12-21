@@ -49,6 +49,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const recoveryError = document.getElementById('recovery-error');
     const errorMessage = document.getElementById('error-message');
     const errorWarnings = document.getElementById('error-warnings');
+    const filesErrorWarnings = document.getElementById('files-error-warnings');
     const recoveryResults = document.getElementById('recovery-results');
 
     // Transaction dialogs
@@ -129,6 +130,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Next button to go to vaults list
     nextToVaultsBtn.addEventListener('click', () => {
+        displayWarnings(filesErrorWarnings, filesErrorWarnings, [], 'block');
         const activeMode = document.querySelector('input[name="file-type"]:checked').value;
         if (activeMode === 'json') {
             if (validateJsonFilesAndMnemonics()) {
@@ -761,6 +763,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const errorMessage = document.getElementById('files-error-message');
         
         errorMessage.textContent = message;
+        displayWarnings(filesErrorWarnings, filesErrorWarnings, [], 'block');
         errorContainer.style.display = 'flex';
     }
 
@@ -848,9 +851,15 @@ document.addEventListener('DOMContentLoaded', () => {
         })
             .then(response => {
                 if (!response.ok) {
-                    return response.text().then(text => {
-                        throw new Error(text);
-                    });
+                    // A failed listing comes as JSON with the warnings that may explain it (a
+                    // bundle file that does not match its manifest and fails to decrypt).
+                    const isJSON = (response.headers.get('Content-Type') || '').startsWith('application/json');
+                    return (isJSON ? response.json() : response.text().then(text => ({ error: text })))
+                        .then(body => {
+                            const error = new Error(body.error);
+                            error.warnings = body.warnings;
+                            throw error;
+                        });
                 }
                 return response.json();
             })
@@ -865,6 +874,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 
                 // Show inline error message and go back to step 1
                 errorMessage.textContent = `Error loading vaults: ${error.message}`;
+                displayWarnings(filesErrorWarnings, filesErrorWarnings, error.warnings, 'block');
                 errorContainer.style.display = 'flex';
                 showStep('files');
             });

@@ -284,9 +284,11 @@ func (s *Server) handleListVaults(w http.ResponseWriter, r *http.Request) {
 	defer clearKeys(privateKeysPEM)
 
 	// Run the tool to get vault information
-	_, _, _, vaultsFormInfo, _, _, err := runTool(vaultsDataFiles, "", 0, false, "", 0, "", "", privateKeysPEM)
+	_, _, _, vaultsFormInfo, _, warnings, err := runTool(vaultsDataFiles, "", 0, false, "", 0, "", "", privateKeysPEM)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to retrieve vault information: %v", err), http.StatusInternalServerError)
+		// Sent as JSON with the warnings found while reading the inputs: a bundle file that does not
+		// match its manifest and then fails to decrypt stops the listing, and the warning names it.
+		writeListVaultsError(w, fmt.Sprintf("Failed to retrieve vault information: %v", err), warnings)
 		return
 	}
 
@@ -299,6 +301,22 @@ func (s *Server) handleListVaults(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(response)
+}
+
+// ListVaultsError is the JSON body of a failed vault listing.
+type ListVaultsError struct {
+	Error    string   `json:"error"`
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// writeListVaultsError answers a failed vault listing with its error and the warnings that may
+// explain it. The page sets both as text.
+func writeListVaultsError(w http.ResponseWriter, message string, warnings []string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusInternalServerError)
+	if err := json.NewEncoder(w).Encode(ListVaultsError{Error: message, Warnings: warnings}); err != nil {
+		log.Printf("failed to encode the vault listing error: %v", err)
+	}
 }
 
 // handleRecovery handles the recovery API endpoint
