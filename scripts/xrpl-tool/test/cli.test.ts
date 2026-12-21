@@ -207,6 +207,62 @@ test('--check-balance needs --rpc-url and reads the balance without signing', as
   assert.match(h.text(), /: 25\.5 XRP/);
 });
 
+test('a value on a switch is refused before connecting or signing, without echoing it', async () => {
+  // "--broadcast=false --yes=false" used to set both switches; a run without a terminal then sent.
+  const cases = [
+    ['--broadcast=false', '--yes=false'],
+    ['--broadcast=false'],
+    ['--broadcast', '--yes=false'],
+    ['--broadcast=true', '--yes'],
+    ['--broadcast=', '--yes'],
+    ['-b=x', '-y'],
+    ['--broadcast', '-y=no'],
+    ['--check-balance=no'],
+    ['-c=1'],
+    ['--help=please'],
+  ];
+  for (const extra of cases) {
+    for (const interactive of [false, true]) {
+      const h = harness({ interactive, confirm: true });
+      assert.equal(await run([...[...payment, '--rpc-url', RPC], ...extra], h.deps), 2, extra.join(' '));
+      assert.deepEqual(h.connected, [], extra.join(' '));
+      assert.deepEqual(h.calls, [], extra.join(' '));
+      assert.doesNotMatch(h.text(), /Signed transaction/);
+      // The whole message is the option name and fixed text, so no value is echoed.
+      assert.match(h.err.join('\n'), /^Error: -{1,2}[a-z-]+ takes no value: write it on its own\.$/, extra.join(' '));
+    }
+  }
+});
+
+test('other spellings of the switches cannot turn broadcasting on or off', async () => {
+  for (const extra of [['--no-broadcast'], ['--broadcast', '--no-yes'], ['-by'], ['--Broadcast', '--yes'], ['--', '--broadcast']]) {
+    const h = harness({ interactive: false });
+    assert.equal(await run([...[...payment, '--rpc-url', RPC], ...extra], h.deps), 2, extra.join(' '));
+    assert.deepEqual(h.connected, [], extra.join(' '));
+    assert.deepEqual(h.calls, [], extra.join(' '));
+  }
+  // Repeating a switch changes nothing: still sign only unless --broadcast, still needs --yes.
+  const twice = harness({ interactive: false });
+  assert.equal(await run([...[...payment, '--rpc-url', RPC], '--broadcast', '--broadcast'], twice.deps), 2);
+  assert.match(twice.err.join('\n'), /needs --yes/);
+  assert.deepEqual(twice.calls, []);
+});
+
+test('a value written as --option=value is refused, and a stray argument is not echoed', async () => {
+  for (const argv of [['--rpc-url=' + RPC], ['--amount=1'], ['-d=x'], ['--out=file']]) {
+    const h = harness();
+    assert.equal(await run(argv, h.deps), 2, argv.join(' '));
+    assert.deepEqual(h.connected, []);
+    assert.match(h.err.join('\n'), /not -{1,2}[a-z-]+=<value>/);
+    assert.doesNotMatch(h.err.join('\n'), /not-a-real-key|file|=1/);
+  }
+  for (const stray of [sender.scalar, '-' + sender.scalar, '-' + sender.scalar + '=x']) {
+    const h = harness();
+    assert.equal(await run([stray], h.deps), 2);
+    assert.doesNotMatch(h.err.join('\n'), new RegExp(sender.scalar));
+  }
+});
+
 test('removed and unknown options are refused without echoing a value', async () => {
   for (const argv of [['--network', 'mainnet'], ['-n', 'testnet'], ['--offline'], ['--confirm'], ['--bogus']]) {
     const h = harness();

@@ -113,6 +113,13 @@ export function parseArgs(argv: string[]): Options {
       }
       return v;
     };
+    // A switch takes no value: "--broadcast=false" must not turn broadcasting on.
+    const flag = (): true => {
+      if (arg.includes('=')) {
+        throw new UsageError(`${name} takes no value: write it on its own.`);
+      }
+      return true;
+    };
     switch (name) {
       case '--private-key':
       case '-p':
@@ -153,23 +160,27 @@ export function parseArgs(argv: string[]): Options {
         break;
       case '--check-balance':
       case '-c':
-        opts.checkBalance = true;
+        opts.checkBalance = flag();
         break;
       case '--broadcast':
       case '-b':
-        opts.broadcast = true;
+        opts.broadcast = flag();
         break;
       case '--yes':
       case '-y':
-        opts.yes = true;
+        opts.yes = flag();
         break;
       case '--help':
       case '-h':
-        opts.help = true;
+        opts.help = flag();
         break;
       default:
         if (REMOVED[name]) throw new UsageError(REMOVED[name]);
-        throw new UsageError(`Unknown option ${name}. Run with --help for the options.`);
+        // Echo only what looks like an option name: a stray argument may be a pasted key.
+        if (/^--?[A-Za-z][A-Za-z-]*$/.test(name)) {
+          throw new UsageError(`Unknown option ${name}. Run with --help for the options.`);
+        }
+        throw new UsageError(`Unexpected argument #${i + 1}. Options start with - or --; run with --help for the options.`);
     }
   }
   return opts;
