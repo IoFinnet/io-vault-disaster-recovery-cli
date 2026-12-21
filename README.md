@@ -248,9 +248,9 @@ protects the keys is the AES-GCM authentication of each `.dr` file's encrypted p
 (`dataB64`): a changed payload fails to decrypt and the recovery stops with an error, shown
 under the warning that names the file. The JSON envelope around the payload (vault and request
 ids, algorithm, format fields) is not authenticated, so a change there gives a hash mismatch
-without a decryption failure; the tool uses the vault id and threshold from the decrypted
-payload. A file that still decrypts (for example the same share encrypted again, or a changed
-envelope) recovers normally, and the warning tells you it is not the file that was backed up.
+without a decryption failure; the vault id and threshold are taken from the decrypted payload.
+A file that still decrypts (for example the same share encrypted again) is used, and the
+warning tells you it is not the file that was backed up.
 
 ### .dr file format and version compatibility
 
