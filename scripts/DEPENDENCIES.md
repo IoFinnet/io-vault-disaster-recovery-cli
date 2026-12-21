@@ -19,6 +19,7 @@ The SOL and XRP tools in this directory handle a raw private key, so their depen
 | `@noble/curves` | 1.8.1 | Byte and big-integer helpers used by the signing code (`bytesToNumberBE` and similar). Same author as `@noble/ed25519`. |
 | `readline-sync` | 1.4.10 | Interactive prompts, including the hidden key prompt. No dependencies. |
 | `ws` (override) | 8.23.0 | Transitive, via `@solana/web3.js`. Forced to the first release that fixes GHSA-37g9-w4hg-h9qr. |
+| `uuid` (override) | 11.1.1 | Transitive, via `jayson` and `rpc-websockets` (both from `@solana/web3.js`), which pin `uuid` 8.x. Forced to a release that fixes GHSA-w5hq-g745-h8pq (moderate). Those packages only call `v1` and `v4`, which `uuid` 11 still exports through its CommonJS build. |
 | `esbuild` (override) | 0.28.1 | Transitive, via `tsx`. Kept at a release without known advisories. |
 
 Development only: `typescript` 5.7.3 (type check), `tsx` 4.19.3 (runs the TypeScript directly, also used by `npm start`), `@types/node` 20.17.19, `@types/readline-sync` 1.4.8.
@@ -40,7 +41,7 @@ Development only: `typescript` 5.7.3, `tsx` 4.19.3, `@types/node` 22.10.2.
 
 ## Known advisories
 
-`npm audit --omit=dev` reports no high or critical issues. For `solana-tool` it reports GHSA-w5hq-g745-h8pq (moderate) in `uuid` 8.3.2, pulled in by `@solana/web3.js` 1.x through `jayson` and `rpc-websockets`. The flaw is in `uuid` v3, v5 and v6 when a caller passes an output buffer; those packages only call `v1` and `v4` without one. The fix needs `@solana/web3.js` 3.x, a different API, so it is accepted for now.
+`npm audit` reports no vulnerabilities for either tool.
 
 ## How updates are reviewed
 
