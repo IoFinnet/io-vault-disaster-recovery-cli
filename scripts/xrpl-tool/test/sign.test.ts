@@ -12,7 +12,6 @@ import * as ed from '@noble/ed25519';
 import { decode, encodeForSigning, hashes, verifySignature, type Client, type Transaction } from 'xrpl';
 import {
   buildOfflinePayment,
-  LAST_LEDGER_EXTENSION,
   prepareOnlinePayment,
   signTransaction,
   signWithScalar,
@@ -159,7 +158,7 @@ test('online mode: autofilled values are used and LastLedgerSequence is extended
   const stubClient: Pick<Client, 'autofill'> = {
     autofill: (async (tx: Transaction) => {
       calls.push(structuredClone(tx));
-      return { ...tx, Fee: FEE, Sequence: SEQUENCE, LastLedgerSequence: LAST_LEDGER_SEQUENCE - LAST_LEDGER_EXTENSION, Flags: 0 };
+      return { ...tx, Fee: FEE, Sequence: SEQUENCE, LastLedgerSequence: 90_000_020, Flags: 0 };
     }) as Client['autofill'],
   };
 
@@ -175,9 +174,32 @@ test('online mode: autofilled values are used and LastLedgerSequence is extended
     Destination: recipient.xrpAddress,
     Amount: AMOUNT_DROPS,
   }]);
-  assert.equal(tx.LastLedgerSequence, LAST_LEDGER_SEQUENCE);
+  // 90,000,020 from the node plus 3,600 ledgers, written out rather than taken from sign.ts.
+  assert.equal(tx.LastLedgerSequence, 90_003_620);
+  assert.equal(tx.Fee, FEE);
+  assert.equal(tx.Sequence, SEQUENCE);
+  assert.equal(tx.SigningPubKey, wallet.publicKey);
 
-  // With the same values the online path signs exactly the offline known answer.
+  const { txBlob } = await signTransaction(tx, sender.scalar);
+  assert.equal(decode(txBlob).LastLedgerSequence, 90_003_620);
+  assert.ok(verifySignature(txBlob, wallet.publicKey));
+});
+
+test('online mode: a LastLedgerSequence the user gave is not extended, and signs the offline known answer', async () => {
+  const wallet = senderWallet();
+  const stubClient: Pick<Client, 'autofill'> = {
+    // Like xrpl.js, autofill keeps a field that is already set.
+    autofill: (async (tx: Transaction) =>
+      ({ Fee: FEE, Sequence: SEQUENCE, LastLedgerSequence: 90_000_020, Flags: 0, ...tx })) as Client['autofill'],
+  };
+  const tx = await prepareOnlinePayment(stubClient, {
+    account: wallet.address,
+    destination: recipient.xrpAddress,
+    amount: AMOUNT_XRP,
+    signingPubKey: wallet.publicKey,
+    lastLedgerSequence: LAST_LEDGER_SEQUENCE,
+  });
+  assert.equal(tx.LastLedgerSequence, LAST_LEDGER_SEQUENCE);
   const { txBlob } = await signTransaction(tx, sender.scalar);
   assert.equal(txBlob, EXPECTED_TX_BLOB);
 });

@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Client, Transaction } from 'xrpl';
 import { type Deps, type Io, run, type XrplNode } from '../cli.js';
-import { LAST_LEDGER_EXTENSION } from '../sign.js';
 
 interface VectorKey { name: string; scalar: string; publicKey: string; xrpAddress: string; solanaAddress: string }
 const vector: { keys: VectorKey[] } = JSON.parse(
@@ -63,7 +62,7 @@ function harness(opts: { interactive?: boolean; confirm?: boolean; answers?: str
       return {
         Fee: '12',
         Sequence: 7,
-        LastLedgerSequence: 1007 - LAST_LEDGER_EXTENSION,
+        LastLedgerSequence: 90_000_020,
         Flags: 0,
         ...tx,
       };
@@ -88,10 +87,12 @@ function harness(opts: { interactive?: boolean; confirm?: boolean; answers?: str
 
 const payment = ['-k', sender.publicKey, '-F', keyFile, '-d', recipient.xrpAddress, '-m', '12.5'];
 const offline = ['-s', '7', '-l', '1007'];
+// With LastLedgerSequence given, the stub node fills in Fee 12 and Sequence 7: the known answer.
+const knownAnswerOnline = [...payment, '-l', '1007'];
 
 test('default is sign only: the signed blob and hash are printed and nothing is submitted', async () => {
   const h = harness();
-  const code = await run([...payment, '--rpc-url', RPC], h.deps);
+  const code = await run([...knownAnswerOnline, '--rpc-url', RPC], h.deps);
   assert.equal(code, 0, h.err.join('\n'));
   assert.deepEqual(h.calls, ['autofill', 'disconnect']);
   assert.equal(h.submitted.length, 0);
@@ -120,9 +121,17 @@ test('--broadcast asks for confirmation, and submits nothing when declined', asy
   assert.equal(h.submitted.length, 0);
 });
 
+test('the autofilled LastLedgerSequence is extended by 3,600 ledgers', async () => {
+  const h = harness();
+  assert.equal(await run([...payment, '--rpc-url', RPC], h.deps), 0, h.err.join('\n'));
+  // 90,000,020 from the stub node plus 3,600, written out rather than taken from sign.ts.
+  assert.match(h.text(), /LastLedgerSequence: 90003620\b/);
+  assert.ok(!h.out.includes(EXPECTED_TX_BLOB));
+});
+
 test('--broadcast submits the signed blob once after confirmation', async () => {
   const h = harness({ interactive: true, confirm: true });
-  assert.equal(await run([...payment, '--rpc-url', RPC, '--broadcast'], h.deps), 0, h.err.join('\n'));
+  assert.equal(await run([...knownAnswerOnline, '--rpc-url', RPC, '--broadcast'], h.deps), 0, h.err.join('\n'));
   assert.deepEqual(h.submitted, [EXPECTED_TX_BLOB]);
   assert.equal(h.connected.length, 1);
   assert.equal(h.connected[0].hostname, 'your-node.example');
