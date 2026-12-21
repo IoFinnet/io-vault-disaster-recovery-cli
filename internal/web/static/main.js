@@ -504,9 +504,15 @@ document.addEventListener('DOMContentLoaded', () => {
         })
         .then(response => {
             if (!response.ok) {
-                return response.text().then(text => {
-                    throw new Error(text);
-                });
+                // A preview that finds no files comes as JSON with what the bundles' manifests
+                // say about them (a share the signer left out as file-too-large).
+                const isJSON = (response.headers.get('Content-Type') || '').startsWith('application/json');
+                return (isJSON ? response.json() : response.text().then(text => ({ error: text })))
+                    .then(body => {
+                        const error = new Error(body.error);
+                        error.warnings = body.warnings;
+                        throw error;
+                    });
             }
             return response.json();
         })
@@ -600,7 +606,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div class="error-icon">⚠</div>
                     <div class="error-message">${escapeHTML(error.message)}</div>
                 </div>
+                <ul class="warning-list" style="display: none;"></ul>
             `;
+            const warningList = signerMnemonics.querySelector('.warning-list');
+            displayWarnings(warningList, warningList, error.warnings, 'block');
         });
     }
 

@@ -197,6 +197,33 @@ func TestListZipFiles_VSBundle(t *testing.T) {
 	requireNoRequestFiles(t, srv)
 }
 
+// A bundle whose only share the signer left out as file-too-large has no .dr file to list, so the
+// page has no signer to select and never reaches the recovery that would report it. The preview's
+// error comes back as JSON with the manifest's warning, naming the file and the reason.
+func TestListZipFiles_VSBundleWithOnlyAnAbsentShareIsReported(t *testing.T) {
+	scenario := vsbundletest.NewScenario(t, 4)
+	m := scenario.Manifests[0]
+	absent := m.Vaults[0].Files[1]
+	absent.NotInArchive = true
+	absent.Problems = []string{"file-too-large"}
+	m.Vaults[0].Files = []vsbundletest.File{absent}
+	zipPath := vsbundletest.WriteZip(t, filepath.Join(t.TempDir(), "backup-signer1.zip"), m.JSON(t), m.Vaults)
+	srv := newTestServer(t)
+
+	rec := postForm(t, srv, "/api/list-zip-files", []formFile{{field: "zipFile", path: zipPath}}, nil)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	var body ErrorWithWarnings
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Contains(t, body.Error, "No JSON or .dr files found")
+	require.Len(t, body.Warnings, 1, "%v", body.Warnings)
+	w := body.Warnings[0]
+	require.True(t, strings.HasPrefix(w, "[bundle.file-problem] backup-signer1.zip: "), w)
+	require.Contains(t, w, absent.Path)
+	require.Contains(t, w, "file-too-large (it was over the signer's size limit and left out of the bundle)")
+	requireNoRequestFiles(t, srv)
+}
+
 // A bundle file replaced by one that does not decrypt stops the vault listing, the page's first
 // step. The error comes back as JSON with the warning that names the file, so the page can show
 // why.
@@ -211,7 +238,7 @@ func TestListVaults_UndecryptableBundleFileIsReported(t *testing.T) {
 	rec := postForm(t, srv, "/api/list-vaults", bundleForm(t, scenario), nil)
 	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	require.Equal(t, "application/json", rec.Header().Get("Content-Type"))
-	var body ListVaultsError
+	var body ErrorWithWarnings
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Contains(t, body.Error, "wrong private key or corrupted file")
 	require.True(t, slices.ContainsFunc(body.Warnings, func(w string) bool {

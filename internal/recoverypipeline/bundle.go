@@ -294,6 +294,31 @@ func warnDeclaredAbsent(manifest *bundleManifest, extractedByKey map[string]stri
 	return warnings
 }
 
+// BundleManifestWarnings reports what a bundle's manifest says about the bundle without
+// extracting it, for a frontend that lists the bundle's files before recovery: a manifest that
+// cannot be used, the signer's integrity findings, and declared files that are not in the
+// archive (with the problem the signer recorded, such as file-too-large). present holds the
+// archive's .dr entries as ziputils.BundleDREntries lists them. Only the manifest is
+// decompressed, under the same size cap as the recovery.
+func BundleManifestWarnings(zipPath string, present []string) ([]Warning, error) {
+	sourceID := filepath.Base(zipPath)
+
+	reader, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return nil, fmt.Errorf("unable to open bundle `%s`: %s", sourceID, fileutils.StripPathFromError(err))
+	}
+	defer reader.Close()
+
+	manifest, warnings := readBundleManifest(&reader.Reader, sourceID)
+	warnings = append(warnings, integrityWarnings(manifest, sourceID)...)
+
+	presentByKey := make(map[string]string, len(present))
+	for _, name := range present {
+		presentByKey[strings.ToLower(path.Clean(name))] = name
+	}
+	return append(warnings, warnDeclaredAbsent(manifest, presentByKey, sourceID)...), nil
+}
+
 func entryIgnored(sourceID, vaultID, message string) Warning {
 	return Warning{Code: WarningBundleEntryIgnored, SourceID: sourceID, VaultID: vaultID, Message: message}
 }

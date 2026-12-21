@@ -25,6 +25,7 @@ import (
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/bittensor"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/hd"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/solana"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/wif"
@@ -288,7 +289,7 @@ func (s *Server) handleListVaults(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Sent as JSON with the warnings found while reading the inputs: a bundle file that does not
 		// match its manifest and then fails to decrypt stops the listing, and the warning names it.
-		writeListVaultsError(w, fmt.Sprintf("Failed to retrieve vault information: %v", err), warnings)
+		writeErrorWithWarnings(w, http.StatusInternalServerError, fmt.Sprintf("Failed to retrieve vault information: %v", err), warnings)
 		return
 	}
 
@@ -303,19 +304,19 @@ func (s *Server) handleListVaults(w http.ResponseWriter, r *http.Request) {
 	w.Write(response)
 }
 
-// ListVaultsError is the JSON body of a failed vault listing.
-type ListVaultsError struct {
+// ErrorWithWarnings is the JSON body of a failed vault listing or ZIP preview.
+type ErrorWithWarnings struct {
 	Error    string   `json:"error"`
 	Warnings []string `json:"warnings,omitempty"`
 }
 
-// writeListVaultsError answers a failed vault listing with its error and the warnings that may
+// writeErrorWithWarnings answers a failed request with its error and the warnings that may
 // explain it. The page sets both as text.
-func writeListVaultsError(w http.ResponseWriter, message string, warnings []string) {
+func writeErrorWithWarnings(w http.ResponseWriter, status int, message string, warnings []string) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusInternalServerError)
-	if err := json.NewEncoder(w).Encode(ListVaultsError{Error: message, Warnings: warnings}); err != nil {
-		log.Printf("failed to encode the vault listing error: %v", err)
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(ErrorWithWarnings{Error: message, Warnings: warnings}); err != nil {
+		log.Printf("failed to encode the error response: %v", err)
 	}
 }
 
@@ -892,6 +893,8 @@ func (s *Server) handleListZipFiles(w http.ResponseWriter, r *http.Request) {
 	// Names to show: the base names of the files extracted from legacy ZIPs, and the .dr paths
 	// inside each bundle (they name the signer, so two bundles' files stay apart).
 	fileNames := []string{}
+	// What the manifests of bundles with no .dr files say about them, sent if nothing is listed.
+	var bundleWarnings []string
 
 	// Extracted dirs from this request; cleaned up on every return path below,
 	// with a copy also kept on the server as a Stop() fallback.
@@ -942,6 +945,16 @@ func (s *Server) handleListZipFiles(w http.ResponseWriter, r *http.Request) {
 		// directory, as the recovery reads it intact.
 		if ziputils.IsBundleZip(filePath) {
 			entries, err := ziputils.BundleDREntries(filePath)
+			if err == nil && len(entries) == 0 {
+				// A bundle with no .dr files gives the page no signer to select, so the recovery
+				// that would report it never runs: read its manifest now, which may say why (a
+				// share the signer left out as file-too-large, or a manifest that cannot be used).
+				warnings, warnErr := recoverypipeline.BundleManifestWarnings(filePath, entries)
+				if warnErr != nil {
+					log.Printf("failed to read the manifest of %s: %v", fileHeader.Filename, warnErr)
+				}
+				bundleWarnings = append(bundleWarnings, warningLines(warnings)...)
+			}
 			onZipFileProcessingFinished(&file, outFile, &filePath)
 			if err != nil {
 				http.Error(w, fmt.Sprintf("Failed to process ZIP file %s: %v", fileHeader.Filename, err), http.StatusBadRequest)
@@ -973,7 +986,7 @@ func (s *Server) handleListZipFiles(w http.ResponseWriter, r *http.Request) {
 
 	// Check if any JSON files were found across all ZIPs
 	if len(fileNames) == 0 {
-		http.Error(w, "No JSON or .dr files found in any of the ZIP archives", http.StatusBadRequest)
+		writeErrorWithWarnings(w, http.StatusBadRequest, "No JSON or .dr files found in any of the ZIP archives", bundleWarnings)
 		return
 	}
 
