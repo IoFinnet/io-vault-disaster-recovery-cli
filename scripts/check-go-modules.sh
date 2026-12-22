@@ -3,10 +3,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Full license text available in LICENSE file in repository root.
 #
-# Checks that docs/dependencies-go.md matches go.mod:
+# Checks the Go module setup of the repository against docs/dependencies-go.md:
+#   0. no go.work, go.work.sum or vendor directory, which would make the go command build
+#      from something other than go.mod, go.sum and the checksum database;
 #   1. every module in go.mod (require and replace targets) has a row in the module tables,
 #      and every row names a module that is still in go.mod;
-#   2. the tss-lib pin recorded there matches go.mod and go.sum, and the pinned version,
+#   2. the "Linked" column of each row matches what go version -m reports for a linux/amd64
+#      and a windows/amd64 build: "yes" is in the Linux binary, "Windows" only in the Windows
+#      one, "no" in neither;
+#   3. the tss-lib pin recorded there matches go.mod and go.sum, and the pinned version,
 #      downloaded straight from its git repository, is the recorded commit with the recorded
 #      hash.
 # Run from the repository root. Needs go, jq and git. Used by .github/workflows/go-modules.yml.
@@ -25,6 +30,19 @@ fail() {
 
 [[ -f $doc ]] || { echo "::error::$doc not found (run from the repository root)"; exit 1; }
 
+# 0. Workspace and vendor files. A go.work file (here or in a parent directory) can replace any
+# module with a local copy, and a vendor directory is built from instead of the module cache.
+# Neither is checked against go.sum. Look both at what git tracks and at the working tree, so
+# an ignored file is caught too.
+for f in go.work go.work.sum vendor; do
+	if [[ -n $(git ls-files -- "$f") || -e $f ]]; then
+		fail "$f must not exist in this repository: the build must come from go.mod and go.sum alone"
+	fi
+done
+if [[ $(GOWORK= go env GOWORK) != "" ]]; then
+	fail "the go command finds a workspace file at $(GOWORK= go env GOWORK). Remove it, or build with GOWORK=off."
+fi
+
 # 1. Module rows. A row starts with "| `module` |".
 gomod_modules=$(go mod edit -json | jq -r '(.Require // [])[].Path, (.Replace // [])[].New.Path' | sort -u)
 doc_modules=$(grep -oE '^\| `[^`]+` \|' "$doc" | sed -E 's/^\| `([^`]+)` \|$/\1/' | sort -u)
@@ -39,7 +57,36 @@ while IFS= read -r m; do
 	grep -qxF -- "$m" <<<"$gomod_modules" || fail "$doc has a row for $m, which is no longer in go.mod. Remove the row."
 done <<<"$doc_modules"
 
-# 2. tss-lib pin. Rows of the pin table look like "| Commit | `<value>` |".
+# 2. The "Linked" column. go version -m lists the modules compiled into a binary as "dep" lines,
+# followed by a "=>" line when the module is replaced; both paths count as linked.
+bin=$(mktemp -d)
+linked() {
+	CGO_ENABLED=0 GOOS=$1 GOARCH=amd64 GOWORK=off go build -mod=readonly -trimpath -o "$bin/$1" . &&
+		go version -m "$bin/$1" | awk '$1 == "dep" || $1 == "=>" { print $2 }' | sort -u
+}
+linux_deps=$(linked linux) || { rm -rf "$bin"; fail "could not build for linux/amd64"; exit "$status"; }
+windows_deps=$(linked windows) || { rm -rf "$bin"; fail "could not build for windows/amd64"; exit "$status"; }
+rm -rf "$bin"
+
+while IFS='|' read -r m col; do
+	[[ -n $m ]] || continue
+	in_linux=no in_windows=no
+	grep -qxF -- "$m" <<<"$linux_deps" && in_linux=yes
+	grep -qxF -- "$m" <<<"$windows_deps" && in_windows=yes
+	case "$col" in
+	yes) [[ $in_linux == yes ]] || fail "$doc says $m is linked, but it is not in a linux/amd64 build" ;;
+	Windows) [[ $in_windows == yes && $in_linux == no ]] || fail "$doc says $m is linked on Windows only, but linux/amd64: $in_linux, windows/amd64: $in_windows" ;;
+	no) [[ $in_linux == no && $in_windows == no ]] || fail "$doc says $m is not linked, but linux/amd64: $in_linux, windows/amd64: $in_windows" ;;
+	*) fail "$doc: the Linked column for $m is '$col', expected yes, no or Windows" ;;
+	esac
+done < <(sed -nE 's/^\| `([^`]+)` \| ([^|]+) \|.*$/\1|\2/p' "$doc" | sed -E 's/ +$//')
+
+while IFS= read -r m; do
+	[[ -n $m ]] || continue
+	grep -qxF -- "$m" <<<"$doc_modules" || fail "$m is compiled into the linux/amd64 binary but has no row in $doc"
+done <<<"$linux_deps"
+
+# 3. tss-lib pin. Rows of the pin table look like "| Commit | `<value>` |".
 pin_field() {
 	sed -nE "s/^\| $1 \| \`([^\`]+)\` \|$/\1/p" "$doc" | head -n 1
 }
@@ -52,8 +99,13 @@ if [[ -z $want_module || -z $want_version || -z $want_commit || -z $want_sum ]];
 	exit "$status"
 fi
 
+have_module="" have_version=""
 read -r have_module have_version < <(go mod edit -json |
-	jq -r --arg p "$tss_require" '(.Replace // [])[] | select(.Old.Path == $p) | "\(.New.Path) \(.New.Version // "")"')
+	jq -r --arg p "$tss_require" '(.Replace // [])[] | select(.Old.Path == $p) | "\(.New.Path) \(.New.Version // "")"') || true
+if [[ -z $have_module ]]; then
+	fail "go.mod has no replace for $tss_require. The pin in $doc expects one; update both together."
+	exit "$status"
+fi
 if [[ "$have_module $have_version" != "$want_module $want_version" ]]; then
 	fail "go.mod replaces $tss_require with '$have_module $have_version', $doc records '$want_module $want_version'. Update the pin table."
 fi

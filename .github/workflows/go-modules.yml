@@ -1,11 +1,15 @@
-# Checks the Go modules compiled into the recovery tool: the checksum database is on for every
-# module, the downloaded modules match go.sum, go.mod and go.sum are tidy, the code builds
+# Checks the Go modules compiled into the recovery tool: there is no go.work or vendor
+# directory, the checksum database is on for every module, go.sum matches what sum.golang.org
+# records, the downloaded modules match go.sum, go.mod and go.sum are tidy, the code builds
 # without changing them, every module has a documented reason (docs/dependencies-go.md), the
 # tss-lib pin is the recorded commit, and govulncheck finds nothing the tool can reach.
 #
-# It runs on every pull request, not only on those that touch go.mod or go.sum, so it can be a
-# required status check: a required check with a path filter never reports on other pull
-# requests and blocks them.
+# It runs on every pull request, whatever its base branch, and not only on those that touch
+# go.mod or go.sum, so it can be a required status check: a required check with a path filter
+# never reports on other pull requests and blocks them.
+#
+# It also runs once a week, so a new advisory fails the check without waiting for a pull
+# request, and warns when the tss-lib repository has moved past the pinned commit.
 name: Go modules
 on:
   push:
@@ -13,8 +17,9 @@ on:
       - master
       - release/*
   pull_request:
-    branches:
-      - master
+  schedule:
+    - cron: "17 6 * * 1" # Mondays 06:17 UTC
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,11 +28,17 @@ jobs:
   go-modules:
     name: Verify Go modules
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     env:
-      # Fail instead of editing go.mod or go.sum.
+      # Fail instead of editing go.mod or go.sum, and never build from a vendor directory.
       GOFLAGS: -mod=readonly
+      # Ignore any go.work file: the build comes from go.mod and go.sum alone.
+      GOWORK: "off"
+      # Download from the public module proxy only. With no "direct" fallback a module the
+      # proxy does not serve fails the job instead of being fetched from its origin.
+      # scripts/check-go-modules.sh sets GOPROXY=direct for its own tss-lib download.
+      GOPROXY: https://proxy.golang.org
       # Every module is public and checked against sum.golang.org. Do not list modules here:
       # the step below fails if any of these is set.
       GOPRIVATE: ""
@@ -67,11 +78,39 @@ jobs:
             echo "::error::GOFLAGS is '$(go env GOFLAGS)', expected -mod=readonly."
             exit 1
           fi
+          if [ "$(go env GOPROXY)" != "https://proxy.golang.org" ]; then
+            echo "::error::GOPROXY is '$(go env GOPROXY)', expected https://proxy.golang.org."
+            exit 1
+          fi
+
+      # Also checks that there is no go.work, go.work.sum or vendor directory, before anything
+      # is built.
+      - name: Every module is documented and tss-lib is the recorded commit
+        run: scripts/check-go-modules.sh
 
       - name: Download and verify modules
         run: |
           go mod download
           go mod verify
+
+      # The go command only asks sum.golang.org about a module version when go.sum has no line
+      # for it, so a hash committed to go.sum is otherwise trusted as it is. Rebuild go.sum
+      # from nothing in a copy of the module, with every line looked up in the checksum
+      # database, and require the same file. go mod tidy writes exactly the lines go.sum keeps;
+      # go mod download all would also add every other module in the build list.
+      # The tss-lib replacement (github.com/IoFinnet/threshlib/v3 at a pseudo-version) is a
+      # public module served by the proxy, so the checksum database has it like any other.
+      - name: go.sum matches the checksum database
+        run: |
+          work="$(mktemp -d)"
+          git archive HEAD | tar -x -C "$work"
+          rm "$work/go.sum"
+          (cd "$work" && GOMODCACHE="$work/.modcache" go mod tidy)
+          if ! diff -u go.sum "$work/go.sum"; then
+            echo "::error::go.sum differs from the hashes in sum.golang.org (diff above)."
+            exit 1
+          fi
+          chmod -R u+w "$work" && rm -rf "$work"
 
       - name: go.mod and go.sum are tidy
         run: go mod tidy -diff
@@ -81,11 +120,31 @@ jobs:
           go build ./...
           go vet ./...
 
-      - name: Every module is documented and tss-lib is the recorded commit
-        run: scripts/check-go-modules.sh
-
-      # govulncheck exits non-zero when the tool can reach a known vulnerability.
+      # govulncheck exits non-zero when the tool can reach a known vulnerability. Some code
+      # is only compiled for one operating system, so each release platform is checked.
       - name: Install govulncheck
         run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
       - name: Run govulncheck
-        run: govulncheck ./...
+        run: |
+          status=0
+          for goos in linux windows darwin; do
+            echo "::group::govulncheck GOOS=$goos"
+            GOOS="$goos" govulncheck ./... || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
+
+      # tss-lib is pinned by commit and updated by hand (docs/dependencies-go.md). On the weekly
+      # run, point out when its repository has moved on, without failing the check.
+      - name: tss-lib upstream has new commits
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          pinned="$(go mod edit -json | jq -r '.Replace[] | select(.Old.Path == "github.com/iofinnet/tss-lib/v3") | .New.Version')"
+          head="$(git ls-remote https://github.com/IoFinnet/threshlib HEAD | cut -f1)"
+          if [ -z "$head" ]; then
+            echo "::warning::Could not read the HEAD commit of github.com/IoFinnet/threshlib."
+          elif [ "${pinned##*-}" != "${head:0:12}" ]; then
+            echo "::warning::tss-lib is pinned to $pinned, the threshlib default branch is at $head. Review the new commits and update the pin by hand."
+          else
+            echo "tss-lib pin $pinned is the threshlib default branch HEAD."
+          fi
