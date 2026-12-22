@@ -42,6 +42,14 @@ FIELDS = {
     "solanaAddress": re.compile(r"Solana Address: (\S+)"),
 }
 WARNING = re.compile(r"\[([a-z]+\.[a-z-]+)\]")
+# Lines the CLI prints only after a successful recovery (main.go). A failed run must print none
+# of them, whatever the key, as kat_test.go's requireNoKeys checks for the Go runner.
+KEY_LABELS = (
+    "Recovered ECDSA private key",
+    "Recovered testnet WIF",
+    "Recovered mainnet WIF",
+    "Recovered EdDSA private key",
+)
 
 
 def expected_fields(vault: dict) -> dict:
@@ -192,6 +200,9 @@ def run_case(binary: Path, case: dict, expected: dict, use_pty: bool) -> list:
                 if secret in everything:
                     problems.append("a key was printed by a failed recovery")
                     break
+            for label in KEY_LABELS:
+                if label in everything:
+                    problems.append(f"a failed recovery printed {label!r}")
             return problems
 
         if code != 0:
