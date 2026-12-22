@@ -9,10 +9,12 @@ import (
 	"compress/flate"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"io"
 	"regexp"
 	"strings"
+
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 )
 
 // AES-256-GCM fixed field sizes shared by every era of our encrypted vault exports.
@@ -71,9 +73,14 @@ const deflateCommonJSONDict = `null` +
 	`LocalSecrets` + `LocalPreParams`
 
 // InflateSaveDataJSON decompresses TSS save data in JSON format using the DEFLATE algorithm using a custom dictionary.
+// The output is capped at limits.MaxInflatedShareBytes, so a crafted share cannot inflate
+// without bound.
 func InflateSaveDataJSON(compressed []byte) ([]byte, error) {
 	reader := flate.NewReaderDict(bytes.NewReader(compressed), []byte(deflateCommonJSONDict))
-	decompressed, err := io.ReadAll(reader)
+	decompressed, err := limits.ReadAll(reader, limits.MaxInflatedShareBytes, "a decompressed share")
+	if errors.Is(err, limits.ErrExceeded) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to read from flate reader: %v", err)
 	}

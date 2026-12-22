@@ -12,6 +12,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ziputils"
 )
@@ -152,6 +153,10 @@ func discoverArtifacts(files []ui.VaultsDataFile, presentation ErrorPresentation
 		return firstErr
 	}
 
+	if err := checkTotalInputSize(files); err != nil {
+		return nil, nil, warnings, cleanup, err
+	}
+
 	for _, file := range files {
 		if ziputils.IsBundleZip(file.File) {
 			tempDir, err := os.MkdirTemp("", "vault-recovery-bundle-")
@@ -185,6 +190,22 @@ func discoverArtifacts(files []ui.VaultsDataFile, presentation ErrorPresentation
 	deduped, dedupWarnings := dedupArtifacts(artifacts, presentation)
 	warnings = append(warnings, dedupWarnings...)
 	return deduped, bundles, warnings, cleanup, nil
+}
+
+// checkTotalInputSize refuses inputs whose summed on-disk size is over
+// limits.MaxTotalInputBytes, before any of them is read. A file that cannot be stat'ed is
+// left for the decode step to report.
+func checkTotalInputSize(files []ui.VaultsDataFile) error {
+	var total int64
+	for _, file := range files {
+		if info, err := os.Stat(file.File); err == nil && info.Mode().IsRegular() {
+			total += info.Size()
+		}
+	}
+	if total > limits.MaxTotalInputBytes {
+		return fmt.Errorf("⚠ %w", limits.Exceeded("the total size of the input files", limits.MaxTotalInputBytes, ""))
+	}
+	return nil
 }
 
 // dedupArtifacts keeps the first artifact for each content hash (input order).

@@ -8,6 +8,7 @@ import (
 	"archive/zip"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ziputils"
 )
 
@@ -24,11 +26,9 @@ const (
 	miB = int64(1024 * 1024)
 	giB = 1024 * miB
 
-	entryCapFloorBytes    = 64 * miB
-	entryCapFallbackBytes = 1 * giB
-	bundleCapFloorBytes   = 1 * giB
-	// Encrypted payloads barely compress; 1000:1 is far beyond honest data.
-	maxCompressionRatio = int64(1000)
+	// Every kept bundle entry is a .dr file, so no entry may extract past the .dr size cap.
+	entryCapFloorBytes  = int64(limits.MaxDRFileBytes)
+	bundleCapFloorBytes = 1 * giB
 )
 
 type declaredFile struct {
@@ -60,8 +60,11 @@ func expandBundle(zipPath, tempDir string, presentation ErrorPresentation) (
 
 	sourceID := filepath.Base(zipPath)
 
-	reader, err := zip.OpenReader(zipPath)
+	reader, err := ziputils.OpenZip(zipPath)
 	if err != nil {
+		if errors.Is(err, limits.ErrExceeded) {
+			return nil, nil, nil, fmt.Errorf("⚠ bundle `%s`: %w", presentation.path(zipPath), err)
+		}
 		return nil, nil, nil, fmt.Errorf("⚠ unable to open bundle `%s`: %s",
 			presentation.path(zipPath), presentation.err(err))
 	}
@@ -125,6 +128,10 @@ func processBundleEntry(f *zip.File, st *expandState) (art *Artifact, warnings [
 		return nil, []Warning{entryIgnored(st.sourceID, "",
 			fmt.Sprintf("ignoring %q, which collides with earlier entry %q", f.Name, first))}, false
 	}
+	if ziputils.IsNestedArchive(name) {
+		return nil, []Warning{entryIgnored(st.sourceID, "",
+			fmt.Sprintf("ignoring nested archive %q: archives inside a bundle are not read", f.Name))}, false
+	}
 	if !strings.EqualFold(path.Ext(name), ".dr") {
 		return nil, []Warning{entryIgnored(st.sourceID, "",
 			fmt.Sprintf("ignoring unsupported entry %q", f.Name))}, false
@@ -139,12 +146,16 @@ func processBundleEntry(f *zip.File, st *expandState) (art *Artifact, warnings [
 
 	df, isDeclared := st.declared[key]
 
-	// Declared: twice claimed size, floored at 64 MiB (even when claimed size is 0).
-	// Undeclared: 1 GiB fallback. Never read past the remaining bundle budget.
-	entryCap := entryCapFallbackBytes
-	if isDeclared {
-		entryCap = max(2*df.Bytes, entryCapFloorBytes)
+	// An entry may extract to the .dr size cap, and no further than the compression-ratio
+	// allowance of its compressed size. Checked from the archive directory first, so an entry
+	// that claims more is skipped without decompressing anything.
+	entryCap := min(entryCapFloorBytes, limits.EntryReadLimit(f.CompressedSize64))
+	if f.UncompressedSize64 > uint64(entryCap) {
+		return nil, []Warning{entryIgnored(st.sourceID, df.vaultID,
+			fmt.Sprintf("ignoring %q: it claims %d bytes, over its %s extraction limit (%s per .dr file, %d to 1 compression)",
+				f.Name, f.UncompressedSize64, limits.FormatBytes(entryCap), limits.FormatBytes(limits.MaxDRFileBytes), limits.MaxCompressionRatio))}, false
 	}
+	// Never read past the remaining bundle budget.
 	limit := min(entryCap, remaining)
 
 	// Extract under LimitReader. Charge what was decompressed even on failure, so an
@@ -209,12 +220,12 @@ func computeBundleCap(manifest *bundleManifest, declaredTotal int64, reader *zip
 	}
 
 	// max() also absorbs a negative 2×claimed, which an overflowing claimed size produces.
-	budget := max(2*claimed, bundleCapFloorBytes)
+	budget := min(max(2*claimed, bundleCapFloorBytes), limits.MaxZipUncompressedBytes)
 	st, statErr := os.Stat(zipPath)
 	if statErr != nil {
 		return budget
 	}
-	return min(budget, max(maxCompressionRatio*st.Size(), bundleCapFloorBytes))
+	return min(budget, max(limits.MaxCompressionRatio*st.Size(), bundleCapFloorBytes), limits.MaxZipUncompressedBytes)
 }
 
 // reconcileKept emits mismatch/problem/undeclared warnings but never drops the
@@ -303,7 +314,7 @@ func warnDeclaredAbsent(manifest *bundleManifest, extractedByKey map[string]stri
 func BundleManifestWarnings(zipPath string, present []string) ([]Warning, error) {
 	sourceID := filepath.Base(zipPath)
 
-	reader, err := zip.OpenReader(zipPath)
+	reader, err := ziputils.OpenZip(zipPath)
 	if err != nil {
 		return nil, fmt.Errorf("unable to open bundle `%s`: %s", sourceID, fileutils.StripPathFromError(err))
 	}
@@ -345,12 +356,12 @@ func readBundleManifest(reader *zip.Reader, sourceID string) (*bundleManifest, [
 			return nil, ignored("unreadable")
 		}
 
-		raw, err := io.ReadAll(io.LimitReader(rc, maxManifestBytes+1))
+		raw, err := io.ReadAll(io.LimitReader(rc, limits.MaxManifestBytes+1))
 		rc.Close()
 		if err != nil {
 			return nil, ignored("unreadable")
 		}
-		if int64(len(raw)) > maxManifestBytes {
+		if int64(len(raw)) > limits.MaxManifestBytes {
 			return nil, ignored("larger than the manifest size cap")
 		}
 

@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"log"
 	"math/big"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/data"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/dr"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 	"github.com/iofinnet/tss-lib/v3/tss"
 	ecdsa_keygen "github.com/iofinnet/tss-lib/v3/tss/ecdsa/keygen"
@@ -303,6 +303,9 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 				// prior file already validated — a conflicting threshold must be a hard error
 				// regardless of file processing order.
 				var legacyVault ClearVault
+				if welp = limits.CheckJSONDepth(plainload, "decrypted vault "+vID); welp != nil {
+					return
+				}
 				if err = json.Unmarshal(plainload, &legacyVault); err != nil {
 					welp = errors2.Wrapf(err, "invalid saveData format - is this an old backup file? (code: 3)")
 					return
@@ -604,11 +607,18 @@ func isDRArtifact(a Artifact) bool {
 // readSavedData reads and decodes one mnemonic-encrypted JSON backup (legacy flat-nonce or
 // mobile v4/v5). Nothing is decrypted yet.
 func readSavedData(artifact Artifact, presentation ErrorPresentation) (*SavedData, error) {
-	content, err := os.ReadFile(artifact.Path)
+	what := fmt.Sprintf("backup file `%s`", artifact.label(presentation))
+	content, err := limits.ReadFile(artifact.Path, limits.MaxJSONBackupBytes, what)
+	if errors.Is(err, limits.ErrExceeded) {
+		return nil, fmt.Errorf("⚠ %w", err)
+	}
 	if err != nil {
 		redactedPath, redactedErr := presentation.path(artifact.Path), presentation.err(err)
 		log.Printf("⚠ failed to read file(%s): %s", redactedPath, redactedErr)
 		return nil, fmt.Errorf("⚠ failed to read file (%s): %s", redactedPath, redactedErr)
+	}
+	if err := limits.CheckJSONDepth(content, what); err != nil {
+		return nil, fmt.Errorf("⚠ %w", err)
 	}
 	saveData := new(SavedData)
 	if err := json.Unmarshal(content, saveData); err != nil {
@@ -681,7 +691,10 @@ func processDRFile(artifact Artifact, privateKeysPEM [][]byte, vaultID string, j
 		return nil, fmt.Errorf("⚠ %s %w", source, ErrPrivateKeyRequired)
 	}
 
-	raw, err := os.ReadFile(path)
+	raw, err := limits.ReadFile(path, limits.MaxDRFileBytes, fmt.Sprintf(".dr file `%s`", source))
+	if errors.Is(err, limits.ErrExceeded) {
+		return nil, fmt.Errorf("⚠ %w", err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("⚠ failed to read file(%s): %s", source, presentation.err(err))
 	}
@@ -826,6 +839,9 @@ func inflateSharesForCurve[T SaveData](shares []string, justListingVaults bool) 
 			if err != nil {
 				return nil, err
 			}
+			if err := limits.CheckJSONDepth(inflated, "share"); err != nil {
+				return nil, err
+			}
 			// shareID integrity check
 			abridgedData := new(struct {
 				ShareID *big.Int `json:"shareID"`
@@ -847,6 +863,9 @@ func inflateSharesForCurve[T SaveData](shares []string, justListingVaults bool) 
 			}
 		}
 		// proceed with regular json unmarshal
+		if err := limits.CheckJSONDepth([]byte(strShare), "share"); err != nil {
+			return nil, err
+		}
 		shareData := new(T)
 		if err := json.Unmarshal([]byte(strShare), shareData); err != nil {
 			err2 := errors2.Wrapf(err, "invalid data format - is this an old backup file? (code: 4)")

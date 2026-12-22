@@ -11,6 +11,8 @@ import (
 	"encoding/asn1"
 	"encoding/pem"
 	"fmt"
+
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 )
 
 // kemCapsuleSize is the fixed size in bytes of an ML-KEM-768 ciphertext capsule (NIST standard).
@@ -58,6 +60,9 @@ func parseMLKEM768PrivateKeyPKCS8(der []byte) ([]byte, error) {
 // DecryptFile decrypts a Virtual Signer ".dr" file's raw bytes using the ML-KEM-768 private key PEM.
 // Wire format: [1088-byte ML-KEM ciphertext][AES-256-GCM nonce(12) + ciphertext + tag].
 func DecryptFile(pemBytes, raw []byte) ([]byte, error) {
+	if len(pemBytes) > limits.MaxPEMBytes {
+		return nil, limits.Exceeded("the private key PEM", limits.MaxPEMBytes, "")
+	}
 	block, _ := pem.Decode(pemBytes)
 	if block == nil {
 		return nil, fmt.Errorf("failed to parse private key PEM")

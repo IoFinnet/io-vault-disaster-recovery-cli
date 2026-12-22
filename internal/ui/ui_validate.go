@@ -6,12 +6,14 @@ package ui
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/config"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ziputils"
 	errors2 "github.com/pkg/errors"
 )
@@ -234,14 +236,18 @@ func ValidateFiles(appConfig *config.AppConfig) error {
 			continue
 		}
 
-		content, err := os.ReadFile(file)
+		content, err := limits.ReadFile(file, limits.MaxJSONBackupBytes, fmt.Sprintf("backup file `%s`", file))
 		if err != nil {
 			cleanupZipExtractedDirs(zipExtractedDirs)
 			return errors2.Errorf("unable to read file `%s`: %s", file, err)
 		}
-		if len(content) == 0 || content[0] != '{' {
+		if len(content) == 0 {
 			cleanupZipExtractedDirs(zipExtractedDirs)
-			return errors2.Errorf("⚠ invalid file format, expecting json. first char is %s", content[:1])
+			return errors2.Errorf("⚠ invalid file format, expecting json. file `%s` is empty", file)
+		}
+		if content[0] != '{' {
+			cleanupZipExtractedDirs(zipExtractedDirs)
+			return errors2.Errorf("⚠ invalid file format, expecting json. first char is %q", content[:1])
 		}
 
 		// Legacy flat-nonce JSON cannot mix with bundles or .dr (those select by request ID).

@@ -8,6 +8,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 )
 
 type Kind int
@@ -105,6 +107,12 @@ type Parsed struct {
 // unauthenticated metadata (fine for grouping/display/diagnostics) and rely on the decrypted
 // payload's own VaultId/Threshold, which is authenticated, for anything security-relevant.
 func DecryptAndParse(pemBytes, raw []byte) (*Parsed, error) {
+	if len(raw) > limits.MaxDRFileBytes {
+		return nil, limits.Exceeded("the .dr file", limits.MaxDRFileBytes, "")
+	}
+	if err := limits.CheckJSONDepth(raw, "the .dr envelope"); err != nil {
+		return nil, err
+	}
 	var envelope FileEnvelope
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return nil, fmt.Errorf("invalid .dr file (not a JSON envelope): %w", err)
@@ -125,6 +133,9 @@ func DecryptAndParse(pemBytes, raw []byte) (*Parsed, error) {
 
 	plaintext, err := DecryptFile(pemBytes, ciphertext)
 	if err != nil {
+		return nil, err
+	}
+	if err := limits.CheckJSONDepth(plaintext, "the .dr payload"); err != nil {
 		return nil, err
 	}
 

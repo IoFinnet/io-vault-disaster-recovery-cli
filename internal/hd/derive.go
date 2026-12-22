@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/wif"
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/decred/dcrd/dcrec/edwards/v2"
@@ -282,7 +283,11 @@ func ParseDerivationPath(path string) ([]uint32, error) {
 		return []uint32{}, nil
 	}
 
-	// Split by "/"
+	// Split by "/", refusing more indexes than a BIP-32 path can hold before splitting.
+	if strings.Count(path, "/") >= limits.MaxDerivationPathDepth {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidDerivationPath,
+			limits.Exceeded("the derivation path depth", limits.MaxDerivationPathDepth, "indexes"))
+	}
 	parts := strings.Split(path, "/")
 	indices := make([]uint32, 0, len(parts))
 
