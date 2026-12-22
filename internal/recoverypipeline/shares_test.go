@@ -6,6 +6,7 @@ package recoverypipeline
 
 import (
 	"math/big"
+	"strings"
 	"testing"
 
 	ecdsa_keygen "github.com/iofinnet/tss-lib/v3/tss/ecdsa/keygen"
@@ -65,5 +66,32 @@ func TestDedupShares_ConflictingSecret(t *testing.T) {
 	// The kept shares still come back so a listing pass can ignore the error.
 	if len(keptEC) != 2 {
 		t.Errorf("want 2 shares kept alongside the error, got %d", len(keptEC))
+	}
+}
+
+// A repeat with the same ID and secret but another public key is an error naming both files in
+// either order, and the repeat is still dropped so a listing pass sees one signer.
+func TestDedupShares_ConflictingPublicKey(t *testing.T) {
+	for _, foreignFirst := range []bool{false, true} {
+		good, foreign := ecdsaShare(1, 10), ecdsaShare(1, 10)
+		good.ECDSAPub, foreign.ECDSAPub = scalarBasePoint(t, 7), scalarBasePoint(t, 8)
+		origins := shareOrigins{good: "good.dr", foreign: "foreign.dr"}
+		ec := []*ecdsa_keygen.LocalPartySaveData{good, foreign, ecdsaShare(2, 20)}
+		if foreignFirst {
+			ec[0], ec[1] = foreign, good
+		}
+
+		keptEC, _, dropped, err := dedupShares(ec, nil, origins)
+		if err == nil {
+			t.Fatalf("foreignFirst=%v: want an error for one signer carrying two public keys", foreignFirst)
+		}
+		for _, want := range []string{"good.dr", "foreign.dr", "different public keys"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("foreignFirst=%v: error %q does not mention %q", foreignFirst, err, want)
+			}
+		}
+		if len(keptEC) != 2 || dropped != 1 {
+			t.Errorf("foreignFirst=%v: kept=%d dropped=%d, want 2 and 1", foreignFirst, len(keptEC), dropped)
+		}
 	}
 }

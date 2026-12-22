@@ -47,8 +47,9 @@ const (
 
 // Limits across all inputs of one recovery.
 const (
-	// MaxTotalInputBytes caps the summed on-disk size of all input files (archives counted as
-	// their compressed size) and, in the browser UI, the whole upload.
+	// MaxTotalInputBytes caps the summed size of the input files as supplied, archives counted
+	// at their size on disk (or as uploaded), checked before any archive is extracted. What an
+	// archive expands to counts against the ZIP limits below instead.
 	MaxTotalInputBytes = 4 * giB
 
 	// MaxUploadBytes caps one browser UI request: the input files plus an HD addresses CSV,
@@ -123,6 +124,16 @@ func FormatBytes(n int64) string {
 		return fmt.Sprintf("%d KiB", n/kiB)
 	}
 	return fmt.Sprintf("%d bytes", n)
+}
+
+// CheckTotalInputBytes refuses inputs whose sizes add up to more than MaxTotalInputBytes. The
+// caller sums the files as the user supplied them, archives at their size on disk, before it
+// extracts any archive.
+func CheckTotalInputBytes(total int64) error {
+	if total > MaxTotalInputBytes {
+		return Exceeded("the total size of the input files", MaxTotalInputBytes, "")
+	}
+	return nil
 }
 
 // ReadFile reads the file at path, refusing it without reading when it is larger than limit

@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
-	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 	"github.com/stretchr/testify/require"
 )
@@ -27,17 +26,6 @@ func sparseFile(t *testing.T, name string, size int64) string {
 	require.NoError(t, f.Truncate(size))
 	require.NoError(t, f.Close())
 	return path
-}
-
-func TestLimits_TotalInputSize(t *testing.T) {
-	files := []ui.VaultsDataFile{
-		{File: sparseFile(t, "a.json", limits.MaxTotalInputBytes/2+1), Mnemonics: mmV2},
-		{File: sparseFile(t, "b.json", limits.MaxTotalInputBytes/2+1), Mnemonics: mmV2},
-	}
-	inputs, err := recoverypipeline.Discover(files, recoverypipeline.ErrorPresentation{})
-	defer inputs.Close()
-	require.ErrorIs(t, err, limits.ErrExceeded)
-	require.Contains(t, err.Error(), "total size of the input files")
 }
 
 func TestLimits_OversizedFilesRefusedBeforeReading(t *testing.T) {

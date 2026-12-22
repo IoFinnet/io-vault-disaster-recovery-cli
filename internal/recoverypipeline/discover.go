@@ -12,7 +12,6 @@ import (
 	"os"
 	"sync"
 
-	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ziputils"
 )
@@ -133,6 +132,9 @@ func (s *InputSet) BundleCurrentRequestIDs() map[string]string {
 // Bundle zips expand into temp dirs registered for cleanup before expansion
 // starts, so partial work is always removed. Content-identical artifacts are
 // dropped (first wins) — duplicate shares crash reconstruction later.
+//
+// The total input size is not checked here: the frontends check it on the files as supplied
+// (limits.CheckTotalInputBytes), before they replace legacy ZIPs with their extracted files.
 func discoverArtifacts(files []ui.VaultsDataFile, presentation ErrorPresentation) (
 	[]Artifact, []BundleInfo, []Warning, cleanupFunc, error) {
 
@@ -151,10 +153,6 @@ func discoverArtifacts(files []ui.VaultsDataFile, presentation ErrorPresentation
 			}
 		}
 		return firstErr
-	}
-
-	if err := checkTotalInputSize(files); err != nil {
-		return nil, nil, warnings, cleanup, err
 	}
 
 	for _, file := range files {
@@ -190,22 +188,6 @@ func discoverArtifacts(files []ui.VaultsDataFile, presentation ErrorPresentation
 	deduped, dedupWarnings := dedupArtifacts(artifacts, presentation)
 	warnings = append(warnings, dedupWarnings...)
 	return deduped, bundles, warnings, cleanup, nil
-}
-
-// checkTotalInputSize refuses inputs whose summed on-disk size is over
-// limits.MaxTotalInputBytes, before any of them is read. A file that cannot be stat'ed is
-// left for the decode step to report.
-func checkTotalInputSize(files []ui.VaultsDataFile) error {
-	var total int64
-	for _, file := range files {
-		if info, err := os.Stat(file.File); err == nil && info.Mode().IsRegular() {
-			total += info.Size()
-		}
-	}
-	if total > limits.MaxTotalInputBytes {
-		return fmt.Errorf("⚠ %w", limits.Exceeded("the total size of the input files", limits.MaxTotalInputBytes, ""))
-	}
-	return nil
 }
 
 // dedupArtifacts keeps the first artifact for each content hash (input order).

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/stretchr/testify/require"
 )
 
@@ -49,4 +50,15 @@ func TestSaveUpload_SameNameKeptApart(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, `{"signer":"a"}`, string(a))
 	require.Equal(t, `{"signer":"b"}`, string(b))
+}
+
+// The uploaded input files are summed as sent, archives at their compressed size, before any is
+// saved or extracted.
+func TestCheckUploadedTotal(t *testing.T) {
+	half := int64(limits.MaxTotalInputBytes / 2)
+	require.NoError(t, checkUploadedTotal([]*multipart.FileHeader{{Size: half}, {Size: half}}))
+
+	err := checkUploadedTotal([]*multipart.FileHeader{{Size: half}, {Size: half + 1}})
+	require.ErrorIs(t, err, limits.ErrExceeded)
+	require.Contains(t, err.Error(), "total size of the input files")
 }

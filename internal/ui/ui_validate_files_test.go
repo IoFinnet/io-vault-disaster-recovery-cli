@@ -11,7 +11,9 @@ import (
 	"testing"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/config"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type zipEntry struct {
@@ -212,5 +214,46 @@ func TestValidateFiles(t *testing.T) {
 		assert.ErrorContains(t, err, "cannot mix ZIP and JSON files")
 		assert.ErrorContains(t, err, legacyPath)
 		assert.ErrorContains(t, err, drPath)
+	})
+}
+
+// sparseTestFile creates a file of size bytes that takes no disk space.
+func sparseTestFile(t *testing.T, name string, size int64) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	require.NoError(t, f.Truncate(size))
+	require.NoError(t, f.Close())
+	return path
+}
+
+// The total input size is measured on the files as given, archives at their size on disk, and
+// refused before any archive is extracted: neither sparse file below is a readable ZIP, so an
+// extraction attempt would fail with a different error and leave an extraction dir behind.
+func TestValidateFiles_TotalSizeCheckedBeforeExtracting(t *testing.T) {
+	for _, ext := range []string{".zip", ".json"} {
+		t.Run(ext, func(t *testing.T) {
+			appConfig := &config.AppConfig{Filenames: []string{
+				sparseTestFile(t, "a"+ext, limits.MaxTotalInputBytes/2+1),
+				sparseTestFile(t, "b"+ext, limits.MaxTotalInputBytes/2+1),
+			}}
+			err := ValidateFiles(appConfig)
+			require.ErrorIs(t, err, limits.ErrExceeded)
+			require.Contains(t, err.Error(), "total size of the input files")
+			require.Empty(t, appConfig.ZipExtractedDirs)
+		})
+	}
+
+	t.Run("at the limit", func(t *testing.T) {
+		// Two archives summing to exactly the limit pass the total check and fail later, on
+		// their content.
+		appConfig := &config.AppConfig{Filenames: []string{
+			sparseTestFile(t, "a.zip", limits.MaxTotalInputBytes/2),
+			sparseTestFile(t, "b.zip", limits.MaxTotalInputBytes/2),
+		}}
+		err := ValidateFiles(appConfig)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, limits.ErrExceeded)
 	})
 }

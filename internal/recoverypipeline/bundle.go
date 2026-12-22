@@ -70,7 +70,7 @@ func expandBundle(zipPath, tempDir string, presentation ErrorPresentation) (
 	}
 	defer reader.Close()
 
-	manifest, manifestWarnings := readBundleManifest(&reader.Reader, sourceID)
+	manifest, manifestWarnings, manifestRead := readBundleManifest(&reader.Reader, sourceID)
 	warnings = append(warnings, manifestWarnings...)
 	warnings = append(warnings, integrityWarnings(manifest, sourceID)...)
 
@@ -81,6 +81,7 @@ func expandBundle(zipPath, tempDir string, presentation ErrorPresentation) (
 		declared:       declared,
 		hasManifest:    manifest != nil,
 		bundleCap:      computeBundleCap(manifest, declaredTotal, &reader.Reader, zipPath),
+		readTotal:      manifestRead, // the manifest's bytes count against the archive's budget too
 		extractedByKey: make(map[string]string),
 		presentation:   presentation,
 	}
@@ -320,7 +321,7 @@ func BundleManifestWarnings(zipPath string, present []string) ([]Warning, error)
 	}
 	defer reader.Close()
 
-	manifest, warnings := readBundleManifest(&reader.Reader, sourceID)
+	manifest, warnings, _ := readBundleManifest(&reader.Reader, sourceID)
 	warnings = append(warnings, integrityWarnings(manifest, sourceID)...)
 
 	presentByKey := make(map[string]string, len(present))
@@ -337,7 +338,12 @@ func entryIgnored(sourceID, vaultID, message string) Warning {
 // readBundleManifest loads the root manifest.json. Any failure downgrades to
 // envelope-only expansion (nil manifest + manifest.ignored, which names the reason); only a
 // valid manifest of a supported format version returns non-nil.
-func readBundleManifest(reader *zip.Reader, sourceID string) (*bundleManifest, []Warning) {
+//
+// The manifest is held to the limits of any other entry: the manifest size cap and the
+// compression ratio, checked from the archive's directory before it is opened and again while
+// it is decompressed. read is how many bytes were decompressed, which the caller charges to the
+// archive's budget.
+func readBundleManifest(reader *zip.Reader, sourceID string) (m *bundleManifest, warnings []Warning, read int64) {
 	ignored := func(reason string) []Warning {
 		return []Warning{{
 			Code: WarningManifestIgnored, SourceID: sourceID,
@@ -351,28 +357,40 @@ func readBundleManifest(reader *zip.Reader, sourceID string) (*bundleManifest, [
 			continue
 		}
 
-		rc, err := f.Open()
-		if err != nil {
-			return nil, ignored("unreadable")
+		ratioLimit := limits.EntryReadLimit(f.CompressedSize64)
+		overLimit := func() string {
+			if ratioLimit < limits.MaxManifestBytes {
+				return fmt.Sprintf("over the %d to 1 compression ratio limit", limits.MaxCompressionRatio)
+			}
+			return fmt.Sprintf("larger than the %s manifest size limit", limits.FormatBytes(limits.MaxManifestBytes))
+		}
+		limit := min(int64(limits.MaxManifestBytes), ratioLimit)
+		if f.UncompressedSize64 > uint64(limit) {
+			return nil, ignored(overLimit()), 0
 		}
 
-		raw, err := io.ReadAll(io.LimitReader(rc, limits.MaxManifestBytes+1))
-		rc.Close()
+		rc, err := f.Open()
 		if err != nil {
-			return nil, ignored("unreadable")
+			return nil, ignored("unreadable"), 0
 		}
-		if int64(len(raw)) > limits.MaxManifestBytes {
-			return nil, ignored("larger than the manifest size cap")
+		raw, err := io.ReadAll(io.LimitReader(rc, limit+1))
+		rc.Close()
+		read = int64(len(raw))
+		if err != nil {
+			return nil, ignored("unreadable"), read
+		}
+		if read > limit {
+			return nil, ignored(overLimit()), read
 		}
 
 		m, err := parseBundleManifest(raw)
 		if err != nil {
-			return nil, ignored(err.Error())
+			return nil, ignored(err.Error()), read
 		}
-		return m, nil
+		return m, nil, read
 	}
 
-	return nil, ignored("not found at the archive root")
+	return nil, ignored("not found at the archive root"), 0
 }
 
 // extractEntry streams at most limit decompressed bytes to destPath while hashing.

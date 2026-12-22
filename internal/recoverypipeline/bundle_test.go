@@ -7,6 +7,7 @@ package recoverypipeline
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -594,6 +595,77 @@ func TestComputeBundleCap_ClampsByOnDiskSize(t *testing.T) {
 	t.Run("overflowing claim falls back to the floor", func(t *testing.T) {
 		if got := computeBundleCap(&bundleManifest{}, math.MaxInt64, nil, zipPath); got != bundleCapFloorBytes {
 			t.Fatalf("cap=%d, want floor %d", got, bundleCapFloorBytes)
+		}
+	})
+}
+
+// The manifest is held to the limits of any other entry. One over the compression ratio or the
+// size limit is ignored (manifest.ignored), and the bundle's .dr files are still read.
+func TestExpandBundle_ManifestOverEntryLimits(t *testing.T) {
+	const drPath = "dr/v/s/r.ecdsa.secp256k1.dr"
+	payload := []byte("ciphertext")
+	valid := manifestV2(t, "signer-1", map[string]map[string][]byte{"v": {drPath: payload}})
+
+	// Padding before the closing brace keeps the manifest valid JSON.
+	padded := func(pad []byte) []byte {
+		return append(append(append([]byte(nil), valid[:len(valid)-1]...), pad...), '}')
+	}
+	random := make([]byte, limits.MaxManifestBytes/2+1)
+	if _, err := rand.Read(random); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, reason string
+		man          []byte
+	}{
+		// 8 MiB of spaces deflates just past 1000 to 1 (checked below), under the size limit. Any
+		// JSON around it would bring the ratio under 1000, but the reason shows that the ratio,
+		// not the parse, refused it.
+		{name: "compression ratio", reason: "compression ratio", man: bytes.Repeat([]byte(" "), int(8*miB))},
+		// Hex of random bytes barely compresses, so only the size limit applies.
+		{name: "size", reason: "16 MiB manifest size limit", man: padded([]byte(`,"pad":"` + hex.EncodeToString(random) + `"`))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			zipPath := buildZip(t, []zipEntry{{name: "manifest.json", data: tc.man}, {name: drPath, data: payload}})
+			artifacts, info, warnings, err := expandBundle(zipPath, t.TempDir(), ErrorPresentation{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info != nil || len(artifacts) != 1 || !hasCode(warnings, WarningManifestIgnored) {
+				t.Fatalf("info=%v artifacts=%d warnings=%v", info, len(artifacts), warnings)
+			}
+			for _, w := range warnings {
+				if w.Code == WarningManifestIgnored && !strings.Contains(w.Message, tc.reason) {
+					t.Fatalf("manifest.ignored does not name %q: %s", tc.reason, w.Message)
+				}
+			}
+
+			// Refused from the archive directory: nothing was decompressed.
+			r, err := zip.OpenReader(zipPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			if f := r.File[0]; tc.reason == "compression ratio" && f.UncompressedSize64 <= uint64(limits.EntryReadLimit(f.CompressedSize64)) {
+				t.Fatalf("fixture ratio %d is not over the limit", f.UncompressedSize64/max(f.CompressedSize64, 1))
+			}
+			if _, _, read := readBundleManifest(&r.Reader, "bundle.zip"); read != 0 {
+				t.Fatalf("read=%d bytes of an over-limit manifest, want 0", read)
+			}
+		})
+	}
+
+	t.Run("bytes read are reported for the archive budget", func(t *testing.T) {
+		zipPath := buildZip(t, []zipEntry{{name: "manifest.json", data: valid}, {name: drPath, data: payload}})
+		r, err := zip.OpenReader(zipPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		m, warnings, read := readBundleManifest(&r.Reader, "bundle.zip")
+		if m == nil || len(warnings) != 0 || read != int64(len(valid)) {
+			t.Fatalf("manifest=%v warnings=%v read=%d, want %d", m, warnings, read, len(valid))
 		}
 	})
 }

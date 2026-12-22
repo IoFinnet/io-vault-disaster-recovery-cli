@@ -221,9 +221,17 @@ while v4 carries neither, so a v4-only vault needs an explicit `-threshold`.
 
 The tool reads `manifest.json` format versions **2, 3 and 4**, which are the versions
 `signerctl share backup` has written. From the manifest it takes the SHA-256 and size of
-every `.dr` file, to check the files in the zip, and each vault's `currentRequestId`, to
-choose the current reshare. It also reports the problems the Virtual Signer recorded when it
-made the backup.
+every `.dr` file, to check the files in the zip, and each vault's `currentRequestId`. It also
+reports the problems the Virtual Signer recorded when it made the backup.
+
+The current reshare is chosen from the `.dr` files themselves: their `previousRequestId` links
+order the reshares, and the newest one with enough shares is used. The manifest's
+`currentRequestId` does not override that choice, since the manifest is not signed and describes
+the bundle rather than the shares; when it names another reshare the tool warns
+(`reshare.manifest-disagrees`). Only when the links cannot order the reshares (rounds
+whose files are not linked to each other) does the tool use the reshare the manifest names, if
+it has enough shares. In every case the recovered key is checked against the public key in
+every share used.
 
 | Version | Changes | What the tool reads |
 | --- | --- | --- |
@@ -257,6 +265,7 @@ that scripts can match:
 | `bundle.file-problem` | The Virtual Signer flagged the file when it made the backup (for example `envelope-parse-failed` or `main-storage-copy-differs`). The label and its meaning are shown. A file flagged `file-too-large` was left out of the bundle by the signer, so it is reported here and not as missing. |
 | `bundle.entry-ignored` | A zip entry was not read (an unsafe path, not a `.dr` file, a name collision, or the size limit). |
 | `input.duplicate-share`, `reshare.fallback-older`, `reshare.ambiguous-root` | Share selection: a signer supplied more than once, an older reshare used because the newest one is short on shares (or a file set aside because another file holds a newer reshare of the vault), or reshares the tool cannot order. |
+| `reshare.manifest-disagrees` | A bundle manifest names another reshare as current than the one the `.dr` files' `previousRequestId` links give. The links decide. |
 | `input.envelope-mismatch` | A `.dr` file's envelope names a different vault than its encrypted payload. The file is used for the payload's vault, which is authenticated. |
 | `cleanup.failed` | Temporary files could not be removed. |
 
@@ -316,7 +325,7 @@ are corrupt or built to exhaust memory or disk.
 | ML-KEM-768 private key PEM | 64 KiB |
 | HD addresses CSV | 64 MiB, 100000 rows |
 | Derivation path | 255 indexes |
-| All input files together | 4 GiB (archives counted at their size on disk) |
+| All input files together | 4 GiB, archives counted at their size on disk (what they expand to counts against the ZIP limits below) |
 | Browser UI upload | 4 GiB plus the CSV and the key |
 | ZIP archive on disk | 2 GiB |
 | Entries in one ZIP archive | 100000 |
@@ -337,13 +346,16 @@ ZIP entries are checked from the archive's directory first and again while decom
 the directory can lie. A legacy ZIP (of JSON or `.dr` files) with an entry over a limit, a path
 that leaves the archive (`../`, an absolute path, a backslash), a link or a nested archive is
 refused as a whole. In a Virtual Signer bundle such an entry is skipped instead, with a
-`bundle.entry-ignored` warning, and the other `.dr` files are still read.
+`bundle.entry-ignored` warning, and the other `.dr` files are still read. A bundle's
+`manifest.json` is held to the same entry limits and its bytes count towards the archive's
+decompressed total; one over a limit is ignored (`manifest.ignored`) and the `.dr` files are
+read without it.
 
 Share files are also checked before they count towards the threshold: a share without an ID,
 with an ID of zero (modulo the curve order) or without a secret is refused; the same signer
 supplied twice is counted once (`input.duplicate-share`); the same share ID with two different
-secrets, or shares carrying different vault public keys, stop the recovery with an error naming
-both files. After reconstruction, the public key of the recovered key must match the public key
+secrets or two different public keys, or shares carrying different vault public keys, stop the
+recovery with an error naming both files, whatever order the files are given in. After reconstruction, the public key of the recovered key must match the public key
 in every share used.
 
 ## Browser UI
