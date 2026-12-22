@@ -235,7 +235,8 @@ that scripts can match:
 | `bundle.file-mismatch` | A `.dr` file's size or SHA-256 differs from its manifest entry, the manifest lists a file the zip does not contain, or the zip contains a `.dr` file the manifest does not list. |
 | `bundle.file-problem` | The Virtual Signer flagged the file when it made the backup (for example `envelope-parse-failed` or `main-storage-copy-differs`). The label and its meaning are shown. A file flagged `file-too-large` was left out of the bundle by the signer, so it is reported here and not as missing. |
 | `bundle.entry-ignored` | A zip entry was not read (an unsafe path, not a `.dr` file, a name collision, or the size limit). |
-| `input.duplicate-share`, `reshare.fallback-older`, `reshare.ambiguous-root` | Share selection: a signer supplied more than once, an older reshare used because the newest one is short on shares, or reshares the tool cannot order. |
+| `input.duplicate-share`, `reshare.fallback-older`, `reshare.ambiguous-root` | Share selection: a signer supplied more than once, an older reshare used because the newest one is short on shares (or a file set aside because another file holds a newer reshare of the vault), or reshares the tool cannot order. |
+| `input.envelope-mismatch` | A `.dr` file's envelope names a different vault than its encrypted payload. The file is used for the payload's vault, which is authenticated. |
 | `cleanup.failed` | Temporary files could not be removed. |
 
 A `.dr` file that does not match the manifest is still used. The manifest is not signed, so
@@ -279,6 +280,50 @@ the only suite Virtual Signer has ever produced.
 > unauthenticated. They are a compatibility and diagnostic aid — a tampered value can only cause
 > the tool to refuse to decrypt, never to decrypt incorrectly. Anything security-relevant (vault
 > ID, threshold) is taken from the authenticated payload after decryption.
+
+## Input limits
+
+Every input is checked against the limits below before it is read into memory or decompressed,
+in the command line and the browser UI alike. The limits are far above what real backups need
+(the Virtual Signer itself refuses to back up a `.dr` file over 16 MiB); they stop inputs that
+are corrupt or built to exhaust memory or disk.
+
+| Input | Limit |
+| --- | --- |
+| `.dr` file | 64 MiB |
+| JSON backup (legacy or mobile) | 256 MiB |
+| ML-KEM-768 private key PEM | 64 KiB |
+| HD addresses CSV | 64 MiB, 100000 rows |
+| Derivation path | 255 indexes |
+| All input files together | 4 GiB (archives counted at their size on disk) |
+| Browser UI upload | 4 GiB plus the CSV and the key |
+| ZIP archive on disk | 2 GiB |
+| Entries in one ZIP archive | 100000 |
+| Decompressed bytes from one ZIP archive | 8 GiB |
+| Compression ratio of one ZIP entry | 1000 to 1 (entries up to 1 MiB are always allowed) |
+| ZIP inside a ZIP | not read |
+| Bundle `manifest.json` | 16 MiB |
+| JSON nesting depth (files, decrypted payloads, manifests) | 64 levels |
+| One compressed legacy share once decompressed | 64 MiB |
+
+An input over a limit stops the recovery with an error that names the input and the limit:
+
+```
+⚠ input limit exceeded: .dr file `share.dr` is over the 64 MiB limit (see Input limits in the README)
+```
+
+ZIP entries are checked from the archive's directory first and again while decompressing, since
+the directory can lie. A legacy ZIP (of JSON or `.dr` files) with an entry over a limit, a path
+that leaves the archive (`../`, an absolute path, a backslash), a link or a nested archive is
+refused as a whole. In a Virtual Signer bundle such an entry is skipped instead, with a
+`bundle.entry-ignored` warning, and the other `.dr` files are still read.
+
+Share files are also checked before they count towards the threshold: a share without an ID,
+with an ID of zero (modulo the curve order) or without a secret is refused; the same signer
+supplied twice is counted once (`input.duplicate-share`); the same share ID with two different
+secrets, or shares carrying different vault public keys, stop the recovery with an error naming
+both files. After reconstruction, the public key of the recovered key must match the public key
+in every share used.
 
 ## Browser UI
 
