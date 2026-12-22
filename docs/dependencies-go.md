@@ -2,7 +2,7 @@
 
 The recovery tool rebuilds private keys, so every Go module compiled into it is code that handles key material. This page lists each module in `go.mod`, says why it is there, and describes how modules are pinned, verified and reviewed.
 
-CI keeps this page honest. The `Go modules` workflow fails when a module appears in `go.mod` without a row in the [module tables](#modules), when a row names a module that is no longer in `go.mod`, and when the tss-lib pin below no longer matches `go.mod` or the upstream commit. Scripts in `scripts/` have their own page: [scripts/DEPENDENCIES.md](../scripts/DEPENDENCIES.md).
+CI keeps this page honest. The `Go modules` workflow fails when a module appears in `go.mod` without a row in the [module tables](#modules), when a row names a module that is no longer in `go.mod`, when a row's "Linked" value does not match the built binary, and when the tss-lib pin below no longer matches `go.mod` or the upstream commit. Scripts in `scripts/` have their own page: [scripts/DEPENDENCIES.md](../scripts/DEPENDENCIES.md).
 
 ## Counts
 
@@ -45,7 +45,7 @@ The output is the same bytes as go-ethereum v1.17.0:
 
 ## Modules
 
-"Linked" says whether the module is compiled into the release binary. The tables name modules, not versions: `go.mod` and `go.sum` hold the versions.
+"Linked" says whether the module is compiled into the release binary. `scripts/check-go-modules.sh` checks it against `go version -m` of a linux/amd64 and a windows/amd64 build: "yes" must be in the Linux binary, "Windows" only in the Windows one, "no" in neither. darwin and FreeBSD builds are not checked. The tables name modules, not versions: `go.mod` and `go.sum` hold the versions.
 
 ### Direct
 
@@ -134,21 +134,27 @@ What remains is two groups: the terminal UI (charmbracelet and its helpers, abou
 
 The `Go modules` workflow downloads that version straight from the git repository (`GOPROXY=direct`, an empty module cache) and checks that Go reports this commit and this `h1:` hash, and that `go.sum` has the same hash. So the code the build uses from the module proxy is exactly the tree of that commit. When tss-lib is updated, update this table in the same pull request; the check fails until it matches.
 
+Updates to tss-lib are not proposed by Dependabot. The weekly run of the `Go modules` workflow compares the pin with the HEAD of the threshlib default branch and shows a warning when they differ; it does not fail. The crypto-core team, which owns `go.mod` in CODEOWNERS, looks at that warning at least once a month, reads the new commits, and moves the pin in its own pull request when they are wanted.
+
 ## How modules are pinned and verified
 
-- `go.sum` holds a hash of every module version. The `go` command checks downloads against it and against the public checksum database (`sum.golang.org`). Every module here is public, including tss-lib, so all of them are checked there.
-- `GOPRIVATE`, `GONOSUMDB` and `GOINSECURE` stay empty in the `Go modules` workflow, and the workflow fails if any is set or if `GOSUMDB` is off. Listing a module there would turn off the checksum database for it. Note that Go matches these patterns case-sensitively: `github.com/iofinnet` (the value some workflows set) does not match `github.com/IoFinnet/threshlib`, which is why tss-lib is checked against the database today. If an IoFinnet module ever becomes private, list only that module's exact path, and keep its commit pinned as above.
-- `GOFLAGS=-mod=readonly`: a build fails instead of editing `go.mod` or `go.sum`.
-- `go mod verify` checks that the downloaded modules have not changed since they were fetched.
-- `go mod tidy -diff` fails when `go.mod` or `go.sum` lists something the code does not need, or misses something it does.
+`go.sum` holds a hash of every module version, and the `go` command checks every download against it. The public checksum database (`sum.golang.org`) is consulted only when a version is not in `go.sum` yet, so on its own it does not catch a wrong hash committed to `go.sum`. The `Go modules` workflow therefore rebuilds `go.sum` from nothing in a copy of the module, which makes the `go` command look up every line in the database, and fails unless the result is the committed file. Every module here is public, including the tss-lib replacement `github.com/IoFinnet/threshlib/v3`, so the database has all of them and none needs an exception.
+
+`GOPRIVATE`, `GONOSUMDB` and `GOINSECURE` stay empty in the workflow, and it fails if any is set or if `GOSUMDB` is off. Listing a module there would turn off the checksum database for it. If an IoFinnet module ever becomes private, list only that module's exact path (Go matches these patterns case-sensitively), and keep its commit pinned as above.
+
+The workflow downloads from `https://proxy.golang.org` only, with no `direct` fallback, and with no module cache. `go mod verify` then checks that the downloaded modules match `go.sum`, and `go mod tidy -diff` fails when `go.mod` or `go.sum` lists something the code does not need, or misses something it does.
+
+Builds use `-mod=readonly` and `GOWORK=off`, in the workflow and in the `Makefile` targets that the release job runs. A build fails instead of editing `go.mod` or `go.sum`, a `vendor` directory is never used even if one exists, and a `go.work` file in the repository or a parent directory cannot swap a module for a local copy. The workflow also fails if `go.work`, `go.work.sum` or `vendor/` is present at all, and CODEOWNERS names those paths.
 
 ## Vendoring
 
-Not vendored. `go mod vendor` would add 20 MB and 1,322 files (about 411,000 lines of Go) to the repository; before go-ethereum was removed it was 29 MB. Every module update would then be a diff too large to review in practice, so it would add little review value. The integrity it would give is already there: `go.sum`, the checksum database, `go mod verify` and the tss-lib commit check fix the exact content of every module. A module proxy outage would still block a build without vendoring; that risk is accepted for now.
+Not vendored. `go mod vendor` would add 20 MB and 1,322 files (about 411,000 lines of Go) to the repository; before go-ethereum was removed it was 29 MB. Every module update would then be a diff too large to review in practice, so it would add little review value. The integrity it would give is already there: `go.sum`, the checksum database, `go mod verify` and the tss-lib commit check fix the exact content of every module. A vendor directory is not allowed in the repository, as described above. A module proxy outage would still block a build without vendoring; that risk is accepted for now.
 
 ## Known advisories
 
-`govulncheck` (v1.10.0 in CI, v1.11.0 checked by hand, December 2026) finds no vulnerability in code the tool calls. It lists three in `golang.org/x/crypto` v0.55.0 at module level, all in packages the tool does not import:
+This is a snapshot taken on 22 December 2026 with govulncheck v1.10.0, the version the workflow installs, for linux, windows and darwin. It will go out of date. The workflow runs govulncheck on every pull request and again every Monday, and fails when a vulnerability becomes reachable, so new findings show up there rather than here.
+
+At that date govulncheck finds no vulnerability in code the tool calls. It lists three in `golang.org/x/crypto` v0.55.0 at module level, all in packages the tool does not import:
 
 | ID | Package | Reachable |
 | --- | --- | --- |
@@ -161,7 +167,18 @@ Not vendored. `go mod vendor` would add 20 MB and 1,322 files (about 411,000 lin
 ## How updates are reviewed
 
 - Dependabot proposes Go module updates once a week, as one grouped pull request, and only for releases at least 7 days old. The wait applies to version updates; Dependabot security updates, where the repository has them on, are not delayed. tss-lib is excluded: it is pinned by commit through `replace`, and is updated by hand.
-- `.github/CODEOWNERS` names the owners of `go.mod`, `go.sum` and this page, so a change to them asks for their review.
-- The `Go modules` workflow runs on every pull request and every push to `master`: checksum database settings, `go mod download` and `go mod verify`, `go mod tidy -diff`, a read-only build and vet, the module list check against this page, the tss-lib commit check, and `govulncheck`.
+- `.github/CODEOWNERS` names the owners of `go.mod`, `go.sum`, `go.work`, `vendor/`, this page and its check script, so a change to them asks for their review.
+- The `Go modules` workflow runs on every pull request to any branch, on every push to `master` and `release/*`, and every Monday. It checks the checksum database settings, that there is no `go.work` or vendor directory, `go.sum` against the checksum database, `go mod download` and `go mod verify`, `go mod tidy -diff`, a read-only build and vet, the module list and the Linked column against this page, the tss-lib commit, and `govulncheck` for linux, windows and darwin.
 - A reviewer reads the `go.mod` and `go.sum` diff: new modules (each needs a row here, with a reason), new `replace` directives, and version jumps that skip a major release.
 - To add a module: `go get <module>@<version>`, `go mod tidy`, add a row above, then `scripts/check-go-modules.sh`.
+
+## Making the checks blocking
+
+The workflow and CODEOWNERS only report. A pull request can still be merged while the check fails, or without a review from the code owners, until a repository admin turns that on in a branch protection rule or ruleset for `master` (and `release/*` if those branches are used):
+
+- require status checks to pass, with the check `Verify Go modules` (the job name in `.github/workflows/go-modules.yml`);
+- require a pull request review from code owners.
+
+The old `Go Vulnerability Check` workflow (check `Run govulncheck`) has been removed, since the same scan now runs in `Verify Go modules`. If a rule lists `Run govulncheck` as required, replace it with `Verify Go modules`, or pull requests will wait for a check that never reports.
+
+A scheduled workflow in a public repository stops after 60 days without activity in the repository. GitHub shows a banner on the Actions page when that happens, and the run can be turned back on there.
