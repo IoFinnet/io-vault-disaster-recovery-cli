@@ -625,15 +625,9 @@ func (s *Server) processFilesAndMnemonics(r *http.Request) (ui.VaultsDataFiles, 
 		if ziputils.IsBundleZip(filePath) {
 			// A Virtual Signer bundle is kept intact, as the CLI does: the recovery pipeline reads
 			// its manifest.json to check the .dr files' hashes, pick the current reshare and report
-			// what the signer recorded. It moves to a private dir of its own, removed with this
-			// request's other dirs, and keeps its name, which the warnings show.
-			bundlePath, err := s.keepBundle(filePath)
-			if err != nil {
-				cleanUpZipExtractedDirs()
-				return nil, noopCleanup, fmt.Errorf("failed to keep bundle %s: %w", filepath.Base(fileHeader.Filename), fileutils.StripPathFromError(err))
-			}
-			zipExtractedDirs = append(zipExtractedDirs, filepath.Dir(bundlePath))
-			vaultsDataFiles = append(vaultsDataFiles, ui.VaultsDataFile{File: bundlePath})
+			// what the signer recorded. saveUpload already put it in a private dir of its own,
+			// removed with this request's other dirs, under its own name, which the warnings show.
+			vaultsDataFiles = append(vaultsDataFiles, ui.VaultsDataFile{File: filePath})
 			jsonFileCount++
 		} else if ziputils.IsZipFile(filePath) {
 			// Extract JSON files from the ZIP
@@ -751,23 +745,6 @@ func (s *Server) processFilesAndMnemonics(r *http.Request) (ui.VaultsDataFiles, 
 
 	reqCleanup := func() { s.cleanupRequestDirs(zipExtractedDirs) }
 	return vaultsDataFiles, reqCleanup, nil
-}
-
-// keepBundle moves an uploaded bundle from the shared upload dir into a new private dir under
-// it and returns its new path. On error the upload is removed and no dir is left behind.
-func (s *Server) keepBundle(uploadPath string) (string, error) {
-	dir, err := os.MkdirTemp(s.tempDir, "bundle-")
-	if err != nil {
-		os.Remove(uploadPath)
-		return "", err
-	}
-	bundlePath := filepath.Join(dir, filepath.Base(uploadPath))
-	if err := os.Rename(uploadPath, bundlePath); err != nil {
-		os.Remove(uploadPath)
-		os.RemoveAll(dir)
-		return "", err
-	}
-	return bundlePath, nil
 }
 
 // securityHeaders wraps an http.Handler to add security headers to every response.
