@@ -5,6 +5,9 @@
 package solana
 
 import (
+	"fmt"
+
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/edpub"
 	"github.com/btcsuite/btcd/btcutil/base58"
 )
 
@@ -13,10 +16,14 @@ const (
 	SolanaAddressLength = 44 // Base58 encoded public key length
 )
 
-// DeriveSolanaAddress derives a Solana address from a public key
-// Solana addresses are the Base58 encoding of the public key bytes
+// DeriveSolanaAddress derives the Solana address of an Ed25519 public key: the Base58 encoding
+// of its 32 bytes.
+//
+// pubKey must be the canonical 32-byte encoding of an Ed25519 point (see edpub.Validate). Any
+// other input is rejected rather than encoded, so the address printed is always the key's own.
 func DeriveSolanaAddress(pubKey []byte) (string, error) {
-	// Solana addresses are just Base58 encoded public keys
-	address := base58.Encode(pubKey)
-	return address, nil
+	if err := edpub.Validate(pubKey); err != nil {
+		return "", fmt.Errorf("cannot derive a Solana address: %w", err)
+	}
+	return base58.Encode(pubKey), nil
 }
