@@ -28,6 +28,13 @@ jobs:
       - name: Build all binaries
         run: make build
 
+      # Before anything is published: the linux-amd64 binary that is about to be released must
+      # reproduce the known-answer set exactly (testdata/kat). Standard library Python only.
+      # The other targets are built by the same make targets and run on their own OS by the
+      # Known-answer tests workflow on every pull request.
+      - name: Known-answer check of the linux-amd64 release binary
+        run: python3 -I testdata/kat/run-binary.py --binary ./bin/recovery-tool-linux-amd64
+
       - name: Calculate SHA256
         run: |
           # Calculate SHA256 of the original binaries

@@ -1,0 +1,128 @@
+# Known-answer set (testdata/kat): checks that the committed fixtures and expected outputs are
+# what the committed generators produce, then runs built binaries on the set. The binaries are
+# cross-built on Linux with the same make targets as the release, then run on their own OS.
+# The release workflow runs the same check on the linux-amd64 binary it publishes.
+name: Known-answer tests
+on:
+  push:
+    branches:
+      - master
+      - release/*
+  pull_request:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    name: Fixtures and expected outputs reproduce
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the reference libraries (pinned, with hashes)
+        run: |
+          python -m venv "$RUNNER_TEMP/kat-venv"
+          "$RUNNER_TEMP/kat-venv/bin/pip" install --quiet --require-hashes --no-deps \
+            -r testdata/kat/reference/requirements.txt
+
+      - name: Regenerate expected outputs and inputs
+        run: |
+          "$RUNNER_TEMP/kat-venv/bin/python" -I testdata/kat/reference/kat_reference.py
+          go run ./testdata/kat/gen
+
+      - name: No difference from the committed set
+        run: |
+          git status --porcelain --untracked-files=all -- testdata/kat
+          test -z "$(git status --porcelain --untracked-files=all -- testdata/kat)"
+
+  build:
+    name: Build binaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build the release targets
+        run: make build-linux-amd64 build-mac build-win
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kat-binaries
+          path: bin/
+          retention-days: 3
+          if-no-files-found: error
+
+  run:
+    name: Run on ${{ matrix.os }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux and macOS type the phrases into a pseudo-terminal; Windows has none, so the
+          # cases that need a phrase are skipped there and covered by the other two.
+          - os: ubuntu-latest
+            binary: recovery-tool-linux-amd64
+            flags: ""
+          - os: macos-latest
+            binary: recovery-tool-mac
+            flags: ""
+          - os: windows-latest
+            binary: recovery-tool.exe
+            flags: --no-pty
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        if: runner.os == 'Linux'
+        uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kat-binaries
+          path: bin
+
+      - name: Known-answer check of the built binary
+        shell: bash
+        run: |
+          chmod +x "bin/${{ matrix.binary }}"
+          python -I testdata/kat/run-binary.py --binary "bin/${{ matrix.binary }}" ${{ matrix.flags }}
