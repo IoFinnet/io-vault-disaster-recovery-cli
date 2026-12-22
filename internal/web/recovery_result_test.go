@@ -46,6 +46,8 @@ func TestHandleRecovery_ResultJSON(t *testing.T) {
 	require.NoError(t, form.Close())
 
 	s := &Server{tempDir: t.TempDir(), exportDir: t.TempDir(), zipExtractedDirs: map[string]struct{}{}}
+	// /api/recover refuses on a connected computer, and test machines usually are: report offline.
+	s.checkNetwork = func() NetworkStatus { return NetworkStatus{Adapters: []NetworkAdapter{}} }
 	req := httptest.NewRequest(http.MethodPost, "/api/recover", &body)
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	rec := httptest.NewRecorder()

@@ -30,6 +30,9 @@ func newTestServer(t *testing.T) *Server {
 	s, err := NewServer(ServerConfig{})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.Stop()) })
+	// Handler tests must not depend on the test machine's own network, so they run "offline":
+	// /api/recover refuses on a connected computer.
+	s.checkNetwork = func() NetworkStatus { return NetworkStatus{Adapters: []NetworkAdapter{}} }
 	return s
 }
 

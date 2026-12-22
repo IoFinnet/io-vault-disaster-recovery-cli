@@ -40,7 +40,7 @@ func recoverScenario(t *testing.T, s *vsbundletest.Scenario) RecoveryResult {
 	for _, p := range s.WriteZips(t, t.TempDir()) {
 		files = append(files, ui.VaultsDataFile{File: p})
 	}
-	_, ecSK, _, _, _, warnings, err := runTool(files, s.VaultID, 0, false, "", 0, "", "", [][]byte{s.KeyPEM})
+	_, ecSK, _, _, _, warnings, err := runTool(files, s.VaultID, 0, false, "", 0, "", "", [][]byte{s.KeyPEM}, nil)
 
 	result := RecoveryResult{Success: err == nil, Warnings: warnings, EcdsaPrivateKey: hex.EncodeToString(ecSK)}
 	if err != nil {

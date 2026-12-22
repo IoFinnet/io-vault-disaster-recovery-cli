@@ -84,12 +84,12 @@ func (c drReshareChain) pick(override, manifestHint string, json jsonContributio
 		eddsaCount := len(head.eddsa) + extra.EdDSA
 		if head.hasEdDSA {
 			return "", warnings, &notEnoughSharesError{duplicates: duplicates, err: fmt.Errorf(
-				"not enough shares at any reshare (best candidate %s: %d/%d ECDSA, %d/%d EdDSA, need %d)",
-				ordered[0], ecdsaCount, head.threshold, eddsaCount, head.threshold, head.threshold)}
+				"%w (best candidate %s: %d/%d ECDSA, %d/%d EdDSA, need %d)",
+				ErrNotEnoughShares, ordered[0], ecdsaCount, head.threshold, eddsaCount, head.threshold, head.threshold)}
 		}
 		return "", warnings, &notEnoughSharesError{duplicates: duplicates, err: fmt.Errorf(
-			"not enough shares at any reshare (best candidate %s: %d ECDSA, need %d)",
-			ordered[0], ecdsaCount, head.threshold)}
+			"%w (best candidate %s: %d ECDSA, need %d)",
+			ErrNotEnoughShares, ordered[0], ecdsaCount, head.threshold)}
 	}
 	return "", warnings, fmt.Errorf("no reshares found in chain")
 }
