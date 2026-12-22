@@ -210,17 +210,36 @@ func TestDRReshareChain_Pick(t *testing.T) {
 		}
 	})
 
-	t.Run("manifest hint viable", func(t *testing.T) {
+	// The manifest is not signed: when the .dr links order the reshares, the newest viable one is
+	// chosen whatever the manifest names, and a warning says when the two disagree.
+	t.Run("manifest hint agrees with the chain", func(t *testing.T) {
 		c := drReshareChain{
 			"req-1": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2)},
 			"req-2": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2), previousRequestId: "req-1"},
 		}
-		got, _, err := c.pick("", "req-1", jsonContribution{})
+		got, warns, err := c.pick("", "req-2", jsonContribution{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if got != "req-1" {
-			t.Fatalf("manifest hint should pick req-1, got %q", got)
+		if got != "req-2" || len(warns) != 0 {
+			t.Fatalf("got %q with warnings %v, want req-2 and none", got, warns)
+		}
+	})
+
+	t.Run("manifest hint names an older viable reshare: newest chosen, warned", func(t *testing.T) {
+		c := drReshareChain{
+			"req-1": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2)},
+			"req-2": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2), previousRequestId: "req-1"},
+		}
+		got, warns, err := c.pick("", "req-1", jsonContribution{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got != "req-2" {
+			t.Fatalf("got %q, want req-2 from the chain, not the manifest's req-1", got)
+		}
+		if len(warns) != 1 || warns[0].Code != WarningReshareManifestDisagrees {
+			t.Fatalf("want one %s warning, got %v", WarningReshareManifestDisagrees, warns)
 		}
 	})
 
@@ -229,12 +248,44 @@ func TestDRReshareChain_Pick(t *testing.T) {
 			"req-1": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2)},
 			"req-2": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 1), previousRequestId: "req-1"},
 		}
-		got, _, err := c.pick("", "req-2", jsonContribution{})
+		got, warns, err := c.pick("", "req-2", jsonContribution{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if got != "req-1" {
 			t.Fatalf("should fall back to viable req-1, got %q", got)
+		}
+		if !hasCode(warns, WarningReshareFallback) || !hasCode(warns, WarningReshareManifestDisagrees) {
+			t.Fatalf("want fallback and manifest warnings, got %v", warns)
+		}
+	})
+
+	// Rounds the .dr links do not connect cannot be ordered from the files, so the manifest is
+	// the only information left; a viable round it names is used.
+	t.Run("unlinked rounds: manifest hint picks", func(t *testing.T) {
+		c := drReshareChain{
+			"round-a": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2)},
+			"round-b": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2)},
+		}
+		for _, hint := range []string{"round-a", "round-b"} {
+			got, warns, err := c.pick("", hint, jsonContribution{})
+			if err != nil {
+				t.Fatalf("hint %s: unexpected error: %v", hint, err)
+			}
+			if got != hint || len(warns) != 0 {
+				t.Fatalf("hint %s: got %q with warnings %v", hint, got, warns)
+			}
+		}
+	})
+
+	t.Run("unlinked rounds: hint not viable is ambiguous", func(t *testing.T) {
+		c := drReshareChain{
+			"round-a": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 1)},
+			"round-b": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2)},
+		}
+		_, _, err := c.pick("", "round-a", jsonContribution{})
+		if !errors.Is(err, ErrAmbiguousRootRequestID) {
+			t.Fatalf("want ErrAmbiguousRootRequestID, got %v", err)
 		}
 	})
 

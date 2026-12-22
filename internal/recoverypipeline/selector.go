@@ -36,21 +36,26 @@ func (c drReshareChain) pick(override, manifestHint string, json jsonContributio
 		}
 	}
 
-	// Manifest hint.
-	if manifestHint != "" {
-		if entry, ok := c[manifestHint]; ok {
-			extra, _ := jsonExtras(manifestHint, entry, json)
-			if hasQuorum(entry, extra.ECDSA, extra.EdDSA) {
-				return manifestHint, nil, nil
-			}
-		}
-	}
-
-	// Chain walk.
+	// The .dr files' previousRequestId links order the reshares. When they lead back to a single
+	// newest reshare, the newest one with enough shares is chosen from them alone: the bundle
+	// manifest's currentRequestId is not signed, so it never decides, and a warning says so when
+	// it names another reshare. When the links cannot order the reshares (more than one has
+	// nothing pointing to it, as with rounds whose files carry no link, or they form a cycle),
+	// the manifest is the only information left: a reshare it names that has enough shares is
+	// used, and otherwise the selection fails and asks for -request-id. Either way the recovered
+	// key is then checked against the public key in every share used.
 	ordered, roots := chainHead(c)
 
 	var warnings []Warning
 	if len(roots) > 1 {
+		if manifestHint != "" {
+			if entry, ok := c[manifestHint]; ok {
+				extra, _ := jsonExtras(manifestHint, entry, json)
+				if hasQuorum(entry, extra.ECDSA, extra.EdDSA) {
+					return manifestHint, nil, nil
+				}
+			}
+		}
 		sort.Strings(roots)
 		warnings = append(warnings, Warning{
 			Code:    WarningReshareAmbiguousRoot,
@@ -68,6 +73,14 @@ func (c drReshareChain) pick(override, manifestHint string, json jsonContributio
 				warnings = append(warnings, Warning{
 					Code:    WarningReshareFallback,
 					Message: fmt.Sprintf("chain head not viable, fell back to older reshare %s", reqID),
+				})
+			}
+			if manifestHint != "" && manifestHint != reqID {
+				warnings = append(warnings, Warning{
+					Code: WarningReshareManifestDisagrees,
+					Message: fmt.Sprintf("the bundle manifest names request %s as current, but the .dr files' previousRequestId links "+
+						"give %s as the newest reshare with enough shares; using %s (the manifest is not signed, so it does not decide)",
+						manifestHint, reqID, reqID),
 				})
 			}
 			return reqID, warnings, nil
