@@ -28,3 +28,22 @@ updates:
       scripts-npm:
         patterns:
           - "*"
+
+  # Go modules compiled into the recovery tool. One grouped PR per round. A new release
+  # waits a week before it is proposed (the cooldown does not apply to security updates).
+  # tss-lib is pinned to a commit through a replace directive and recorded in
+  # docs/dependencies-go.md, so it is updated by hand.
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "github.com/iofinnet/tss-lib/v3"
+      - dependency-name: "github.com/IoFinnet/threshlib/v3"
+    groups:
+      go-modules:
+        patterns:
+          - "*"
