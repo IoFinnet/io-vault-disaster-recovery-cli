@@ -27,16 +27,30 @@ import (
 // in a recovered key that its shares do not support.
 
 // FuzzSavedData feeds arbitrary bytes as a mnemonic-encrypted JSON backup (legacy flat-nonce
-// or mobile v4/v5 shape), as Prepare reads it before decrypting.
+// or mobile v4/v5 shape), as Prepare reads it before decrypting, next to a fixed second backup
+// holding other vaults. The reshare nonce picked for a vault must be the newest any file holds
+// for it, and a vault filter must keep exactly that vault's pick: no other vault may appear,
+// and no other vault's nonces may change it.
 func FuzzSavedData(f *testing.F) {
 	cv := `{"ciphertext":"AA==","cipherparams":{"iv":"000000000000000000000000","tag":"00000000000000000000000000000000"},"cipher":"aes-256-gcm","hash":"00"}`
-	f.Add([]byte(`{"vaults":{"v":{"2":` + cv + `,"3":` + cv + `}}}`))
-	f.Add([]byte(`{"vaults":{"v":{"currentRequestId":"r","requests":{"r":` + cv + `}}}}`))
-	f.Add([]byte(`{"vaults":{"v":{"currentRequestId":"x","requests":{}}}}`))
-	f.Add([]byte(`{"vaults":{"v":{"-1":{}}}}`))
-	f.Add([]byte(`{"vaults":{"v":{"99999999999999999999":{}}}}`))
+	f.Add([]byte(`{"vaults":{"v":{"2":`+cv+`,"3":`+cv+`}}}`), "")
+	f.Add([]byte(`{"vaults":{"v":{"currentRequestId":"r","requests":{"r":`+cv+`}}}}`), "")
+	f.Add([]byte(`{"vaults":{"v":{"currentRequestId":"x","requests":{}}}}`), "")
+	f.Add([]byte(`{"vaults":{"v":{"-1":{}}}}`), "")
+	f.Add([]byte(`{"vaults":{"v":{"99999999999999999999":{}}}}`), "")
+	// Several vaults, one of them selected; "w" and "x" hold newer nonces than "v".
+	f.Add([]byte(`{"vaults":{"v":{"1":`+cv+`,"2":`+cv+`},"w":{"9":`+cv+`},"x":{"4":`+cv+`}}}`), "v")
+	f.Add([]byte(`{"vaults":{"v":{"1":`+cv+`},"w":{"9":`+cv+`}}}`), "w")
+	f.Add([]byte(`{"vaults":{"x":{"2":`+cv+`},"y":{"currentRequestId":"r","requests":{"r":`+cv+`}}}}`), "y")
+	f.Add([]byte(`{"vaults":{"v":{"3":`+cv+`},"w":{"1":`+cv+`}}}`), "absent")
 
-	f.Fuzz(func(t *testing.T, raw []byte) {
+	// The second backup: "v" one reshare behind the seeds above, "w" ahead, "z" only here.
+	var other SavedData
+	if err := json.Unmarshal([]byte(`{"vaults":{"v":{"1":`+cv+`,"2":`+cv+`},"w":{"5":`+cv+`},"z":{"7":`+cv+`}}}`), &other); err != nil {
+		f.Fatal(err)
+	}
+
+	f.Fuzz(func(t *testing.T, raw []byte, vaultID string) {
 		path := filepath.Join(t.TempDir(), "backup.json")
 		if err := os.WriteFile(path, raw, 0o600); err != nil {
 			t.Fatal(err)
@@ -45,20 +59,53 @@ func FuzzSavedData(f *testing.F) {
 		if err != nil {
 			return
 		}
+		files := map[int]*SavedData{0: saved, 1: &other}
 		for _, override := range []bool{false, true} {
-			targets := newestLegacyNonces(map[int]*SavedData{0: saved}, "", 2, override)
-			for vID, entry := range saved.Vaults {
-				if !entry.IsLegacy {
-					if _, ok := entry.Requests[entry.CurrentRequestID]; !ok {
-						t.Fatalf("v4 entry %q accepted with an unknown current request", vID)
+			all := newestLegacyNonces(files, "", 2, override)
+			targets := newestLegacyNonces(files, vaultID, 2, override)
+
+			// The filter keeps the requested vault's pick unchanged and nothing else.
+			if vaultID != "" {
+				for vID := range targets {
+					if vID != vaultID {
+						t.Fatalf("filter %q: vault %q picked too", vaultID, vID)
 					}
-					continue
 				}
-				newest := newestLegacyNonce(entry.LegacyByNonce, 2, override)
-				if newest > -1 {
-					if _, ok := entry.LegacyByNonce[newest]; !ok || newest > targets[vID] {
-						t.Fatalf("vault %q: nonce %d picked, target %d", vID, newest, targets[vID])
+				want, ok := all[vaultID]
+				if got, gotOK := targets[vaultID]; got != want || gotOK != ok {
+					t.Fatalf("filter %q: picked nonce %d (%v), unfiltered %d (%v)", vaultID, got, gotOK, want, ok)
+				}
+			}
+
+			// Every legacy vault the filter admits is at the newest nonce any file holds for it.
+			newest := make(map[string]int)
+			for _, sd := range files {
+				for vID, entry := range sd.Vaults {
+					if !entry.IsLegacy {
+						if _, ok := entry.Requests[entry.CurrentRequestID]; !ok {
+							t.Fatalf("v4 entry %q accepted with an unknown current request", vID)
+						}
+						continue
 					}
+					if vaultID != "" && vID != vaultID {
+						continue
+					}
+					if n := newestLegacyNonce(entry.LegacyByNonce, 2, override); n > -1 {
+						if _, ok := entry.LegacyByNonce[n]; !ok {
+							t.Fatalf("vault %q: nonce %d picked, not in the entry", vID, n)
+						}
+						if prev, ok := newest[vID]; !ok || n > prev {
+							newest[vID] = n
+						}
+					}
+				}
+			}
+			if len(newest) != len(targets) {
+				t.Fatalf("filter %q: picked %v, newest nonces %v", vaultID, targets, newest)
+			}
+			for vID, n := range newest {
+				if got, ok := targets[vID]; !ok || got != n {
+					t.Fatalf("filter %q: vault %q at nonce %d, newest is %d", vaultID, vID, got, n)
 				}
 			}
 		}
@@ -189,8 +236,9 @@ func FuzzExpandBundle(f *testing.F) {
 	})
 }
 
-// fuzzChainNode is one reshare of a fuzzed chain.
+// fuzzChainNode is one reshare of a fuzzed chain, in the vault it names.
 type fuzzChainNode struct {
+	Vault     string `json:"v"`
 	ID        string `json:"id"`
 	Prev      string `json:"prev"`
 	Threshold int    `json:"t"`
@@ -199,57 +247,92 @@ type fuzzChainNode struct {
 	HasEdDSA  bool   `json:"hasEd"`
 }
 
-// FuzzReshareSelection builds a vault's .dr reshare chain and JSON-path contribution from the
-// input and runs the selection. The pick must be a reshare in the chain that has quorum, unless
-// it was forced by the override; listing always names a reshare of a non-empty chain.
-func FuzzReshareSelection(f *testing.F) {
-	f.Add([]byte(`[{"id":"a","t":2,"ec":2},{"id":"b","prev":"a","t":2,"ec":1}]`), "", "", "", uint8(0))
-	f.Add([]byte(`[{"id":"a","prev":"b","t":2,"ec":2},{"id":"b","prev":"a","t":2,"ec":2}]`), "", "a", "", uint8(1))
-	f.Add([]byte(`[{"id":"a","t":2,"ec":2},{"id":"c","t":2,"ec":2}]`), "", "", "c", uint8(2))
-	f.Add([]byte(`[{"id":"a","t":0,"ec":0,"hasEd":true}]`), "a", "", "a", uint8(3))
+// fuzzChains groups fuzzed reshares into per-vault chains, as processDRFile does. With only
+// set, reshares of other vaults are left out.
+func fuzzChains(nodes []fuzzChainNode, only string, filter bool) map[string]drReshareChain {
+	chains := make(map[string]drReshareChain)
+	for _, n := range nodes {
+		if filter && n.Vault != only {
+			continue
+		}
+		entry := &drVaultShares{threshold: n.Threshold, previousRequestId: n.Prev, hasEdDSA: n.HasEdDSA}
+		for i := 0; i < min(max(n.ECDSA, 0), 64); i++ {
+			s := &ecdsa_keygen.LocalPartySaveData{}
+			s.ShareID, s.Xi = big.NewInt(int64(i+1)), big.NewInt(1)
+			entry.ecdsa = append(entry.ecdsa, s)
+		}
+		for i := 0; i < min(max(n.EdDSA, 0), 64); i++ {
+			s := &eddsa_keygen.LocalPartySaveData{}
+			s.ShareID, s.Xi = big.NewInt(int64(i+1)), big.NewInt(1)
+			entry.eddsa = append(entry.eddsa, s)
+		}
+		if chains[n.Vault] == nil {
+			chains[n.Vault] = make(drReshareChain)
+		}
+		chains[n.Vault][n.ID] = entry
+	}
+	return chains
+}
 
-	f.Fuzz(func(t *testing.T, raw []byte, override, hint, jsonRequestID string, jsonShares uint8) {
+// FuzzReshareSelection builds .dr reshare chains for several vaults and a JSON-path
+// contribution for the requested one, and runs the selection for that vault. The pick must be
+// a reshare in the requested vault's chain that has quorum, unless it was forced by the
+// override, and must be the pick made when no other vault's files are present: reshares of
+// other vaults, even under the same request ids, must not change it. Listing always names a
+// reshare of a non-empty chain.
+func FuzzReshareSelection(f *testing.F) {
+	f.Add([]byte(`[{"id":"a","t":2,"ec":2},{"id":"b","prev":"a","t":2,"ec":1}]`), "", "", "", "", uint8(0))
+	f.Add([]byte(`[{"id":"a","prev":"b","t":2,"ec":2},{"id":"b","prev":"a","t":2,"ec":2}]`), "", "", "a", "", uint8(1))
+	f.Add([]byte(`[{"id":"a","t":2,"ec":2},{"id":"c","t":2,"ec":2}]`), "", "", "", "c", uint8(2))
+	f.Add([]byte(`[{"id":"a","t":0,"ec":0,"hasEd":true}]`), "", "a", "", "a", uint8(3))
+	// Two vaults under the same request ids: "v" falls back to "a", "w" has quorum at "b".
+	twoVaults := []byte(`[{"v":"v","id":"a","t":2,"ec":2},{"v":"v","id":"b","prev":"a","t":2,"ec":1},` +
+		`{"v":"w","id":"a","t":2,"ec":1},{"v":"w","id":"b","prev":"a","t":2,"ec":2}]`)
+	f.Add(twoVaults, "v", "", "", "", uint8(0))
+	f.Add(twoVaults, "w", "", "", "", uint8(0))
+	f.Add(twoVaults, "v", "", "b", "", uint8(0))
+	// The requested vault has no quorum anywhere; another vault has a full chain.
+	f.Add([]byte(`[{"v":"v","id":"a","t":3,"ec":1},{"v":"w","id":"a","t":2,"ec":2},{"v":"w","id":"c","prev":"a","t":2,"ec":2}]`),
+		"v", "", "c", "", uint8(1))
+	// Only another vault holds the override.
+	f.Add([]byte(`[{"v":"v","id":"a","t":2,"ec":2},{"v":"w","id":"z","t":2,"ec":2}]`), "v", "z", "", "", uint8(0))
+
+	f.Fuzz(func(t *testing.T, raw []byte, vaultID, override, hint, jsonRequestID string, jsonShares uint8) {
 		var nodes []fuzzChainNode
 		if json.Unmarshal(raw, &nodes) != nil || len(nodes) > 64 {
 			return
 		}
-		chain := make(drReshareChain)
-		for _, n := range nodes {
-			entry := &drVaultShares{threshold: n.Threshold, previousRequestId: n.Prev, hasEdDSA: n.HasEdDSA}
-			for i := 0; i < min(max(n.ECDSA, 0), 64); i++ {
-				s := &ecdsa_keygen.LocalPartySaveData{}
-				s.ShareID, s.Xi = big.NewInt(int64(i+1)), big.NewInt(1)
-				entry.ecdsa = append(entry.ecdsa, s)
-			}
-			for i := 0; i < min(max(n.EdDSA, 0), 64); i++ {
-				s := &eddsa_keygen.LocalPartySaveData{}
-				s.ShareID, s.Xi = big.NewInt(int64(i+1)), big.NewInt(1)
-				entry.eddsa = append(entry.eddsa, s)
-			}
-			chain[n.ID] = entry
-		}
+		chains := fuzzChains(nodes, "", false)
+		chain := chains[vaultID]
 		jsonPart := jsonContribution{RequestID: jsonRequestID, ECDSA: int(jsonShares % 8), EdDSA: int(jsonShares / 32)}
 
 		picked, _, err := chain.pick(override, hint, jsonPart)
 		if err == nil && picked != "" {
 			entry, ok := chain[picked]
 			if !ok {
-				t.Fatalf("picked %q, not in the chain", picked)
+				t.Fatalf("vault %q: picked %q, not in its chain", vaultID, picked)
 			}
 			if picked != override {
 				extra, _ := jsonExtras(picked, entry, jsonPart)
 				if !hasQuorum(entry, extra.ECDSA, extra.EdDSA) {
-					t.Fatalf("picked %q without quorum", picked)
+					t.Fatalf("vault %q: picked %q without quorum", vaultID, picked)
 				}
 			}
 		}
-		listed := chain.pickForListing()
-		if _, ok := chain[listed]; len(chain) > 0 && !ok {
-			t.Fatalf("listing picked %q, not in the chain", listed)
+		alone := fuzzChains(nodes, vaultID, true)[vaultID]
+		alonePicked, _, aloneErr := alone.pick(override, hint, jsonPart)
+		if alonePicked != picked || (aloneErr == nil) != (err == nil) {
+			t.Fatalf("vault %q: picked %q (%v) beside other vaults, %q (%v) alone", vaultID, picked, err, alonePicked, aloneErr)
 		}
-		ordered, _ := chainHead(chain)
-		if len(ordered) > len(chain) {
-			t.Fatalf("chain walk visited %d reshares of %d", len(ordered), len(chain))
+		for vID, c := range chains {
+			listed := c.pickForListing()
+			if _, ok := c[listed]; !ok {
+				t.Fatalf("vault %q: listing picked %q, not in its chain", vID, listed)
+			}
+			ordered, _ := chainHead(c)
+			if len(ordered) > len(c) {
+				t.Fatalf("vault %q: chain walk visited %d reshares of %d", vID, len(ordered), len(c))
+			}
 		}
 	})
 }
