@@ -316,7 +316,10 @@ ZIP entries are checked from the archive's directory first and again while decom
 the directory can lie. A legacy ZIP (of JSON or `.dr` files) with an entry over a limit, a path
 that leaves the archive (`../`, an absolute path, a backslash), a link or a nested archive is
 refused as a whole. In a Virtual Signer bundle such an entry is skipped instead, with a
-`bundle.entry-ignored` warning, and the other `.dr` files are still read.
+`bundle.entry-ignored` warning, and the other `.dr` files are still read. A bundle's
+`manifest.json` is held to the same entry limits and its bytes count towards the archive's
+decompressed total; one over a limit is ignored (`manifest.ignored`) and the `.dr` files are
+read without it.
 
 Share files are also checked before they count towards the threshold: a share without an ID,
 with an ID of zero (modulo the curve order) or without a secret is refused; the same signer
