@@ -28,6 +28,7 @@ const (
 	WarningBundleFileMismatch   WarningCode = "bundle.file-mismatch" // kept anyway, or declared-but-absent
 	WarningDuplicateArtifact    WarningCode = "input.duplicate-artifact"
 	WarningDuplicateShare       WarningCode = "input.duplicate-share"
+	WarningEnvelopeMismatch     WarningCode = "input.envelope-mismatch" // .dr envelope disagrees with its payload; payload wins
 	WarningCleanupFailed        WarningCode = "cleanup.failed"
 	WarningReshareAmbiguousRoot WarningCode = "reshare.ambiguous-root"
 	WarningReshareFallback      WarningCode = "reshare.fallback-older"

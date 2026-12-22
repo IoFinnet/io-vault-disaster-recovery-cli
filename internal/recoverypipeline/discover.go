@@ -21,7 +21,16 @@ type Artifact struct {
 	Path          string
 	Mnemonics     string // empty for Virtual Signer .dr files
 	SourceID      string // bundle filename, or the input path for direct inputs
+	Entry         string // path inside the bundle, for bundle entries
 	ContentSHA256 string
+}
+
+// label names the artifact in messages: its entry and bundle for a bundle entry, else its path.
+func (a Artifact) label(p ErrorPresentation) string {
+	if a.Entry != "" {
+		return fmt.Sprintf("%s in %s", ui.PlainText(a.Entry), p.path(a.SourceID))
+	}
+	return p.path(a.Path)
 }
 
 // BundleInfo is manifest metadata for a later selection step. Identifiers only.

@@ -165,7 +165,7 @@ func processBundleEntry(f *zip.File, st *expandState) (art *Artifact, warnings [
 	// Keep + reconcile: mismatch/problems warn only; metadata never vetoes.
 	st.extractedByKey[key] = f.Name
 	warnings = reconcileKept(f.Name, st.sourceID, written, sum, df, isDeclared, st.hasManifest)
-	return &Artifact{Path: destPath, SourceID: st.sourceID, ContentSHA256: sum}, warnings, false
+	return &Artifact{Path: destPath, SourceID: st.sourceID, Entry: f.Name, ContentSHA256: sum}, warnings, false
 }
 
 func indexManifest(manifest *bundleManifest, sourceID string) (*BundleInfo, map[string]declaredFile, int64) {

@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-
-	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 )
 
 // pick selects which reshare to recover from this chain. Returns "" with no error
@@ -84,11 +82,11 @@ func (c drReshareChain) pick(override, manifestHint string, json jsonContributio
 		eddsaCount := len(head.eddsa) + extra.EdDSA
 		if head.hasEdDSA {
 			return "", warnings, &notEnoughSharesError{duplicates: duplicates, err: fmt.Errorf(
-				"not enough shares at any reshare (best candidate %s: %d/%d ECDSA, %d/%d EdDSA, need %d)",
+				"not enough shares at any reshare (best candidate %s: %d/%d distinct ECDSA, %d/%d distinct EdDSA, need %d)",
 				ordered[0], ecdsaCount, head.threshold, eddsaCount, head.threshold, head.threshold)}
 		}
 		return "", warnings, &notEnoughSharesError{duplicates: duplicates, err: fmt.Errorf(
-			"not enough shares at any reshare (best candidate %s: %d ECDSA, need %d)",
+			"not enough shares at any reshare (best candidate %s: %d distinct ECDSA, need %d)",
 			ordered[0], ecdsaCount, head.threshold)}
 	}
 	return "", warnings, fmt.Errorf("no reshares found in chain")
@@ -181,8 +179,8 @@ func jsonExtras(reqID string, entry *drVaultShares, json jsonContribution) (json
 	if json.RequestID != "" && json.RequestID != reqID {
 		return jsonContribution{}, 0
 	}
-	sharedECDSA := countShared(json.ECDSAShareIDs, entry.ecdsa, ecdsaSecrets)
-	sharedEdDSA := countShared(json.EdDSAShareIDs, entry.eddsa, eddsaSecrets)
+	sharedECDSA := countShared(json.ECDSAShareIDs, entry.ecdsa, ecdsaSecrets, ecdsaOrder())
+	sharedEdDSA := countShared(json.EdDSAShareIDs, entry.eddsa, eddsaSecrets, eddsaOrder())
 	json.ECDSA -= sharedECDSA
 	json.EdDSA -= sharedEdDSA
 	return json, max(sharedECDSA, sharedEdDSA)
@@ -210,49 +208,4 @@ func rejectOnRequestIDDisagreement(vID, requestID string, clearVaults ClearVault
 	}
 	vaultLastRequestIDs[vID] = requestID
 	return nil
-}
-
-// pickLastLegacyNonce picks the highest nonce surviving the -nonce override, warning if it
-// disagrees with another legacy file's pick for the same vault. The warning's CLI-flag wording is
-// swapped for a neutral one when presentation.Path is set (the web frontend). Returns -1 if no
-// nonce survives the override.
-func pickLastLegacyNonce(nonces map[int]bool, vID string, clearVaults ClearVaultMap, nonceOverride int, nonceOverrideSet bool,
-	justListingVaults bool, vaultLastLegacyNonces map[string]int, presentation ErrorPresentation) int {
-
-	lastReshareNonce := -1
-	for nonce := range nonces {
-		// support the -nonce flag to override the last reshare nonce we use
-		if !justListingVaults && nonceOverrideSet && nonceOverride != nonce {
-			continue
-		}
-		if nonce > lastReshareNonce {
-			lastReshareNonce = nonce
-		}
-	}
-	if lastReshareNonce == -1 {
-		return -1
-	}
-	if glbLastReShareNonce, ok := vaultLastLegacyNonces[vID]; ok && glbLastReShareNonce != lastReshareNonce {
-		vaultName := vID
-		if cv, ok2 := clearVaults[vID]; ok2 && cv != nil {
-			vaultName = cv.Name
-		}
-		if presentation.Path == nil {
-			fmt.Println(ui.PlainTextf("\n⚠ Non matching reshare nonce for vault `%s`. You may have to specify prior reshare config with -nonce and -threshold when recovering that vault.", vaultName))
-			if lastReshareNonce-1 >= 0 {
-				fmt.Println(ui.PlainTextf("⚠ If you have problems recovering that vault, you could try: -vault-id %s -nonce %d -threshold x. Replace x with previous vault threshold.", vID, lastReshareNonce-1))
-			} else {
-				fmt.Println()
-			}
-		} else {
-			fmt.Println(ui.PlainTextf("\n⚠ Non matching reshare nonce for vault `%s`. You may have to specify a prior reshare config when recovering that vault.", vaultName))
-			if lastReshareNonce-1 >= 0 {
-				fmt.Println(ui.PlainTextf("⚠ If you have problems recovering that vault, try the previous reshare nonce (%d) and that reshare's threshold.", lastReshareNonce-1))
-			} else {
-				fmt.Println()
-			}
-		}
-	}
-	vaultLastLegacyNonces[vID] = lastReshareNonce
-	return lastReshareNonce
 }

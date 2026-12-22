@@ -121,8 +121,8 @@ func runTool(inputs *recoverypipeline.InputSet, vaultID string, nonceOverride in
 	vssSharesECDSA := make(vss.Shares, len(vaultAllSharesECDSA[vaultID]))
 	vssSharesEDDSA := make(vss.Shares, len(vaultAllSharesEDDSA[vaultID]))
 	if len(vaultAllSharesECDSA[vaultID]) < tPlus1 {
-		welp = fmt.Errorf("⚠ not enough shares. are you using the newest files? (need %d, have %d)",
-			tPlus1, len(vaultAllSharesECDSA[vaultID]))
+		welp = fmt.Errorf("⚠ not enough shares for vault %s: need %d distinct shares, have %d. Are you using the newest files?",
+			vaultID, tPlus1, len(vaultAllSharesECDSA[vaultID]))
 		return
 	}
 	var share0ECDSAPubKey, share0EDDSAPubKey *crypto.ECPoint

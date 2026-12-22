@@ -28,7 +28,7 @@ func TestDedupShares_DropsRepeatedSigner(t *testing.T) {
 	ec := []*ecdsa_keygen.LocalPartySaveData{ecdsaShare(1, 10), ecdsaShare(2, 20), ecdsaShare(1, 10)}
 	ed := []*eddsa_keygen.LocalPartySaveData{eddsaShare(5, 50), eddsaShare(6, 60), eddsaShare(5, 50)}
 
-	keptEC, keptED, dropped, err := dedupShares(ec, ed)
+	keptEC, keptED, dropped, err := dedupShares(ec, ed, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -46,7 +46,7 @@ func TestDedupShares_DropsRepeatedSigner(t *testing.T) {
 func TestDedupShares_NoDuplicates(t *testing.T) {
 	ec := []*ecdsa_keygen.LocalPartySaveData{ecdsaShare(1, 10), ecdsaShare(2, 20)}
 
-	keptEC, keptED, dropped, err := dedupShares(ec, nil)
+	keptEC, keptED, dropped, err := dedupShares(ec, nil, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestDedupShares_NoDuplicates(t *testing.T) {
 func TestDedupShares_ConflictingSecret(t *testing.T) {
 	ec := []*ecdsa_keygen.LocalPartySaveData{ecdsaShare(1, 10), ecdsaShare(1, 11), ecdsaShare(2, 20)}
 
-	keptEC, _, _, err := dedupShares(ec, nil)
+	keptEC, _, _, err := dedupShares(ec, nil, nil)
 	if err == nil {
 		t.Fatal("want error for one ShareID carrying two different secrets")
 	}

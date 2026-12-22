@@ -136,9 +136,6 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 	vaultAllSharesECDSA := make(VaultAllSharesECDSA, len(artifacts)*16) // headroom
 	vaultAllSharesEDDSA := make(VaultAllSharesEdDSA, len(artifacts)*16)
 	vaultHasEDDSA := make(map[string]bool, len(artifacts)*16)
-	// vaultLastLegacyNonces tracks disagreement across legacy flat-nonce JSON files only (a
-	// nonce is never comparable to a request id, so it can't share a tracker with the below).
-	vaultLastLegacyNonces := make(map[string]int, len(artifacts)*16)
 	// vaultLastRequestIDs tracks disagreement across v4 JSON entries and the .dr chain's resolved
 	// head for a vault, regardless of which of those two sources produced the value.
 	vaultLastRequestIDs := make(map[string]string, len(artifacts)*16)
@@ -153,30 +150,40 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 	// RequestId), so they're grouped by vault+requestId here and folded in below once every input
 	// file has been seen, walking the chain to find each vault's current reshare.
 	drSharesByVault := make(map[string]drReshareChain, len(artifacts))
+	// origins names the input file of every decoded share, for errors about a share.
+	origins := make(shareOrigins)
+	var selectionWarnings []Warning
+
+	// Read every JSON backup first: the reshare of a legacy flat-nonce vault is chosen across all
+	// files (see newestLegacyNonces), so it must be known before any file's shares are taken.
+	savedByArtifact := make(map[int]*SavedData, len(artifacts))
+	for i, artifact := range artifacts {
+		if isDRArtifact(artifact) {
+			continue
+		}
+		saveData, err := readSavedData(artifact, presentation)
+		if err != nil {
+			welp = err
+			return
+		}
+		savedByArtifact[i] = saveData
+	}
+	legacyTargets := newestLegacyNonces(savedByArtifact, vaultID, nonceOverride, nonceOverrideSet && !justListingVaults)
 
 	// Process each vault data file
-	for _, artifact := range artifacts {
-		if strings.EqualFold(filepath.Ext(artifact.Path), ".dr") {
-			if err := processDRFile(artifact.Path, privateKeysPEM, vaultID, justListingVaults, drSharesByVault, presentation); err != nil {
+	for i, artifact := range artifacts {
+		if isDRArtifact(artifact) {
+			drWarnings, err := processDRFile(artifact, privateKeysPEM, vaultID, justListingVaults, drSharesByVault, origins, presentation)
+			selectionWarnings = append(selectionWarnings, drWarnings...)
+			if err != nil {
 				welp = err
 				return
 			}
 			continue
 		}
 
-		saveData := new(SavedData)
-
-		content, err := os.ReadFile(artifact.Path)
-		if err != nil {
-			redactedPath, redactedErr := presentation.path(artifact.Path), presentation.err(err)
-			log.Printf("⚠ failed to read file(%s): %s", redactedPath, redactedErr)
-			welp = fmt.Errorf("⚠ failed to read file (%s): %s", redactedPath, redactedErr)
-			return
-		}
-		if err := json.Unmarshal(content, saveData); err != nil {
-			welp = errors2.Wrapf(err, "⚠ invalid saveData format - is this an old backup file? (code: 1)")
-			return
-		}
+		saveData := savedByArtifact[i]
+		source := artifact.label(presentation)
 
 		// phrase -> key
 		aesKey32, err := bip39.EntropyFromMnemonic(artifact.Mnemonics)
@@ -201,15 +208,17 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 			var cipheredVault CipheredVault
 			var lastRequestID string
 			if entry.IsLegacy {
-				// take the highest reshareNonce we have saved (best effort)
-				nonces := make(map[int]bool, len(entry.LegacyByNonce))
-				for nonce := range entry.LegacyByNonce {
-					nonces[nonce] = true
-				}
-				lastReshareNonce := pickLastLegacyNonce(nonces, vID, clearVaults, nonceOverride, nonceOverrideSet, justListingVaults, vaultLastLegacyNonces, presentation)
+				// take the highest reshareNonce this file has saved, honoring the nonce override
+				lastReshareNonce := newestLegacyNonce(entry.LegacyByNonce, nonceOverride, nonceOverrideSet && !justListingVaults)
 				if lastReshareNonce == -1 {
-					//welp = fmt.Errorf("⚠ no share data found for vault `%s` in save file", vID)
 					continue // not a show stopper
+				}
+				if target := legacyTargets[vID]; lastReshareNonce < target {
+					// Another file holds a newer reshare of this vault: this one predates it (for
+					// example a signer the newer reshare removed). Its shares would reconstruct a
+					// wrong key alongside the newer ones, so it is left out.
+					selectionWarnings = append(selectionWarnings, legacyNonceSetAsideWarning(vID, source, lastReshareNonce, target))
+					continue
 				}
 				cipheredVault = entry.LegacyByNonce[lastReshareNonce]
 				lastRequestID = strconv.Itoa(lastReshareNonce)
@@ -335,6 +344,7 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 				if vaultSharesECDSA, welp = inflateSharesForCurve[ecdsa_keygen.LocalPartySaveData](sharesECDSA, justListingVaults); welp != nil {
 					return
 				}
+				recordOrigins(origins, vaultSharesECDSA, source)
 				if _, ok := vaultAllSharesECDSA[vID]; !ok {
 					vaultAllSharesECDSA[vID] = make([]*ecdsa_keygen.LocalPartySaveData, 0, len(sharesECDSA))
 				}
@@ -345,6 +355,7 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 					if vaultSharesEDDSA, welp = inflateSharesForCurve[eddsa_keygen.LocalPartySaveData](sharesEDDSA, justListingVaults); welp != nil {
 						return
 					}
+					recordOrigins(origins, vaultSharesEDDSA, source)
 					if _, ok := vaultAllSharesEDDSA[vID]; !ok {
 						vaultAllSharesEDDSA[vID] = make([]*eddsa_keygen.LocalPartySaveData, 0, len(sharesEDDSA))
 						vaultHasEDDSA[vID] = true
@@ -389,6 +400,8 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 					welp = fmt.Errorf("no ECDSA shares found for vault %s in mobile backup", vID)
 					return
 				}
+				recordOrigins(origins, parsedMobile.ECDSA, source)
+				recordOrigins(origins, parsedMobile.EdDSA, source)
 				vaultAllSharesECDSA[vID] = append(vaultAllSharesECDSA[vID], parsedMobile.ECDSA...)
 				if parsedMobile.HasEdDSA {
 					vaultAllSharesEDDSA[vID] = append(vaultAllSharesEDDSA[vID], parsedMobile.EdDSA...)
@@ -404,14 +417,13 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 	// (or honor a -request-id override) to find its current reshare, then merge that reshare's
 	// shares into the same pools used by the JSON path.
 	bundleHints := inputs.BundleCurrentRequestIDs()
-	var selectionWarnings []Warning
 
 	// Collapse signers supplied through several files before the selection compares share counts
 	// against thresholds; a signer present in both paths is handled by jsonExtras and below.
 	droppedShares := make(map[string]int)
 	dedup := func(vID, where string, ec []*ecdsa_keygen.LocalPartySaveData, ed []*eddsa_keygen.LocalPartySaveData) (
 		[]*ecdsa_keygen.LocalPartySaveData, []*eddsa_keygen.LocalPartySaveData, error) {
-		keptEC, keptED, dropped, err := dedupShares(ec, ed)
+		keptEC, keptED, dropped, err := dedupShares(ec, ed, origins)
 		if err != nil && !justListingVaults {
 			return nil, nil, fmt.Errorf("⚠ vault %s%s: %w", vID, where, err)
 		}
@@ -458,8 +470,8 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 					ECDSA:     len(vaultAllSharesECDSA[vID]),
 					EdDSA:     len(vaultAllSharesEDDSA[vID]),
 
-					ECDSAShareIDs: shareIDs(vaultAllSharesECDSA[vID], ecdsaSecrets),
-					EdDSAShareIDs: shareIDs(vaultAllSharesEDDSA[vID], eddsaSecrets),
+					ECDSAShareIDs: shareIDs(vaultAllSharesECDSA[vID], ecdsaSecrets, ecdsaOrder()),
+					EdDSAShareIDs: shareIDs(vaultAllSharesEDDSA[vID], eddsaSecrets, eddsaOrder()),
 				},
 			)
 			if err != nil {
@@ -569,19 +581,94 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 	}, nil
 }
 
+// isDRArtifact reports whether an input is a Virtual Signer .dr file rather than a JSON backup.
+func isDRArtifact(a Artifact) bool {
+	return strings.EqualFold(filepath.Ext(a.Path), ".dr")
+}
+
+// readSavedData reads and decodes one mnemonic-encrypted JSON backup (legacy flat-nonce or
+// mobile v4/v5). Nothing is decrypted yet.
+func readSavedData(artifact Artifact, presentation ErrorPresentation) (*SavedData, error) {
+	content, err := os.ReadFile(artifact.Path)
+	if err != nil {
+		redactedPath, redactedErr := presentation.path(artifact.Path), presentation.err(err)
+		log.Printf("⚠ failed to read file(%s): %s", redactedPath, redactedErr)
+		return nil, fmt.Errorf("⚠ failed to read file (%s): %s", redactedPath, redactedErr)
+	}
+	saveData := new(SavedData)
+	if err := json.Unmarshal(content, saveData); err != nil {
+		return nil, errors2.Wrapf(err, "⚠ invalid saveData format - is this an old backup file? (code: 1)")
+	}
+	return saveData, nil
+}
+
+// newestLegacyNonce returns the highest reshare nonce in one legacy vault entry, or only the
+// override when it is set (and present). Returns -1 when no nonce qualifies.
+func newestLegacyNonce(byNonce map[int]CipheredVault, nonceOverride int, useOverride bool) int {
+	newest := -1
+	for nonce := range byNonce {
+		if useOverride && nonce != nonceOverride {
+			continue
+		}
+		newest = max(newest, nonce)
+	}
+	return newest
+}
+
+// newestLegacyNonces picks, per legacy flat-nonce vault, the reshare nonce to recover: the
+// highest one any input file holds for it. Legacy files carry no chain pointer, so this is the
+// only signal of which reshare is current; files whose own newest nonce is older are set aside
+// rather than mixed in. With vaultID set, only that vault is considered.
+func newestLegacyNonces(saved map[int]*SavedData, vaultID string, nonceOverride int, useOverride bool) map[string]int {
+	targets := make(map[string]int)
+	for _, sd := range saved {
+		for vID, entry := range sd.Vaults {
+			if !entry.IsLegacy || (vaultID != "" && vID != vaultID) {
+				continue
+			}
+			if newest := newestLegacyNonce(entry.LegacyByNonce, nonceOverride, useOverride); newest > -1 {
+				if prev, ok := targets[vID]; !ok || newest > prev {
+					targets[vID] = newest
+				}
+			}
+		}
+	}
+	return targets
+}
+
+func legacyNonceSetAsideWarning(vID, source string, nonce, target int) Warning {
+	return Warning{
+		Code:    WarningReshareFallback,
+		VaultID: vID,
+		Message: fmt.Sprintf("set aside %s: its newest reshare nonce is %d, but another file is at reshare nonce %d "+
+			"(it may belong to a signer removed by that reshare). To recover the older reshare instead, "+
+			"set the reshare nonce override to %d with that reshare's threshold", source, nonce, target, nonce),
+	}
+}
+
+// recordOrigins notes the input file every share in shares came from.
+func recordOrigins[T any](origins shareOrigins, shares []*T, source string) {
+	for _, s := range shares {
+		origins[s] = source
+	}
+}
+
 // processDRFile decrypts a Virtual Signer .dr file and folds its shares into the same per-vault
 // share pools the legacy mnemonic-encrypted path populates, so a single recovery run can mix both
-// file formats for the same vault.
-func processDRFile(path string, privateKeysPEM [][]byte, vaultID string, justListingVaults bool,
-	drSharesByVault map[string]drReshareChain, presentation ErrorPresentation) error {
+// file formats for the same vault. The warnings it returns report envelope metadata that
+// disagrees with the authenticated payload.
+func processDRFile(artifact Artifact, privateKeysPEM [][]byte, vaultID string, justListingVaults bool,
+	drSharesByVault map[string]drReshareChain, origins shareOrigins, presentation ErrorPresentation) ([]Warning, error) {
 
+	path := artifact.Path
+	source := artifact.label(presentation)
 	if len(privateKeysPEM) == 0 {
-		return fmt.Errorf("⚠ %s %w", presentation.path(path), ErrPrivateKeyRequired)
+		return nil, fmt.Errorf("⚠ %s %w", source, ErrPrivateKeyRequired)
 	}
 
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("⚠ failed to read file(%s): %s", presentation.path(path), presentation.err(err))
+		return nil, fmt.Errorf("⚠ failed to read file(%s): %s", source, presentation.err(err))
 	}
 
 	// Try every key. DecryptAndParse rejects a bad envelope before spending a decapsulation, so a
@@ -601,10 +688,10 @@ func processDRFile(path string, privateKeysPEM [][]byte, vaultID string, justLis
 	}
 	if parsed == nil {
 		if len(privateKeysPEM) > 1 {
-			return fmt.Errorf("⚠ failed to decrypt %s: %s (tried %d keys)",
-				presentation.path(path), presentation.err(firstErr), len(privateKeysPEM))
+			return nil, fmt.Errorf("⚠ failed to decrypt %s: %s (tried %d keys)",
+				source, presentation.err(firstErr), len(privateKeysPEM))
 		}
-		return fmt.Errorf("⚠ failed to decrypt %s: %s", presentation.path(path), presentation.err(firstErr))
+		return nil, fmt.Errorf("⚠ failed to decrypt %s: %s", source, presentation.err(firstErr))
 	}
 
 	// The reconstructed vault ID and threshold come from the decrypted (AEAD-authenticated)
@@ -620,15 +707,29 @@ func processDRFile(path string, privateKeysPEM [][]byte, vaultID string, justLis
 
 	// only look at the vault we're interested in, if one was supplied
 	if !justListingVaults && vID != vaultID {
-		return nil
+		return nil, nil
+	}
+	if vID == "" {
+		return nil, fmt.Errorf("⚠ %s does not carry a vault id in its encrypted payload", source)
 	}
 	if threshold < 1 {
-		return fmt.Errorf("⚠ %s does not carry a valid threshold", presentation.path(path))
+		return nil, fmt.Errorf("⚠ %s does not carry a valid threshold", source)
+	}
+
+	// The payload decides; a different envelope vault id is reported so the user can see that
+	// the file was relabelled or mixed up, but the share is kept.
+	var warnings []Warning
+	if parsed.Envelope.VaultId != vID {
+		warnings = append(warnings, Warning{
+			Code: WarningEnvelopeMismatch, SourceID: artifact.SourceID, VaultID: vID,
+			Message: fmt.Sprintf("%s: the file's envelope names vault %q but its encrypted payload belongs to vault %s; "+
+				"using the payload's vault id", source, ui.PlainText(parsed.Envelope.VaultId), vID),
+		})
 	}
 
 	requestID := parsed.Envelope.RequestId
 	if requestID == "" {
-		return fmt.Errorf("⚠ %s does not carry a requestId", presentation.path(path))
+		return warnings, fmt.Errorf("⚠ %s does not carry a requestId", source)
 	}
 	byRequestID, ok := drSharesByVault[vID]
 	if !ok {
@@ -640,29 +741,31 @@ func processDRFile(path string, privateKeysPEM [][]byte, vaultID string, justLis
 		entry = &drVaultShares{threshold: threshold, previousRequestId: parsed.Envelope.PreviousRequestId}
 		byRequestID[requestID] = entry
 	} else if entry.threshold != threshold {
-		return fmt.Errorf("⚠ %s: threshold %d disagrees with another .dr file at the same request %s for vault %s (%d)",
-			presentation.path(path), threshold, requestID, vID, entry.threshold)
+		return warnings, fmt.Errorf("⚠ %s: threshold %d disagrees with another .dr file at the same request %s for vault %s (%d)",
+			source, threshold, requestID, vID, entry.threshold)
 	} else if entry.previousRequestId != parsed.Envelope.PreviousRequestId {
-		return fmt.Errorf("⚠ %s: previous request id %q disagrees with another .dr file at the same request %s for vault %s (%q)",
-			presentation.path(path), parsed.Envelope.PreviousRequestId, requestID, vID, entry.previousRequestId)
+		return warnings, fmt.Errorf("⚠ %s: previous request id %q disagrees with another .dr file at the same request %s for vault %s (%q)",
+			source, parsed.Envelope.PreviousRequestId, requestID, vID, entry.previousRequestId)
 	}
 
 	switch parsed.Kind {
 	case dr.KindECDSA:
 		shares, err := parsed.ECDSA.ToECDSASaveData()
 		if err != nil {
-			return fmt.Errorf("⚠ %s: %s", presentation.path(path), err)
+			return warnings, fmt.Errorf("⚠ %s: %s", source, err)
 		}
+		recordOrigins(origins, shares, source)
 		entry.ecdsa = append(entry.ecdsa, shares...)
 	case dr.KindEdDSA:
 		shares, err := parsed.EdDSA.ToEdDSASaveData()
 		if err != nil {
-			return fmt.Errorf("⚠ %s: %s", presentation.path(path), err)
+			return warnings, fmt.Errorf("⚠ %s: %s", source, err)
 		}
+		recordOrigins(origins, shares, source)
 		entry.eddsa = append(entry.eddsa, shares...)
 		entry.hasEdDSA = true
 	}
-	return nil
+	return warnings, nil
 }
 
 // ensureClearVaultThreshold makes sure a ClearVault entry exists for a vault (a vault first seen
