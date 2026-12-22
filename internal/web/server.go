@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -380,20 +381,25 @@ func (s *Server) handleRecovery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get optional parameters
-	nonceOverride := 0
-	nonceOverrideProvided := false
-	if nonceOverrideStr := r.FormValue("nonceOverride"); nonceOverrideStr != "" {
-		nonceOverrideProvided = true
-		fmt.Sscanf(nonceOverrideStr, "%d", &nonceOverride)
+	// Get optional parameters. An empty field leaves the override unset; anything else must be
+	// a whole number, or the request is refused rather than run with a guessed value.
+	nonceOverride, nonceOverrideProvided, err := parseOverride(r, "nonceOverride")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 	nonceOverrideSet := nonceOverrideProvided && nonceOverride > -1
 
 	requestIDOverride := r.FormValue("requestIdOverride")
 
-	quorumOverride := 0
-	if quorumOverrideStr := r.FormValue("quorumOverride"); quorumOverrideStr != "" {
-		fmt.Sscanf(quorumOverrideStr, "%d", &quorumOverride)
+	quorumOverride, _, err := parseOverride(r, "quorumOverride")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if quorumOverride < 0 {
+		http.Error(w, "invalid quorumOverride: must not be negative", http.StatusBadRequest)
+		return
 	}
 
 	passwordForKS := r.FormValue("password")
@@ -508,6 +514,20 @@ func (s *Server) handleRecovery(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("Failed to encode response: %v", err), http.StatusInternalServerError)
 		return
 	}
+}
+
+// parseOverride reads an optional integer form field. An empty (or blank) field is unset: it
+// returns 0, false. A non-empty field that is not a base-10 integer is an error naming the field.
+func parseOverride(r *http.Request, field string) (value int, set bool, err error) {
+	raw := strings.TrimSpace(r.FormValue(field))
+	if raw == "" {
+		return 0, false, nil
+	}
+	value, err = strconv.Atoi(raw)
+	if err != nil {
+		return 0, false, fmt.Errorf("invalid %s: %q is not a whole number", field, ui.PlainText(raw))
+	}
+	return value, true, nil
 }
 
 // readPrivateKeysPEM extracts the ML-KEM-768 private key PEM needed to decrypt any Virtual Signer
