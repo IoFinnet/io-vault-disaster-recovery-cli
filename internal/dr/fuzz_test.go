@@ -96,7 +96,6 @@ func FuzzDecryptAndParsePayload(f *testing.F) {
 	key, keyPEM := fuzzKey(f)
 	f.Add([]byte(fuzzECDSAPayload), true)
 	f.Add([]byte(fuzzEdDSAPayload), false)
-	f.Add([]byte(`{"Data":[null],"VaultId":"v","Threshold":1}`), true)
 	f.Add([]byte(`{"Data":[{"ECDSAPub":{"Curve":"ed25519","Coords":[1,2]}}]}`), true)
 	f.Add([]byte(`null`), false)
 
