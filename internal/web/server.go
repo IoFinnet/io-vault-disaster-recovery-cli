@@ -301,6 +301,20 @@ func (s *Server) saveUpload(fh *multipart.FileHeader) (filePath, dir string, err
 	return filePath, dir, nil
 }
 
+// checkUploadedTotal refuses uploaded input files whose sizes add up to more than
+// limits.MaxTotalInputBytes, archives at their uploaded size, before any is saved or extracted:
+// what an archive expands to counts against the ZIP limits instead.
+func checkUploadedTotal(headers []*multipart.FileHeader) error {
+	var total int64
+	for _, fh := range headers {
+		total += fh.Size
+	}
+	if err := limits.CheckTotalInputBytes(total); err != nil {
+		return fmt.Errorf("⚠ %w", err)
+	}
+	return nil
+}
+
 // handleListVaults handles the request to list vaults from uploaded files
 func (s *Server) handleListVaults(w http.ResponseWriter, r *http.Request) {
 	// Parse the multipart form data
@@ -579,6 +593,10 @@ func (s *Server) processFilesAndMnemonics(r *http.Request) (ui.VaultsDataFiles, 
 
 	if len(fileHeaders) == 0 {
 		return nil, noopCleanup, fmt.Errorf("no files uploaded")
+	}
+
+	if err := checkUploadedTotal(fileHeaders); err != nil {
+		return nil, noopCleanup, err
 	}
 
 	vaultsDataFiles := make([]ui.VaultsDataFile, 0)
@@ -913,6 +931,10 @@ func (s *Server) handleListZipFiles(w http.ResponseWriter, r *http.Request) {
 	zipFiles := r.MultipartForm.File["zipFile"]
 	if len(zipFiles) == 0 {
 		http.Error(w, "No ZIP files provided", http.StatusBadRequest)
+		return
+	}
+	if err := checkUploadedTotal(zipFiles); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 

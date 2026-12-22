@@ -295,7 +295,7 @@ are corrupt or built to exhaust memory or disk.
 | ML-KEM-768 private key PEM | 64 KiB |
 | HD addresses CSV | 64 MiB, 100000 rows |
 | Derivation path | 255 indexes |
-| All input files together | 4 GiB (archives counted at their size on disk) |
+| All input files together | 4 GiB, archives counted at their size on disk (what they expand to counts against the ZIP limits below) |
 | Browser UI upload | 4 GiB plus the CSV and the key |
 | ZIP archive on disk | 2 GiB |
 | Entries in one ZIP archive | 100000 |

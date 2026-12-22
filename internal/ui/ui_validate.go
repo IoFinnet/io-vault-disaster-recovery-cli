@@ -136,11 +136,17 @@ func ValidateFiles(appConfig *config.AppConfig) error {
 	uniqueFiles := make(map[string]struct{})
 	hasDR := false
 	var firstZipFile, firstLooseFile, firstBundleFile string
+	// Summed size of the files as given, archives at their size on disk (see limits.MaxTotalInputBytes).
+	var totalBytes int64
 
 	for _, file := range files {
 		// Verify file exists
-		if _, err := os.Stat(file); err != nil {
+		info, err := os.Stat(file)
+		if err != nil {
 			return errors2.Errorf("⚠ unable to see file `%s` - does it exist?: %s", file, err)
+		}
+		if info.Mode().IsRegular() {
+			totalBytes += info.Size()
 		}
 
 		// Prevent duplicates
@@ -166,6 +172,12 @@ func ValidateFiles(appConfig *config.AppConfig) error {
 				hasDR = true
 			}
 		}
+	}
+
+	// Checked before any legacy ZIP below is replaced by its extracted files: what an archive
+	// expands to counts against the ZIP limits, not this one.
+	if err := limits.CheckTotalInputBytes(totalBytes); err != nil {
+		return fmt.Errorf("⚠ %w", err)
 	}
 
 	hasBundle := firstBundleFile != ""
