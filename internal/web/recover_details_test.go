@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func postRecover(t *testing.T, uploads []uploadFixture, fields map[string]string) RecoveryResult {
+func postRecoverUploads(t *testing.T, uploads []uploadFixture, fields map[string]string) RecoveryResult {
 	t.Helper()
 	req := multipartRequest(t, "/api/recover", uploads, func(form *multipart.Writer) {
 		for k, v := range fields {
@@ -32,7 +32,7 @@ func postRecover(t *testing.T, uploads []uploadFixture, fields map[string]string
 
 // The results page shows which reshare and threshold the keys were rebuilt from.
 func TestHandleRecovery_ReportsReshareAndThreshold(t *testing.T) {
-	result := postRecover(t, lqnsUploads(), map[string]string{"vaultId": fixtureLqnsVaultID})
+	result := postRecoverUploads(t, lqnsUploads(), map[string]string{"vaultId": fixtureLqnsVaultID})
 	require.True(t, result.Success, result.ErrorMessage)
 	require.Equal(t, fixtureLqnsAddress, result.Address)
 	// The lqns fixtures are legacy flat-nonce exports, so the reshare is identified by its nonce;
@@ -43,13 +43,13 @@ func TestHandleRecovery_ReportsReshareAndThreshold(t *testing.T) {
 }
 
 func TestHandleRecovery_ThresholdOverrideIsReported(t *testing.T) {
-	result := postRecover(t, lqnsUploads(), map[string]string{"vaultId": fixtureLqnsVaultID, "quorumOverride": "2"})
+	result := postRecoverUploads(t, lqnsUploads(), map[string]string{"vaultId": fixtureLqnsVaultID, "quorumOverride": "2"})
 	require.True(t, result.Success, result.ErrorMessage)
 	require.Equal(t, 2, result.Threshold)
 }
 
 func TestHandleRecovery_FailureCarriesNoDetails(t *testing.T) {
-	result := postRecover(t, lqnsUploads()[:1], map[string]string{"vaultId": fixtureLqnsVaultID})
+	result := postRecoverUploads(t, lqnsUploads()[:1], map[string]string{"vaultId": fixtureLqnsVaultID})
 	require.False(t, result.Success)
 	require.Empty(t, result.RequestID)
 	require.Zero(t, result.Threshold)

@@ -76,16 +76,6 @@ func multipartRequest(t *testing.T, target string, uploads []uploadFixture, extr
 	return req
 }
 
-func newTestServer(t *testing.T) *Server {
-	t.Helper()
-	s, err := NewServer(ServerConfig{})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = s.Stop() })
-	// Handler tests must not depend on the test machine's own network, so they run "offline".
-	s.checkNetwork = func() NetworkStatus { return NetworkStatus{Adapters: []NetworkAdapter{}} }
-	return s
-}
-
 func postVerify(t *testing.T, uploads []uploadFixture) (VerifyResponse, string) {
 	t.Helper()
 	rec := httptest.NewRecorder()

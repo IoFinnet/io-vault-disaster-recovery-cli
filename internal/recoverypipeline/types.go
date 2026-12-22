@@ -21,7 +21,8 @@ const (
 type WarningCode string
 
 const (
-	WarningManifestIgnored      WarningCode = "manifest.ignored"
+	WarningManifestIgnored      WarningCode = "manifest.ignored"     // manifest not used; .dr files read without it
+	WarningManifestIntegrity    WarningCode = "manifest.integrity"   // signer's share-integrity check flagged something
 	WarningBundleEntryIgnored   WarningCode = "bundle.entry-ignored" // entry DROPPED
 	WarningBundleFileProblem    WarningCode = "bundle.file-problem"  // kept; manifest flags it
 	WarningBundleFileMismatch   WarningCode = "bundle.file-mismatch" // kept anyway, or declared-but-absent
@@ -41,19 +42,14 @@ type Warning struct {
 	SourceID  string
 }
 
-// Reported reports whether a recovery operator must see this warning: input files that were
-// dropped or set aside (a vault can be absent from the list, short on shares, or recovered from
-// an older reshare because of one), shares ignored because one signer was supplied more than
-// once, and temporary-file cleanup failures. Warnings about files kept anyway — manifest
-// mismatches, byte-identical duplicate files, an unreadable manifest — do not change what can
-// be recovered and are not reported.
+// Reported reports whether a recovery operator must see this warning. Every code is reported
+// except input.duplicate-artifact: a byte-identical copy of a file already read changes
+// nothing. In particular a bundle's manifest findings are reported — a manifest that was not
+// used, files that do not match it or that the signer flagged, and the signer's own integrity
+// findings — because they explain why a vault is short on shares, why the reshare had to be
+// chosen without the manifest, or why a file fails to decrypt.
 func (w Warning) Reported() bool {
-	switch w.Code {
-	case WarningBundleEntryIgnored, WarningCleanupFailed, WarningDuplicateShare,
-		WarningReshareAmbiguousRoot, WarningReshareFallback:
-		return true
-	}
-	return false
+	return w.Code != WarningDuplicateArtifact
 }
 
 type (

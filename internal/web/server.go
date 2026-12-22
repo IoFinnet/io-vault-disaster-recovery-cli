@@ -5,7 +5,6 @@
 package web
 
 import (
-	"archive/zip"
 	"bytes"
 	"embed"
 	"encoding/hex"
@@ -19,7 +18,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -28,6 +26,7 @@ import (
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/hd"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/solana"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/wif"
@@ -122,9 +121,9 @@ func NewServer(config ServerConfig) (*Server, error) {
 	}, nil
 }
 
-// Start starts the http server
-func (s *Server) Start() (string, error) {
-	// Create a new mux for our server
+// routes returns the server's handlers. Start wraps them in the origin and security-header
+// middleware.
+func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	// Define static file handler for embedded files
@@ -181,7 +180,12 @@ func (s *Server) Start() (string, error) {
 	// API endpoint for the offline indicator: which local network adapters are active
 	mux.HandleFunc("POST /api/network-status", s.handleNetworkStatus)
 
-	// No validation endpoints needed
+	return mux
+}
+
+// Start starts the http server
+func (s *Server) Start() (string, error) {
+	mux := s.routes()
 
 	// Find an available port
 	port := s.config.Port
@@ -297,9 +301,11 @@ func (s *Server) handleListVaults(w http.ResponseWriter, r *http.Request) {
 	defer clearKeys(privateKeysPEM)
 
 	// Run the tool to get vault information
-	_, _, _, vaultsFormInfo, _, _, err := runTool(vaultsDataFiles, "", 0, false, "", 0, "", "", privateKeysPEM, nil)
+	_, _, _, vaultsFormInfo, _, warnings, err := runTool(vaultsDataFiles, "", 0, false, "", 0, "", "", privateKeysPEM, nil)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to retrieve vault information: %v", err), http.StatusInternalServerError)
+		// Sent as JSON with the warnings found while reading the inputs: a bundle file that does not
+		// match its manifest and then fails to decrypt stops the listing, and the warning names it.
+		writeErrorWithWarnings(w, http.StatusInternalServerError, fmt.Sprintf("Failed to retrieve vault information: %v", err), warnings)
 		return
 	}
 
@@ -312,6 +318,22 @@ func (s *Server) handleListVaults(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(response)
+}
+
+// ErrorWithWarnings is the JSON body of a failed vault listing or ZIP preview.
+type ErrorWithWarnings struct {
+	Error    string   `json:"error"`
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// writeErrorWithWarnings answers a failed request with its error and the warnings that may
+// explain it. The page sets both as text.
+func writeErrorWithWarnings(w http.ResponseWriter, status int, message string, warnings []string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(ErrorWithWarnings{Error: message, Warnings: warnings}); err != nil {
+		log.Printf("failed to encode the error response: %v", err)
+	}
 }
 
 // handleRecovery handles the recovery API endpoint
@@ -682,6 +704,10 @@ func (s *Server) processUploadedFiles(r *http.Request, mnemonicsOptional bool) (
 
 		switch {
 		case ziputils.IsBundleZip(filePath):
+			// A Virtual Signer bundle is kept intact, as the CLI does: the recovery pipeline reads its
+			// manifest.json to check the .dr files' hashes, pick the current reshare and report what the
+			// signer recorded. It stays in this request's private dir under its uploaded name, which the
+			// warnings show.
 			add(filePath, "", uploadedFile{name: name})
 
 		case ziputils.IsZipFile(filePath):
@@ -1021,8 +1047,11 @@ func (s *Server) handleListZipFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Track all extracted files
-	allExtractedFiles := []string{}
+	// Names to show: the base names of the files extracted from legacy ZIPs, and the .dr paths
+	// inside each bundle (they name the signer, so two bundles' files stay apart).
+	fileNames := []string{}
+	// What the manifests of bundles with no .dr files say about them, sent if nothing is listed.
+	var bundleWarnings []string
 
 	// Extracted dirs from this request; cleaned up on every return path below,
 	// with a copy also kept on the server as a Stop() fallback.
@@ -1069,16 +1098,26 @@ func (s *Server) handleListZipFiles(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// A Virtual Signer bundle is listed, not extracted: its manifest.json is not a backup file,
-		// and its .dr files need a key, not a mnemonic.
+		// A Virtual Signer bundle is not extracted here: list its .dr files from the archive's
+		// directory, as the recovery reads it intact.
 		if ziputils.IsBundleZip(filePath) {
-			names, err := bundleDRNames(filePath)
+			entries, err := ziputils.BundleDREntries(filePath)
+			if err == nil && len(entries) == 0 {
+				// A bundle with no .dr files gives the page no signer to select, so the recovery
+				// that would report it never runs: read its manifest now, which may say why (a
+				// share the signer left out as file-too-large, or a manifest that cannot be used).
+				warnings, warnErr := recoverypipeline.BundleManifestWarnings(filePath, entries)
+				if warnErr != nil {
+					log.Printf("failed to read the manifest of %s: %v", fileHeader.Filename, warnErr)
+				}
+				bundleWarnings = append(bundleWarnings, warningLines(warnings)...)
+			}
 			onZipFileProcessingFinished(&file, outFile, &filePath)
 			if err != nil {
 				http.Error(w, fmt.Sprintf("Failed to process ZIP file %s: %v", fileHeader.Filename, err), http.StatusBadRequest)
 				return
 			}
-			allExtractedFiles = append(allExtractedFiles, names...)
+			fileNames = append(fileNames, entries...)
 			continue
 		}
 
@@ -1096,56 +1135,38 @@ func (s *Server) handleListZipFiles(w http.ResponseWriter, r *http.Request) {
 			extractDir := filepath.Dir(extractedFiles[0])
 			requestExtractedDirs = append(requestExtractedDirs, extractDir)
 			s.trackZipExtractedDirs([]string{extractDir})
-			allExtractedFiles = append(allExtractedFiles, extractedFiles...)
+			for _, extracted := range extractedFiles {
+				fileNames = append(fileNames, filepath.Base(extracted))
+			}
 		}
 	}
 
 	// Check if any JSON files were found across all ZIPs
-	if len(allExtractedFiles) == 0 {
-		http.Error(w, "No JSON files found in any of the ZIP archives", http.StatusBadRequest)
+	if len(fileNames) == 0 {
+		writeErrorWithWarnings(w, http.StatusBadRequest, "No JSON or .dr files found in any of the ZIP archives", bundleWarnings)
 		return
 	}
 
 	// Use a map to handle duplicate filenames - last one wins
 	uniqueFiles := make(map[string]bool)
-	var fileNames []string
+	var uniqueNames []string
 
 	// Process files in reverse order so first ZIP's files appear first in the list
 	// but duplicates from later ZIPs still override earlier ones
-	for i := len(allExtractedFiles) - 1; i >= 0; i-- {
-		baseName := filepath.Base(allExtractedFiles[i])
-		if _, exists := uniqueFiles[baseName]; !exists {
-			uniqueFiles[baseName] = true
-			fileNames = append([]string{baseName}, fileNames...) // Prepend to maintain order
+	for i := len(fileNames) - 1; i >= 0; i-- {
+		name := fileNames[i]
+		if _, exists := uniqueFiles[name]; !exists {
+			uniqueFiles[name] = true
+			uniqueNames = append([]string{name}, uniqueNames...) // Prepend to maintain order
 		}
 	}
 
 	// Return the filenames as JSON
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(fileNames); err != nil {
+	if err := json.NewEncoder(w).Encode(uniqueNames); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to encode response: %v", err), http.StatusInternalServerError)
 		return
 	}
-}
-
-// bundleDRNames lists the base names of a Virtual Signer bundle's .dr entries without extracting it.
-func bundleDRNames(zipPath string) ([]string, error) {
-	reader, err := zip.OpenReader(zipPath)
-	if err != nil {
-		return nil, fmt.Errorf("unable to open bundle %s: %w", filepath.Base(zipPath), fileutils.StripPathFromError(err))
-	}
-	defer reader.Close()
-
-	var names []string
-	for _, f := range reader.File {
-		if f.FileInfo().IsDir() || ziputils.IsIgnoredZipEntry(f.Name) {
-			continue
-		}
-		if strings.EqualFold(path.Ext(f.Name), ".dr") {
-			names = append(names, path.Base(f.Name))
-		}
-	}
-	return names, nil
 }
 
 // noopCleanup is returned by processFilesAndMnemonics on error paths, so callers can

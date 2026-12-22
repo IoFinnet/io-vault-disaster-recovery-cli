@@ -492,6 +492,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .file-glyph .icon { width: 16px; height: 16px; }
 .file-name { font-weight: 500; overflow-wrap: anywhere; }
 .file-kind { font-size: var(--io-text-label); line-height: var(--io-lh-label); color: var(--io-text-dimmed-700); }
+/* What a ZIP's manifest says when the ZIP could not be previewed: as small as the file kind. */
+.file-row .alert-list { font-size: var(--io-text-label); line-height: var(--io-lh-label); color: var(--io-text-dimmed-700); }
 
 /* HD address table: keep columns readable and let the wrapper scroll on narrow screens. */
 .hd-table { min-width: 900px; }

@@ -14,11 +14,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
-	"encoding/asn1"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -32,6 +30,7 @@ import (
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/dr"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/vsbundletest"
 	"github.com/iofinnet/tss-lib/v3/crypto"
 	"github.com/iofinnet/tss-lib/v3/crypto/vss"
 	"github.com/iofinnet/tss-lib/v3/tss"
@@ -42,31 +41,10 @@ import (
 
 // --- .dr file fixture helpers -----------------------------------------------------------------
 
-// encryptDRForTest encrypts plaintext into the .dr wire format with the given ML-KEM-768 public
-// key, mirroring the Virtual Signer's EncryptingMarshallerForDR envelope.
-func encryptDRForTest(t *testing.T, pub *mlkem.EncapsulationKey768, plaintext []byte) []byte {
-	t.Helper()
-	sharedSecret, cipherTextKEM := pub.Encapsulate()
-	blk, err := aes.NewCipher(sharedSecret)
-	require.NoError(t, err)
-	aesGCM, err := cipher.NewGCM(blk)
-	require.NoError(t, err)
-	nonce := make([]byte, aesGCM.NonceSize())
-	_, err = io.ReadFull(rand.Reader, nonce)
-	require.NoError(t, err)
-	sealed := aesGCM.Seal(nonce, nonce, plaintext, nil)
-	return append(cipherTextKEM, sealed...)
-}
-
 // drFileBytes builds a .dr file's on-disk bytes without writing them, for embedding in a zip.
 func drFileBytes(t *testing.T, pub *mlkem.EncapsulationKey768, meta dr.FileEnvelope, payload any) []byte {
 	t.Helper()
-	plaintext, err := json.Marshal(payload)
-	require.NoError(t, err)
-	meta.DataB64 = base64.StdEncoding.EncodeToString(encryptDRForTest(t, pub, plaintext))
-	content, err := json.Marshal(meta)
-	require.NoError(t, err)
-	return content
+	return vsbundletest.DRFile(t, pub, meta, payload)
 }
 
 func writeDRFile(t *testing.T, dir, name string, pub *mlkem.EncapsulationKey768, meta dr.FileEnvelope, payload any) string {
@@ -259,28 +237,10 @@ func mobileEdDSAPayload(vaultID string, share *vss.Share, pub *crypto.ECPoint) *
 	}
 }
 
-// oidMLKEM768Test is the ML-KEM-768 algorithm identifier (RFC 9935 / NIST CSOR
-// 2.16.840.1.101.3.4.4.2) used to wrap generated seeds in the standard
-// PKCS#8 PrivateKeyInfo DER structure that OpenSSL 3.5+ and current
-// key-generation tooling produce.
-var oidMLKEM768Test = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 4, 2}
-
+// genMLKEMKeyPEM generates an ML-KEM-768 key pair with its PKCS#8 private key PEM.
 func genMLKEMKeyPEM(t *testing.T) (priv *mlkem.DecapsulationKey768, privPEM []byte) {
 	t.Helper()
-	priv, err := mlkem.GenerateKey768()
-	require.NoError(t, err)
-
-	der, err := asn1.Marshal(struct {
-		Version    int
-		Algo       struct{ Algorithm asn1.ObjectIdentifier }
-		PrivateKey []byte
-	}{
-		Algo:       struct{ Algorithm asn1.ObjectIdentifier }{oidMLKEM768Test},
-		PrivateKey: priv.Bytes(),
-	})
-	require.NoError(t, err)
-	privPEM = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
-	return priv, privPEM
+	return vsbundletest.NewKey(t)
 }
 
 // --- Virtual Signer bundle fixture helpers ----------------------------------------------------

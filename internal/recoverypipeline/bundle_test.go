@@ -135,13 +135,49 @@ func TestExpandBundle(t *testing.T) {
 		}
 	})
 
+	t.Run("healthy v3 and v4", func(t *testing.T) {
+		for _, version := range []int{3, 4} {
+			man := manifestV2Raw(t, "signer-1", map[string]map[string][]byte{"v": {drPath: payload}}, func(m map[string]any) {
+				m["formatVersion"] = version
+			})
+			zipPath := buildZip(t, []zipEntry{{name: "manifest.json", data: man}, {name: drPath, data: payload}})
+			artifacts, info, warnings, err := expandBundle(zipPath, t.TempDir(), ErrorPresentation{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(warnings) != 0 || len(artifacts) != 1 || info == nil || info.CurrentRequestIDs["v"] != "req-v" {
+				t.Fatalf("v%d: info=%+v artifacts=%d warnings=%v", version, info, len(artifacts), warnings)
+			}
+		}
+	})
+
+	t.Run("file left out by the signer", func(t *testing.T) {
+		const bigPath = "dr/v/s/big.ecdsa.secp256k1.dr"
+		man := manifestV2Raw(t, "s", map[string]map[string][]byte{"v": {drPath: payload}}, func(m map[string]any) {
+			v := m["vaults"].([]map[string]any)[0]
+			v["files"] = append(v["files"].([]map[string]any), map[string]any{
+				"path": bigPath, "sha256": "", "bytes": 0, "problems": []string{"file-too-large"},
+			})
+		})
+		zipPath := buildZip(t, []zipEntry{{name: "manifest.json", data: man}, {name: drPath, data: payload}})
+		artifacts, _, warnings, err := expandBundle(zipPath, t.TempDir(), ErrorPresentation{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(artifacts) != 1 || len(warnings) != 1 || warnings[0].Code != WarningBundleFileProblem ||
+			!strings.Contains(warnings[0].Message, bigPath) || !strings.Contains(warnings[0].Message, "not in the archive") {
+			t.Fatalf("artifacts=%d warnings=%v", len(artifacts), warnings)
+		}
+	})
+
 	t.Run("bad manifest still expands", func(t *testing.T) {
 		for _, tc := range []struct {
 			name string
 			man  []byte
 		}{
 			{name: "v1", man: []byte(`{"formatVersion":1,"signerId":"s","vaults":[]}`)},
-			{name: "v3", man: []byte(`{"formatVersion":3,"signerId":"s","vaults":[]}`)},
+			{name: "v5", man: []byte(`{"formatVersion":5,"signerId":"s","vaults":[]}`)},
+			{name: "no signerId", man: []byte(`{"formatVersion":4,"vaults":[]}`)},
 			{name: "corrupt", man: []byte(`{not-json`)},
 		} {
 			t.Run(tc.name, func(t *testing.T) {

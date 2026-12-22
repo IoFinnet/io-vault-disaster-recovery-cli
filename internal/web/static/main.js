@@ -161,11 +161,16 @@
     async function postForm(request, formData) {
         const res = await request(formData);
         if (!res.ok) {
-            const text = (await res.text()).trim();
             if (res.status === 404) {
                 throw new Error('This build of the recovery tool does not support this action (' + new URL(res.url, location.href).pathname + ').');
             }
-            throw new Error(text || ('Request failed with status ' + res.status));
+            // A failed vault listing or ZIP preview comes as JSON: the error, and the warnings that may
+            // explain it (a bundle file that does not match its manifest, a share the signer left out).
+            const isJSON = (res.headers.get('Content-Type') || '').startsWith('application/json');
+            const body = isJSON ? await res.json().catch(() => ({})) : { error: (await res.text()).trim() };
+            const err = new Error((body && body.error) || ('Request failed with status ' + res.status));
+            err.warnings = warningLines(body);
+            throw err;
         }
         return res.json();
     }
@@ -268,8 +273,9 @@
         keys: [],
         mnemonics: freshKeyed(),
         error: '',
-        // The warnings a failed recovery returned, with the error they belong to. They are shown
-        // only while state.error is still that error, so a later message never carries stale lines.
+        // The warnings a failed request returned (recovery, vault listing, verify), with the error
+        // they belong to. They are shown only while state.error is still that error, so a later
+        // message never carries stale lines. See errorNotes().
         errorNotes: null, // null, or { error, lines }
         busyText: '',
         report: null,
@@ -387,7 +393,7 @@
                 error: '',
             };
         } catch (err) {
-            entry.zip = { status: 'error', kind: '', entries: [], error: err.message };
+            entry.zip = { status: 'error', kind: '', entries: [], error: err.message, warnings: err.warnings || [] };
         }
         if (state.view === 'files') {
             render();
@@ -837,8 +843,11 @@
         return '<div class="file-list">' + files.map((f) => {
             const d = describeFile(f);
             const st = filesStepStatus(f);
+            // A ZIP that could not be previewed lists what its manifest says, if anything (a share the
+            // signer left out as too large, or a manifest that cannot be used).
+            const notes = f.zip && f.zip.status === 'error' ? warningList(f.zip.warnings) : '';
             return '<div class="file-row"><span class="file-glyph">' + icon(d.glyph) + '</span>' +
-                '<span class="stack-sm" style="gap:2px;flex:1;min-width:0"><span class="file-name">' + esc(f.name) + '</span><span class="file-kind">' + esc(d.kind) + '</span></span>' +
+                '<span class="stack-sm" style="gap:2px;flex:1;min-width:0"><span class="file-name">' + esc(f.name) + '</span><span class="file-kind">' + esc(d.kind) + '</span>' + notes + '</span>' +
                 badge(st[0], st[1]) +
                 '<button type="button" class="icon-btn" data-action="remove-file" data-id="' + f.id + '" aria-label="Remove ' + esc(f.name) + '">' + icon('trash') + '</button></div>';
         }).join('') + '</div>';
@@ -870,7 +879,7 @@
             subtitle: 'Add every backup file you have for the vaults you want to ' + (verify ? 'check.' : 'recover.') + ' Files are read on this device only.',
         }) + networkSlot('files');
         if (state.error) {
-            html += alertBox('danger', verify ? 'The files could not be checked' : 'The files could not be read', esc(state.error));
+            html += alertBox('danger', verify ? 'The files could not be checked' : 'The files could not be read', esc(state.error), warningList(errorNotes()));
         }
         html += '<div class="stack" style="gap:24px">';
         // A kind of backup shows when chosen, or when it already has files, so nothing added is hidden.
@@ -1333,8 +1342,7 @@
             "Anyone who sees the recovered key can move this vault's funds without approval. Continue only as part of an approved disaster recovery, on an offline device.") +
             networkSlot('recover');
         if (state.error) {
-            const notes = state.errorNotes && state.errorNotes.error === state.error ? state.errorNotes.lines : [];
-            html += alertBox('danger', 'Recovery failed', esc(state.error), warningList(notes));
+            html += alertBox('danger', 'Recovery failed', esc(state.error), warningList(errorNotes()));
         }
 
         html += '<div class="row"><div class="col-main">';
@@ -1596,6 +1604,7 @@
         } catch (err) {
             if (!ownsOp(op)) { return; }
             state.error = err.message;
+            state.errorNotes = { error: state.error, lines: err.warnings || [] };
             go('files');
             return;
         }
@@ -1614,7 +1623,10 @@
         const results = await Promise.allSettled([postForm(API.listVaults, buildForm()), postForm(API.verify, buildForm())]);
         if (!ownsOp(op)) { return; }
         if (results[0].status === 'rejected') {
+            // A listing that fails may come with the warnings that explain it, such as a bundle file
+            // that does not match its manifest and then fails to decrypt.
             state.error = results[0].reason.message;
+            state.errorNotes = { error: state.error, lines: results[0].reason.warnings || [] };
             go('files');
             return;
         }
@@ -1731,8 +1743,13 @@
         go('recover-results');
     }
 
-    // The warning lines of a /api/recover response, as strings. The server sends them with a
-    // result or an error; anything else in the field is ignored.
+    // The warnings that belong to the error on screen, or none. See state.errorNotes.
+    function errorNotes() {
+        return state.errorNotes && state.errorNotes.error === state.error ? state.errorNotes.lines : [];
+    }
+
+    // The warning lines of an API response, as strings: a recovery result, or the JSON body of a
+    // failed request. Each starts with its warning code in brackets. Anything else is ignored.
     function warningLines(result) {
         const lines = result && Array.isArray(result.warnings) ? result.warnings : [];
         return lines.filter((line) => typeof line === 'string' && line);

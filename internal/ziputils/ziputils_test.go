@@ -8,6 +8,7 @@ import (
 	"archive/zip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -564,6 +565,37 @@ func TestIsBundleZip(t *testing.T) {
 			t.Error("IsBundleZip() = true for non-.zip path, want false")
 		}
 	})
+}
+
+func TestBundleDREntries(t *testing.T) {
+	zipPath := filepath.Join(t.TempDir(), "bundle.zip")
+	if err := writeTestZip(zipPath, map[string]string{
+		"manifest.json":             "{}",
+		"dr/v1/s1/r1.ecdsa.dr":      "{}",
+		"dr/v1/s1/r1.EDDSA.DR":      "{}",
+		"notes.txt":                 "x",
+		"__MACOSX/dr/._r1.ecdsa.dr": "x",
+		"../escape.dr":              "{}",
+		"/abs.dr":                   "{}",
+		"dr/v1/s1/./r2.ecdsa.dr":    "{}",
+		"dr/v1/s1/other.json":       "{}",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := BundleDREntries(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	want := []string{"dr/v1/s1/r1.EDDSA.DR", "dr/v1/s1/r1.ecdsa.dr", "dr/v1/s1/r2.ecdsa.dr"}
+	if !slices.Equal(got, want) {
+		t.Errorf("BundleDREntries() = %v, want %v", got, want)
+	}
+
+	if _, err := BundleDREntries(filepath.Join(t.TempDir(), "missing.zip")); err == nil {
+		t.Error("BundleDREntries() on a missing file: want an error")
+	}
 }
 
 func writeTestZip(zipPath string, entries map[string]string) error {
