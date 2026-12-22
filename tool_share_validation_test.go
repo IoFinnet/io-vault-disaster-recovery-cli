@@ -316,6 +316,38 @@ func TestShareValidation_PublicKeyDisagreesInNonFirstShare(t *testing.T) {
 	require.Nil(t, ecSK)
 }
 
+// A repeated signer (same share ID and secret) whose copy carries another public key stops the
+// recovery with both files named, whichever of the two comes first: the copies are compared
+// before one is dropped, so the order of the files cannot hide the conflict.
+func TestShareValidation_DuplicateShareWithOtherPublicKey(t *testing.T) {
+	const vaultID, threshold = "share-validation-dup-pubkey", 2
+	priv, privPEM := genMLKEMKeyPEM(t)
+	_, pub, shares := makeVSSSharesS256(t, threshold, 3)
+	_, otherPub, _ := makeVSSSharesS256(t, threshold, 3)
+
+	for _, foreignFirst := range []bool{false, true} {
+		t.Run(map[bool]string{false: "good copy first", true: "foreign copy first"}[foreignFirst], func(t *testing.T) {
+			dir := t.TempDir()
+			good := writeECDSADRShare(t, dir, "a.dr", priv, vaultID, "keygen-1", "", threshold, shares[0], pub)
+			foreign := writeECDSADRShare(t, dir, "a-foreign.dr", priv, vaultID, "keygen-1", "", threshold, shares[0], otherPub)
+			pair := []ui.VaultsDataFile{good, foreign}
+			if foreignFirst {
+				pair = []ui.VaultsDataFile{foreign, good}
+			}
+			files := append(pair,
+				writeECDSADRShare(t, dir, "b.dr", priv, vaultID, "keygen-1", "", threshold, shares[1], pub),
+				writeECDSADRShare(t, dir, "c.dr", priv, vaultID, "keygen-1", "", threshold, shares[2], pub))
+
+			ecSK, _, err := recoverNoPanic(t, files, vaultID, [][]byte{privPEM})
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "a.dr")
+			require.Contains(t, err.Error(), "a-foreign.dr")
+			require.Contains(t, err.Error(), "different public keys")
+			require.Nil(t, ecSK)
+		})
+	}
+}
+
 // A share set that agrees on a public key the shares do not reconstruct to (a forged set) fails
 // the check after reconstruction, and no key is returned.
 func TestShareValidation_RecoveredKeyMustMatchShares(t *testing.T) {

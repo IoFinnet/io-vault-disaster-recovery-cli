@@ -321,8 +321,8 @@ refused as a whole. In a Virtual Signer bundle such an entry is skipped instead,
 Share files are also checked before they count towards the threshold: a share without an ID,
 with an ID of zero (modulo the curve order) or without a secret is refused; the same signer
 supplied twice is counted once (`input.duplicate-share`); the same share ID with two different
-secrets, or shares carrying different vault public keys, stop the recovery with an error naming
-both files. After reconstruction, the public key of the recovered key must match the public key
+secrets or two different public keys, or shares carrying different vault public keys, stop the
+recovery with an error naming both files, whatever order the files are given in. After reconstruction, the public key of the recovered key must match the public key
 in every share used.
 
 ## Browser UI

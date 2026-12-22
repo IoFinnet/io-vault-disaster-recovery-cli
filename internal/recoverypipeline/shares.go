@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/big"
 
+	"github.com/iofinnet/tss-lib/v3/crypto"
 	"github.com/iofinnet/tss-lib/v3/tss"
 	ecdsa_keygen "github.com/iofinnet/tss-lib/v3/tss/ecdsa/keygen"
 	eddsa_keygen "github.com/iofinnet/tss-lib/v3/tss/schnorr/keygen"
@@ -17,7 +18,9 @@ import (
 // re-encrypted .dr file) must collapse to one: byte-identical files are already dropped by
 // dedupArtifacts, but different encodings of one share slip through, inflate the counts the
 // reshare selection compares against thresholds, and make VSS reconstruction invert zero and
-// panic. The same ShareID with a different Xi means the files come from different reshares.
+// panic. The same ShareID with a different Xi means the files come from different reshares, and
+// with a different public key that they come from different vaults: either way the copies are
+// compared before one is dropped, so the outcome never depends on which file came first.
 //
 // Share IDs are compared modulo the curve order, because that is how reconstruction uses them:
 // two IDs that differ by a multiple of the order are the same evaluation point.
@@ -51,8 +54,8 @@ func (o shareOrigins) of(share any) string {
 func dedupShares(ecdsaShares []*ecdsa_keygen.LocalPartySaveData, eddsaShares []*eddsa_keygen.LocalPartySaveData, origins shareOrigins) (
 	[]*ecdsa_keygen.LocalPartySaveData, []*eddsa_keygen.LocalPartySaveData, int, error) {
 
-	keptECDSA, droppedECDSA, errECDSA := dedupByShareID(ecdsaShares, ecdsaSecrets, ecdsaOrder(), origins)
-	keptEDDSA, droppedEDDSA, errEDDSA := dedupByShareID(eddsaShares, eddsaSecrets, eddsaOrder(), origins)
+	keptECDSA, droppedECDSA, errECDSA := dedupByShareID(ecdsaShares, ecdsaSecrets, ecdsaPub, ecdsaOrder(), origins)
+	keptEDDSA, droppedEDDSA, errEDDSA := dedupByShareID(eddsaShares, eddsaSecrets, eddsaPub, eddsaOrder(), origins)
 	dropped := max(droppedECDSA, droppedEDDSA)
 	if errECDSA != nil {
 		return keptECDSA, keptEDDSA, dropped, fmt.Errorf("ECDSA %w", errECDSA)
@@ -96,8 +99,11 @@ func checkSecret(xi *big.Int) error {
 
 // dedupByShareID keeps the first valid share for each share ID (input order), drops repeats of
 // it and drops invalid shares. It reports how many repeats were dropped, and as its error the
-// first invalid share or the first share ID that carries two different secrets.
-func dedupByShareID[T any](shares []*T, secrets func(*T) (shareID, xi *big.Int), order *big.Int, origins shareOrigins) ([]*T, int, error) {
+// first invalid share or the first share ID whose copies carry different secrets or different
+// public keys. A repeat is compared with the kept copy before it is dropped, so a conflict is
+// reported whichever file comes first.
+func dedupByShareID[T any](shares []*T, secrets func(*T) (shareID, xi *big.Int), pub func(*T) *crypto.ECPoint,
+	order *big.Int, origins shareOrigins) ([]*T, int, error) {
 	type seenShare struct {
 		share *T
 		xi    *big.Int
@@ -126,13 +132,29 @@ func dedupByShareID[T any](shares []*T, secrets func(*T) (shareID, xi *big.Int),
 			continue
 		}
 		dropped++
-		if firstErr == nil && prev.xi.Cmp(xi) != 0 {
+		if firstErr != nil {
+			continue
+		}
+		switch {
+		case prev.xi.Cmp(xi) != 0:
 			firstErr = fmt.Errorf("share ID %s is in both %s and %s with different secret values: "+
 				"they come from different reshares or vaults. Make sure all supplied files are from the same vault epoch",
+				key, origins.of(prev.share), origins.of(s))
+		case !samePublicKey(pub(prev.share), pub(s)):
+			firstErr = fmt.Errorf("share ID %s is in both %s and %s with different public keys: "+
+				"they belong to different vaults. Make sure all supplied files are from the same vault",
 				key, origins.of(prev.share), origins.of(s))
 		}
 	}
 	return kept, dropped, firstErr
+}
+
+// samePublicKey reports whether two shares carry the same public key, or both carry none.
+func samePublicKey(a, b *crypto.ECPoint) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Equals(b)
 }
 
 // shareIDs returns the set of share IDs in a pool (reduced modulo order), for counting signers
