@@ -1,0 +1,2 @@
+# Known-answer fixtures are compared byte for byte; never convert their line endings.
+/testdata/kat/fixtures/** -text

@@ -1,0 +1,11 @@
+# Independent reference implementations for the known-answer set. Pinned with hashes in
+# requirements.txt (regenerate with the command in ../README.md).
+coincurve      # secp256k1 (libsecp256k1, C)
+pynacl         # Ed25519 point arithmetic (libsodium, C)
+base58         # Base58 / Base58Check (Bitcoin alphabet)
+pycryptodome   # Keccak-256 and RIPEMD-160
+eth-utils      # EIP-55 checksum addresses
+eth-hash[pycryptodome]
+bip32          # BIP32 non-hardened derivation and xpub serialization
+xrpl-py        # XRPL classic address from an Ed25519 public key
+solders        # Solana public key to address (Rust)
