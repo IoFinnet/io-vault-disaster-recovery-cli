@@ -497,10 +497,10 @@ func writeDR(dir string, files []drFile) []string {
 	return rels
 }
 
-// bundleZip writes a Virtual Signer backup bundle: manifest.json (format 4) at the root, then
-// the .dr files under dr/{vaultId}/{signerId}/. Entries are stored, with no timestamps, so the
-// bytes do not depend on the time or on the compressor.
-func bundleZip(rel, signerID, vaultID, currentRequestID string, files []drFile) string {
+// bundleZip writes a Virtual Signer backup bundle: manifest.json (format 4 fields, declaring
+// manifestVersion) at the root, then the .dr files under dr/{vaultId}/{signerId}/. Entries are
+// stored, with no timestamps, so the bytes do not depend on the time or on the compressor.
+func bundleZip(rel string, manifestVersion int, signerID, vaultID, currentRequestID string, files []drFile) string {
 	type entry struct {
 		path string
 		data []byte
@@ -521,7 +521,7 @@ func bundleZip(rel, signerID, vaultID, currentRequestID string, files []drFile) 
 		entries = append(entries, entry{p, f.Data})
 	}
 	manifest, err := json.MarshalIndent(map[string]any{
-		"formatVersion": 4,
+		"formatVersion": manifestVersion,
 		"createdAt":     "2026-01-01T00:00:00Z",
 		"signerId":      signerID,
 		"integrity": map[string]any{
@@ -753,11 +753,26 @@ func main() {
 	for i := 0; i < 2; i++ {
 		signerID := fmt.Sprintf("kat-vs-signer-%d", i+1)
 		fs := append(drFilesFor(k1, vb.ID, signerID, i, vbOld, ""), drFilesFor(k1, vb.ID, signerID, i, vbCur, "")...)
-		vbRels = append(vbRels, bundleZip(fmt.Sprintf("fixtures/vs-bundle/signer-%d-backup.zip", i+1), signerID, vb.ID, vbCur.RequestID, fs))
+		vbRels = append(vbRels, bundleZip(fmt.Sprintf("fixtures/vs-bundle/signer-%d-backup.zip", i+1), 4, signerID, vb.ID, vbCur.RequestID, fs))
 	}
 	cases = append(cases, testCase{
 		Name: "vs-bundle", Description: "Virtual Signer backup bundles (manifest format 4) holding two unlinked rounds; the manifest's currentRequestId picks the current one",
 		Inputs: files(vbRels), Keys: []string{k1.Rel}, VaultID: vb.ID, Expect: expect{Vault: vb.ID}, API: true,
+	})
+
+	// A bundle whose manifest declares a format version the tool does not read. The tool ignores
+	// the manifest, says so, and reads the .dr files from their envelopes. The bundles hold the
+	// current round only: without the manifest nothing names it among unlinked rounds.
+	var vbFutureRels []string
+	for i := 0; i < 2; i++ {
+		signerID := fmt.Sprintf("kat-vs-signer-%d", i+1)
+		vbFutureRels = append(vbFutureRels, bundleZip(fmt.Sprintf("fixtures/vs-bundle-manifest-v99/signer-%d-backup.zip", i+1), 99,
+			signerID, vb.ID, vbCur.RequestID, drFilesFor(k1, vb.ID, signerID, i, vbCur, "")))
+	}
+	cases = append(cases, testCase{
+		Name: "vs-bundle-manifest-unsupported", Description: "Virtual Signer bundles whose manifest declares format version 99: the manifest is ignored with manifest.ignored and the .dr files are read from their envelopes",
+		Inputs: files(vbFutureRels), Keys: []string{k1.Rel}, VaultID: vb.ID,
+		Expect: expect{Vault: vb.ID, Warning: []string{"manifest.ignored"}}, API: true,
 	})
 
 	// Mixed: one signer each from a mobile v5 export, a loose .dr file and a bundle; 3 of 3.
@@ -766,7 +781,7 @@ func main() {
 	mxPhrase := mnemonic("kat-mixed/signer-1")
 	mxMobile := mobileFile("fixtures/mixed/signer-1.json", mxPhrase, mx.ID, 0, mxRound.RequestID, []mobileRequest{{Round: mxRound}})
 	mxDR := writeDR("fixtures/mixed", drFilesFor(k1, mx.ID, "signer-2", 1, mxRound, ""))
-	mxBundle := bundleZip("fixtures/mixed/signer-3-backup.zip", "kat-mixed-signer-3", mx.ID, mxRound.RequestID,
+	mxBundle := bundleZip("fixtures/mixed/signer-3-backup.zip", 4, "kat-mixed-signer-3", mx.ID, mxRound.RequestID,
 		drFilesFor(k1, mx.ID, "signer-3", 2, mxRound, ""))
 	cases = append(cases, testCase{
 		Name: "mixed", Description: "one signer each from a mobile v5 export, loose .dr files and a bundle, all needed (3 of 3)",
@@ -910,6 +925,27 @@ func main() {
 			Expect: expect{Error: "recovered " + tc.algo + " public key"}, API: true,
 		})
 	}
+
+	// The same check for shares that come from a mobile export: a v5 export whose ECDSA shares
+	// carry another key's public key.
+	mp := vaultKeys{
+		ID:    "kat-neg-pubkey-mobile",
+		ECDSA: scalar("kat-neg-pubkey-mobile/ecdsa", 0, order(secp)),
+		EdDSA: scalar("kat-neg-pubkey-mobile/eddsa", 0, order(edwards)),
+	}
+	mpRound := newRound(mp, mp.ID+"-keygen", 2, 2)
+	mpRound.ECDSAPub = otherPubs.ECDSAPub
+	var mpFiles []input
+	for i := 0; i < 2; i++ {
+		phrase := mnemonic(fmt.Sprintf("%s/signer-%d", mp.ID, i+1))
+		rel := mobileFile(fmt.Sprintf("%s/pubkey-mismatch-mobile/signer-%d.json", negDir, i+1), phrase, mp.ID, i, mpRound.RequestID,
+			[]mobileRequest{{Round: mpRound}})
+		mpFiles = append(mpFiles, input{Path: rel, Mnemonic: phrase})
+	}
+	cases = append(cases, testCase{
+		Name: "neg-pubkey-mismatch-mobile", Description: "mobile v5 exports whose shares reconstruct a key other than the ECDSA public key they carry",
+		Inputs: mpFiles, VaultID: mp.ID, Expect: expect{Error: "recovered ECDSA public key"}, API: true,
+	})
 
 	doc := map[string]any{
 		"comment":       "PUBLIC TEST DATA, never fund these keys. Generated by gen/main.go from spec.json; do not edit by hand.",

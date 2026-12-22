@@ -74,12 +74,20 @@ removed in v7 and is not covered.
 | `dr-loose-fallback-hd` | loose `.dr` files | reshare chain keygen → reshare-1 → reshare-2 (3 of 4, one signer only): falls back to reshare-1 with `reshare.fallback-older`; HD CSV (secp256k1 and Ed25519 paths, see below); V3 keystore export |
 | `dr-multikey` | loose `.dr` files | each signer encrypted to a different ML-KEM-768 key, all passed with `-keys` (CLI only: the browser UI takes one key) |
 | `vs-bundle` | 2 bundles, manifest format 4 | two rounds not linked by `previousRequestId`; the manifest's `currentRequestId` picks the current one |
+| `vs-bundle-manifest-unsupported` | 2 bundles, manifest format 99 | the tool ignores a manifest version it does not read, warns `manifest.ignored` and recovers from the `.dr` envelopes (the bundles hold one round, since nothing else names the current one) |
 | `mixed` | 1 mobile v5 export, `.dr` files, 1 bundle | one signer from each, 3 of 3 needed |
 | `leading-zero` | loose `.dr` files | BONY-1942: public key X, ECDSA private key and EdDSA private key each start with a zero byte |
 
 HD rows (`fixtures/hd/addresses.csv`): secp256k1 `m`, `m/0`, `m/44/60/0/0/7`, `m/2147483647`,
 `m/113` (child private key with a leading zero byte), `m/362/5` (parent public key X with a
 leading zero byte); Ed25519 `m`, `m/0`, `m/1/2/3`, `m/12` (child scalar with a leading zero byte).
+
+The `address` column of the HD output is copied from the input CSV. The tool does not check yet
+that it matches the derived key, so comparing that column only shows the row was passed through;
+the derived keys, WIF and xpub are what is checked against the reference. A follow-up will add
+the check to the tool. The expected Ed25519 HD values come from the reference script's own
+implementation of the tool's derivation scheme, since no published library implements it, so
+they check the tool against a second implementation of the same scheme, not against a standard.
 
 Negative cases must fail with the error in `cases.json` and print no key:
 
@@ -92,6 +100,17 @@ Negative cases must fail with the error in `cases.json` and print no key:
 | `neg-truncated-mobile`, `neg-tampered-mobile` | mobile export ciphertext cut short, or one bit flipped |
 | `neg-unsupported-version` | `.dr` envelope declaring format version 2 |
 | `neg-pubkey-mismatch-ecdsa`, `neg-pubkey-mismatch-eddsa` | shares that reconstruct a key other than the public key they carry: the tool must check the recovered key before it prints anything |
+| `neg-pubkey-mismatch-mobile` | the same for ECDSA shares from mobile v5 exports |
+
+The errors are matched as substrings, so a reworded message still passes as long as it keeps the
+matched part (for the public key mismatch, the prefix `recovered <algo> public key`).
+
+A failed case must also print none of the lines the CLI prints on success (`Recovered ECDSA
+private key`, the two WIF lines, `Recovered EdDSA private key`).
+
+Mobile exports carry no format version: v4 and v5 differ by the shape of the decrypted payload, so
+there is no unsupported version case for them. An unsupported bundle manifest version is not an
+error (see `vs-bundle-manifest-unsupported` above).
 
 ## Running
 
@@ -114,7 +133,11 @@ python3 testdata/kat/run-binary.py --binary bin/recovery-tool-linux-amd64
 ```
 
 On Linux and macOS the phrases are typed into a pseudo-terminal. On Windows, or with
-`--no-pty`, the cases that need a phrase are skipped and listed. `--case <name>` runs one case.
+`--no-pty`, the cases that need a phrase are skipped and listed. The CLI reads a phrase only from
+its interactive prompt, which needs a terminal; it has no flag or stdin path for phrases, and the
+Python standard library cannot drive a Windows console. The prompt and the decryption behind it
+are the same Go code on every OS, and the Linux and macOS runs cover those cases.
+`--case <name>` runs one case.
 
 CI: the `Known-answer tests` workflow regenerates everything and fails on any difference, then
 builds the Linux, macOS and Windows release targets and runs each on its own OS. The release

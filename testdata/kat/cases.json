@@ -196,6 +196,29 @@
       "api": true
     },
     {
+      "name": "vs-bundle-manifest-unsupported",
+      "description": "Virtual Signer bundles whose manifest declares format version 99: the manifest is ignored with manifest.ignored and the .dr files are read from their envelopes",
+      "inputs": [
+        {
+          "path": "fixtures/vs-bundle-manifest-v99/signer-1-backup.zip"
+        },
+        {
+          "path": "fixtures/vs-bundle-manifest-v99/signer-2-backup.zip"
+        }
+      ],
+      "keys": [
+        "fixtures/keys/signer-key-1.pem"
+      ],
+      "vaultId": "kat-vs-bundle",
+      "expect": {
+        "vault": "kat-vs-bundle",
+        "warnings": [
+          "manifest.ignored"
+        ]
+      },
+      "api": true
+    },
+    {
       "name": "mixed",
       "description": "one signer each from a mobile v5 export, loose .dr files and a bundle, all needed (3 of 3)",
       "inputs": [
@@ -469,6 +492,25 @@
       "vaultId": "kat-neg-pubkey-eddsa",
       "expect": {
         "error": "recovered EdDSA public key"
+      },
+      "api": true
+    },
+    {
+      "name": "neg-pubkey-mismatch-mobile",
+      "description": "mobile v5 exports whose shares reconstruct a key other than the ECDSA public key they carry",
+      "inputs": [
+        {
+          "path": "fixtures/negative/pubkey-mismatch-mobile/signer-1.json",
+          "mnemonic": "appear voyage glad rose ankle few tuition provide circle clock appear they lawn draft load monkey daughter cycle emotion long hollow denial corn vivid"
+        },
+        {
+          "path": "fixtures/negative/pubkey-mismatch-mobile/signer-2.json",
+          "mnemonic": "shop agree scout execute nature catch afraid real design ice valid gather gold wink artwork lecture aware earn insane wagon almost tone buffalo feel"
+        }
+      ],
+      "vaultId": "kat-neg-pubkey-mobile",
+      "expect": {
+        "error": "recovered ECDSA public key"
       },
       "api": true
     }
