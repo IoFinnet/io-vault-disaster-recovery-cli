@@ -295,3 +295,64 @@ func TestPrepare_UnreadableAndMalformedInputs(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "invalid saveData format")
 }
+
+// SR-31: one share carrying another vault's public key, in any position, stops the recovery.
+func TestShareValidation_PublicKeyDisagreesInNonFirstShare(t *testing.T) {
+	const vaultID, threshold = "share-validation-pubkey", 2
+	priv, privPEM := genMLKEMKeyPEM(t)
+	_, pub, shares := makeVSSSharesS256(t, threshold, 3)
+	_, otherPub, _ := makeVSSSharesS256(t, threshold, 3)
+	dir := t.TempDir()
+
+	files := []ui.VaultsDataFile{
+		writeECDSADRShare(t, dir, "good0.dr", priv, vaultID, "keygen-1", "", threshold, shares[0], pub),
+		writeECDSADRShare(t, dir, "good1.dr", priv, vaultID, "keygen-1", "", threshold, shares[1], pub),
+		writeECDSADRShare(t, dir, "foreign.dr", priv, vaultID, "keygen-1", "", threshold, shares[2], otherPub),
+	}
+	ecSK, _, err := recoverNoPanic(t, files, vaultID, [][]byte{privPEM})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "foreign.dr")
+	require.Contains(t, err.Error(), "different public keys")
+	require.Nil(t, ecSK)
+}
+
+// A share set that agrees on a public key the shares do not reconstruct to (a forged set) fails
+// the check after reconstruction, and no key is returned.
+func TestShareValidation_RecoveredKeyMustMatchShares(t *testing.T) {
+	const vaultID, threshold = "share-validation-forged", 2
+	priv, privPEM := genMLKEMKeyPEM(t)
+	_, _, shares := makeVSSSharesS256(t, threshold, 2)
+	_, otherPub, _ := makeVSSSharesS256(t, threshold, 2)
+	dir := t.TempDir()
+
+	files := []ui.VaultsDataFile{
+		writeECDSADRShare(t, dir, "s0.dr", priv, vaultID, "keygen-1", "", threshold, shares[0], otherPub),
+		writeECDSADRShare(t, dir, "s1.dr", priv, vaultID, "keygen-1", "", threshold, shares[1], otherPub),
+	}
+	ecSK, _, err := recoverNoPanic(t, files, vaultID, [][]byte{privPEM})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "recovered ECDSA public key does not match")
+	require.Nil(t, ecSK)
+}
+
+// A .dr ECDSA share whose public key is an ed25519 point is refused when the file is read.
+func TestShareValidation_PublicKeyOnWrongCurve(t *testing.T) {
+	const vaultID, threshold = "share-validation-curve", 2
+	priv, privPEM := genMLKEMKeyPEM(t)
+	_, pub, shares := makeVSSSharesS256(t, threshold, 2)
+	_, edPub, _ := makeVSSSharesEdwards(t, threshold, 2)
+	dir := t.TempDir()
+
+	payload := &dr.ECDSASharesAndVaultId{
+		Data:    []*dr.ECDSAShare{{Xi: shares[1].Share, ShareID: shares[1].ID, ECDSAPub: ecPointMirror("ed25519", edPub)}},
+		VaultId: vaultID, Threshold: threshold,
+	}
+	wrong := writeDRFile(t, dir, "wrong-curve.dr", priv.EncapsulationKey(),
+		dr.FileEnvelope{VaultId: vaultID, RequestId: "keygen-1", Algo: "ECDSA", Curve: "secp256k1"}, payload)
+	files := []ui.VaultsDataFile{writeECDSADRShare(t, dir, "s0.dr", priv, vaultID, "keygen-1", "", threshold, shares[0], pub), {File: wrong}}
+
+	_, _, err := recoverNoPanic(t, files, vaultID, [][]byte{privPEM})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "wrong-curve.dr")
+	require.Contains(t, err.Error(), `expected "secp256k1"`)
+}

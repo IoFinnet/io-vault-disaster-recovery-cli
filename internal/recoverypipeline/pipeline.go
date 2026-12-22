@@ -24,6 +24,7 @@ import (
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/data"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/dr"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
+	"github.com/iofinnet/tss-lib/v3/tss"
 	ecdsa_keygen "github.com/iofinnet/tss-lib/v3/tss/ecdsa/keygen"
 	eddsa_keygen "github.com/iofinnet/tss-lib/v3/tss/schnorr/keygen"
 	errors2 "github.com/pkg/errors"
@@ -57,6 +58,9 @@ type Result struct {
 	// OrderedVaults is the stable, display-ordered vault list for pickers.
 	OrderedVaults []ui.VaultPickerItem
 	Warnings      []Warning
+
+	// origins names the input file of every share, for VerifyRecoveredKeys' errors.
+	origins shareOrigins
 }
 
 // ErrorPresentation controls how file paths and OS-level errors are rendered
@@ -543,6 +547,16 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 	if welp = dedupPools(); welp != nil {
 		return
 	}
+	// The shares of the vault to recover must all carry its public key.
+	if !justListingVaults {
+		if welp = checkSharePublicKeys(vaultAllSharesECDSA[vaultID], ecdsaPub, tss.S256(), "ECDSA", origins); welp != nil {
+			return
+		}
+		if welp = checkSharePublicKeys(vaultAllSharesEDDSA[vaultID], eddsaPub, tss.Edwards(), "EdDSA", origins); welp != nil {
+			return
+		}
+	}
+
 	dupVaultIDs := make([]string, 0, len(droppedShares))
 	for vID, dropped := range droppedShares {
 		if dropped > 0 {
@@ -578,6 +592,7 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 		MobileFileThreshold: mobileFileThreshold,
 		OrderedVaults:       orderedVaults,
 		Warnings:            append(append([]Warning(nil), inputs.warnings...), selectionWarnings...),
+		origins:             origins,
 	}, nil
 }
 

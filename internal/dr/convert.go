@@ -17,7 +17,7 @@ import (
 func (s *ECDSASharesAndVaultId) ToECDSASaveData() ([]*ecdsa_keygen.LocalPartySaveData, error) {
 	out := make([]*ecdsa_keygen.LocalPartySaveData, 0, len(s.Data))
 	for _, share := range s.Data {
-		pub, err := share.ECDSAPub.toCryptoECPoint()
+		pub, err := share.ECDSAPub.toCryptoECPoint("secp256k1")
 		if err != nil {
 			return nil, fmt.Errorf("vault %s: %w", s.VaultId, err)
 		}
@@ -34,7 +34,7 @@ func (s *ECDSASharesAndVaultId) ToECDSASaveData() ([]*ecdsa_keygen.LocalPartySav
 func (s *EdDSASharesAndVaultId) ToEdDSASaveData() ([]*eddsa_keygen.LocalPartySaveData, error) {
 	out := make([]*eddsa_keygen.LocalPartySaveData, 0, len(s.Data))
 	for _, share := range s.Data {
-		pub, err := share.EDDSAPub.toCryptoECPoint()
+		pub, err := share.EDDSAPub.toCryptoECPoint("ed25519")
 		if err != nil {
 			return nil, fmt.Errorf("vault %s: %w", s.VaultId, err)
 		}
@@ -46,9 +46,14 @@ func (s *EdDSASharesAndVaultId) ToEdDSASaveData() ([]*eddsa_keygen.LocalPartySav
 	return out, nil
 }
 
-func (p *ECPoint) toCryptoECPoint() (*crypto.ECPoint, error) {
+// toCryptoECPoint converts a share's public key, which must be on the curve named want: an ECDSA
+// share's key is a secp256k1 point and an EdDSA share's an ed25519 point.
+func (p *ECPoint) toCryptoECPoint(want string) (*crypto.ECPoint, error) {
 	if p == nil {
 		return nil, fmt.Errorf("missing public key in .dr share")
+	}
+	if p.Curve != want {
+		return nil, fmt.Errorf("share public key is on curve %q, expected %q", p.Curve, want)
 	}
 	curve, err := ResolveCurve(p.Curve)
 	if err != nil {
