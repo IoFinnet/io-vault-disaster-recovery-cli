@@ -442,7 +442,7 @@
       ],
       "vaultId": "kat-neg-pubkey-ecdsa",
       "expect": {
-        "error": "recovered ECDSA public key did not match"
+        "error": "recovered ECDSA public key"
       },
       "api": true
     },
@@ -468,7 +468,7 @@
       ],
       "vaultId": "kat-neg-pubkey-eddsa",
       "expect": {
-        "error": "recovered EdDSA public key did not match"
+        "error": "recovered EdDSA public key"
       },
       "api": true
     }

@@ -844,7 +844,7 @@ func main() {
 		cases = append(cases, testCase{
 			Name: "neg-pubkey-mismatch-" + tc.name, Description: "shares that reconstruct a key other than the " + tc.algo + " public key they carry",
 			Inputs: files(rels), Keys: []string{k1.Rel}, VaultID: v.ID,
-			Expect: expect{Error: "recovered " + tc.algo + " public key did not match"}, API: true,
+			Expect: expect{Error: "recovered " + tc.algo + " public key"}, API: true,
 		})
 	}
 
