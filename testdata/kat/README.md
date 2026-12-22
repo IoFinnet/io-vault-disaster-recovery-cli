@@ -1,7 +1,9 @@
 # Known-answer test set
 
 Synthetic backups with expected outputs that were produced **independently of this code base**.
-Every pull request, and every release binary before it is published, must reproduce them exactly.
+Every pull request, and every release binary before it is published, must reproduce them exactly
+(the FreeBSD binaries are the exception: they are built and published but no GitHub runner can
+execute them).
 
 > [!WARNING]
 > Everything here is public test data. Every key is derived from a public label in
@@ -140,8 +142,10 @@ are the same Go code on every OS, and the Linux and macOS runs cover those cases
 `--case <name>` runs one case.
 
 CI: the `Known-answer tests` workflow regenerates everything and fails on any difference, then
-builds the Linux, macOS and Windows release targets and runs each on its own OS. The release
-workflow runs `run-binary.py` on the linux-amd64 binary before it publishes the release.
+builds the Linux (amd64 and arm64), macOS and Windows release targets and runs each on its own OS.
+The release workflow builds every target once, runs `run-binary.py` on the linux-amd64 binary
+in the build job and on the macOS, Windows and linux-arm64 binaries on their own runners, and
+publishes those same files only after every run passed. The FreeBSD binaries are not executed.
 
 ## Regenerating
 

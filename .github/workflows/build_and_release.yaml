@@ -5,9 +5,98 @@ on:
     branches:
       - master
 
+# Three stages, so nothing is published until every binary that can run on a hosted runner has
+# reproduced the known-answer set (testdata/kat):
+#   build    builds every release target once and keeps bin/ as an artifact;
+#   kat      runs the macOS, Windows and Linux ARM64 binaries from that artifact on their own OS;
+#   release  takes the same artifact, and publishes only when build and every kat run passed.
+# The FreeBSD binaries are built and published but never executed: GitHub has no FreeBSD runner.
 jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build all binaries
+        run: make build
+
+      # The linux-amd64 binary runs here, on the machine that built it. Standard library Python only.
+      - name: Known-answer check of the linux-amd64 release binary
+        run: python3 -I testdata/kat/run-binary.py --binary ./bin/recovery-tool-linux-amd64
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-binaries
+          path: bin/
+          retention-days: 7
+          if-no-files-found: error
+
+  kat:
+    name: Known-answer check on ${{ matrix.os }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Only an Apple Silicon macOS binary is built, so only macOS arm64 runs. Windows has no
+          # pseudo-terminal: the cases that need a typed phrase are skipped there (see
+          # testdata/kat/README.md) and covered by the macOS and Linux runs.
+          - os: macos-latest
+            binary: recovery-tool-mac
+            flags: ""
+          - os: windows-latest
+            binary: recovery-tool.exe
+            flags: --no-pty
+          - os: ubuntu-24.04-arm
+            binary: recovery-tool-linux-arm64
+            flags: ""
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-binaries
+          path: bin
+
+      - name: Known-answer check of the release binary
+        shell: bash
+        run: |
+          chmod +x "bin/${{ matrix.binary }}"
+          python -I testdata/kat/run-binary.py --binary "bin/${{ matrix.binary }}" ${{ matrix.flags }}
+
   build_and_release:
     name: Build and Release
+    needs: [build, kat]
     runs-on: ubuntu-latest
     permissions:
       contents: write       # create the release and upload the binaries
@@ -21,19 +110,12 @@ jobs:
           egress-policy: audit
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+
+      # The binaries the kat jobs ran, not a rebuild.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          go-version-file: go.mod
-
-      - name: Build all binaries
-        run: make build
-
-      # Before anything is published: the linux-amd64 binary that is about to be released must
-      # reproduce the known-answer set exactly (testdata/kat). Standard library Python only.
-      # The other targets are built by the same make targets and run on their own OS by the
-      # Known-answer tests workflow on every pull request.
-      - name: Known-answer check of the linux-amd64 release binary
-        run: python3 -I testdata/kat/run-binary.py --binary ./bin/recovery-tool-linux-amd64
+          name: release-binaries
+          path: bin
 
       - name: Calculate SHA256
         run: |
