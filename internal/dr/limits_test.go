@@ -29,3 +29,11 @@ func TestParseMobileSharePayload_RefusesDeepJSON(t *testing.T) {
 	_, err := ParseMobileSharePayload([]byte(deep))
 	require.ErrorIs(t, err, limits.ErrExceeded)
 }
+
+// Found by FuzzDecryptAndParsePayload: a payload whose share list holds null used to panic.
+func TestToSaveData_NullShareEntry(t *testing.T) {
+	_, err := (&ECDSASharesAndVaultId{Data: []*ECDSAShare{nil}, VaultId: "v"}).ToECDSASaveData()
+	require.Error(t, err)
+	_, err = (&EdDSASharesAndVaultId{Data: []*EdDSAShare{nil}, VaultId: "v"}).ToEdDSASaveData()
+	require.Error(t, err)
+}

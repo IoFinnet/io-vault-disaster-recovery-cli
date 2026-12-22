@@ -17,6 +17,9 @@ import (
 func (s *ECDSASharesAndVaultId) ToECDSASaveData() ([]*ecdsa_keygen.LocalPartySaveData, error) {
 	out := make([]*ecdsa_keygen.LocalPartySaveData, 0, len(s.Data))
 	for _, share := range s.Data {
+		if share == nil {
+			return nil, fmt.Errorf("vault %s: empty share entry", s.VaultId)
+		}
 		pub, err := share.ECDSAPub.toCryptoECPoint("secp256k1")
 		if err != nil {
 			return nil, fmt.Errorf("vault %s: %w", s.VaultId, err)
@@ -34,6 +37,9 @@ func (s *ECDSASharesAndVaultId) ToECDSASaveData() ([]*ecdsa_keygen.LocalPartySav
 func (s *EdDSASharesAndVaultId) ToEdDSASaveData() ([]*eddsa_keygen.LocalPartySaveData, error) {
 	out := make([]*eddsa_keygen.LocalPartySaveData, 0, len(s.Data))
 	for _, share := range s.Data {
+		if share == nil {
+			return nil, fmt.Errorf("vault %s: empty share entry", s.VaultId)
+		}
 		pub, err := share.EDDSAPub.toCryptoECPoint("ed25519")
 		if err != nil {
 			return nil, fmt.Errorf("vault %s: %w", s.VaultId, err)
