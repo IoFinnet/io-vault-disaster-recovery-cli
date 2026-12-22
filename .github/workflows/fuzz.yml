@@ -1,8 +1,7 @@
 name: Fuzz
 on:
+  # Every pull request, whatever its base: stacked and release-branch PRs are fuzzed too.
   pull_request:
-    branches:
-      - master
   schedule:
     # Nightly, longer run of every target.
     - cron: '23 2 * * *'
