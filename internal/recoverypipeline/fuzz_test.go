@@ -343,61 +343,90 @@ type fuzzShare struct {
 	Xi string `json:"xi"`
 }
 
+// fuzzSharePub is the public key every fuzzed share carries: that of the secret 42.
+func fuzzSharePub(tb testing.TB) *crypto.ECPoint {
+	tb.Helper()
+	x, y := tss.S256().ScalarBaseMult(big.NewInt(42).Bytes())
+	pub, err := crypto.NewECPoint(tss.S256(), x, y)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return pub
+}
+
+// fuzzShareSeedVerified is a pool that passes every check and reconstructs the secret 42: two
+// points of f(x) = 42 + 5x at threshold 1, so two shares are needed.
+var fuzzShareSeedVerified = []byte(`[{"id":"1","xi":"47"},{"id":"2","xi":"52"}]`)
+
 // FuzzShareValidation runs a fuzzed share pool through the checks Prepare applies and then
 // through reconstruction, the step the checks protect: whatever passes them must reconstruct
 // without panicking, and the result counts only when every share's public key matches it.
 func FuzzShareValidation(f *testing.F) {
 	n := tss.S256().Params().N
+	f.Add(fuzzShareSeedVerified, uint8(1))
 	f.Add([]byte(`[{"id":"1","xi":"5"},{"id":"2","xi":"7"}]`), uint8(2))
 	f.Add([]byte(`[{"id":"1","xi":"5"},{"id":"1","xi":"5"}]`), uint8(2))
 	f.Add([]byte(`[{"id":"1","xi":"5"},{"id":"`+new(big.Int).Add(n, big.NewInt(1)).String()+`","xi":"5"}]`), uint8(2))
 	f.Add([]byte(`[{"id":"0","xi":"5"},{"id":"","xi":"5"},{"id":"-3","xi":""}]`), uint8(1))
 	f.Add([]byte(`[{"id":"`+n.String()+`","xi":"1"},{"id":"3","xi":"1"}]`), uint8(2))
 
-	// Every fuzzed share carries the public key of a fixed secret.
-	x, y := tss.S256().ScalarBaseMult(big.NewInt(42).Bytes())
-	pub, err := crypto.NewECPoint(tss.S256(), x, y)
-	if err != nil {
-		f.Fatal(err)
-	}
-
+	pub := fuzzSharePub(f)
 	f.Fuzz(func(t *testing.T, raw []byte, threshold uint8) {
-		var pool []fuzzShare
-		if json.Unmarshal(raw, &pool) != nil || len(pool) > 32 {
-			return
-		}
-		shares := make([]*ecdsa_keygen.LocalPartySaveData, 0, len(pool))
-		for _, p := range pool {
-			s := &ecdsa_keygen.LocalPartySaveData{ECDSAPub: pub}
-			s.ShareID, _ = new(big.Int).SetString(p.ID, 10)
-			s.Xi, _ = new(big.Int).SetString(p.Xi, 10)
-			shares = append(shares, s)
-		}
-		kept, _, _, err := dedupShares(shares, nil, nil)
-		if err != nil || checkSharePublicKeys(kept, ecdsaPub, tss.S256(), "ECDSA", nil) != nil {
-			return
-		}
-		tPlus1 := int(threshold%8) + 1
-		if len(kept) < tPlus1 {
-			return
-		}
-		vssShares := make(vss.Shares, len(kept))
-		for i, s := range kept {
-			vssShares[i] = &vss.Share{Threshold: tPlus1 - 1, ID: s.ShareID, Share: s.Xi}
-		}
-		secret, err := vssShares.ReConstruct(tss.S256())
-		if err != nil {
-			return
-		}
-		rx, ry := tss.S256().ScalarBaseMult(new(big.Int).Mod(secret, n).Bytes())
-		recovered, err := crypto.NewECPoint(tss.S256(), rx, ry)
-		if err != nil {
-			return // the zero scalar has no public key: nothing is recovered
-		}
-		res := &Result{SharesECDSA: VaultAllSharesECDSA{"v": kept}}
-		verifyErr := res.VerifyRecoveredKeys("v", recovered, nil)
-		if verifyErr == nil && !recovered.Equals(pub) {
-			t.Fatal("a key that does not match the shares passed verification")
-		}
+		_ = checkFuzzedSharePool(t, pub, raw, threshold)
 	})
+}
+
+// TestFuzzShareValidationSeedVerifies keeps one FuzzShareValidation seed reaching the final
+// verification, so ordinary test runs cover reconstruction too and not only the early checks.
+func TestFuzzShareValidationSeedVerifies(t *testing.T) {
+	if !checkFuzzedSharePool(t, fuzzSharePub(t), fuzzShareSeedVerified, 1) {
+		t.Fatal("the seed did not reach a verified recovery")
+	}
+}
+
+// checkFuzzedSharePool is the body of FuzzShareValidation. It reports whether the pool was
+// reconstructed and passed verification.
+func checkFuzzedSharePool(t *testing.T, pub *crypto.ECPoint, raw []byte, threshold uint8) bool {
+	t.Helper()
+	n := tss.S256().Params().N
+	var pool []fuzzShare
+	if json.Unmarshal(raw, &pool) != nil || len(pool) > 32 {
+		return false
+	}
+	shares := make([]*ecdsa_keygen.LocalPartySaveData, 0, len(pool))
+	for _, p := range pool {
+		s := &ecdsa_keygen.LocalPartySaveData{ECDSAPub: pub}
+		s.ShareID, _ = new(big.Int).SetString(p.ID, 10)
+		s.Xi, _ = new(big.Int).SetString(p.Xi, 10)
+		shares = append(shares, s)
+	}
+	kept, _, _, err := dedupShares(shares, nil, nil)
+	if err != nil || checkSharePublicKeys(kept, ecdsaPub, tss.S256(), "ECDSA", nil) != nil {
+		return false
+	}
+	tPlus1 := int(threshold%8) + 1
+	if len(kept) < tPlus1 {
+		return false
+	}
+	vssShares := make(vss.Shares, len(kept))
+	for i, s := range kept {
+		vssShares[i] = &vss.Share{Threshold: tPlus1 - 1, ID: s.ShareID, Share: s.Xi}
+	}
+	secret, err := vssShares.ReConstruct(tss.S256())
+	if err != nil {
+		return false
+	}
+	rx, ry := tss.S256().ScalarBaseMult(new(big.Int).Mod(secret, n).Bytes())
+	recovered, err := crypto.NewECPoint(tss.S256(), rx, ry)
+	if err != nil {
+		return false // the zero scalar has no public key: nothing is recovered
+	}
+	res := &Result{SharesECDSA: VaultAllSharesECDSA{"v": kept}}
+	if res.VerifyRecoveredKeys("v", recovered, nil) != nil {
+		return false
+	}
+	if !recovered.Equals(pub) {
+		t.Fatal("a key that does not match the shares passed verification")
+	}
+	return true
 }
