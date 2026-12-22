@@ -1,0 +1,91 @@
+# Checks the Go modules compiled into the recovery tool: the checksum database is on for every
+# module, the downloaded modules match go.sum, go.mod and go.sum are tidy, the code builds
+# without changing them, every module has a documented reason (docs/dependencies-go.md), the
+# tss-lib pin is the recorded commit, and govulncheck finds nothing the tool can reach.
+#
+# It runs on every pull request, not only on those that touch go.mod or go.sum, so it can be a
+# required status check: a required check with a path filter never reports on other pull
+# requests and blocks them.
+name: Go modules
+on:
+  push:
+    branches:
+      - master
+      - release/*
+  pull_request:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  go-modules:
+    name: Verify Go modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      # Fail instead of editing go.mod or go.sum.
+      GOFLAGS: -mod=readonly
+      # Every module is public and checked against sum.golang.org. Do not list modules here:
+      # the step below fails if any of these is set.
+      GOPRIVATE: ""
+      GONOSUMDB: ""
+      GOINSECURE: ""
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # No module cache: every module is downloaded again and checked against go.sum.
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Checksum database is on for every module
+        run: |
+          for v in GOPRIVATE GONOSUMDB GOINSECURE; do
+            value="$(go env "$v")"
+            if [ -n "$value" ]; then
+              echo "::error::$v is '$value'. It turns off checksum database verification for those modules."
+              exit 1
+            fi
+          done
+          if [ "$(go env GOSUMDB)" != "sum.golang.org" ]; then
+            echo "::error::GOSUMDB is '$(go env GOSUMDB)', expected sum.golang.org."
+            exit 1
+          fi
+          if [ "$(go env GOFLAGS)" != "-mod=readonly" ]; then
+            echo "::error::GOFLAGS is '$(go env GOFLAGS)', expected -mod=readonly."
+            exit 1
+          fi
+
+      - name: Download and verify modules
+        run: |
+          go mod download
+          go mod verify
+
+      - name: go.mod and go.sum are tidy
+        run: go mod tidy -diff
+
+      - name: Build and vet without changing go.mod or go.sum
+        run: |
+          go build ./...
+          go vet ./...
+
+      - name: Every module is documented and tss-lib is the recorded commit
+        run: scripts/check-go-modules.sh
+
+      # govulncheck exits non-zero when the tool can reach a known vulnerability.
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - name: Run govulncheck
+        run: govulncheck ./...
