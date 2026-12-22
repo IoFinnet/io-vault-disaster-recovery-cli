@@ -45,6 +45,8 @@ make build-freebsd        # builds both FreeBSD variants
 
 The resulting executable(s) will be in the `bin/` folder. Windows may display a security warning when running the executable.
 
+To check a build against the known-answer test set (synthetic backups with independently computed keys and addresses), see [testdata/kat](testdata/kat/README.md).
+
 ## Download a Binary
 
 If you prefer the convenience of downloading a pre-built binary for your platform, head to the [Releases area](https://github.com/IoFinnet/io-vault-disaster-recovery-cli/releases). We have pre-built binaries for:

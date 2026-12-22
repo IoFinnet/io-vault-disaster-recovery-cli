@@ -1,0 +1,138 @@
+# Known-answer test set
+
+Synthetic backups with expected outputs that were produced **independently of this code base**.
+Every pull request, and every release binary before it is published, must reproduce them exactly.
+
+> [!WARNING]
+> Everything here is public test data. Every key is derived from a public label in
+> `spec.json`, so anyone can compute it. Never send funds to any address in this directory.
+
+## Layout
+
+| Path | What it is | Written by |
+|---|---|---|
+| `spec.json` | The synthetic vaults (labels their keys derive from) and the HD paths | by hand |
+| `reference/kat_reference.py` | Independent reference: computes every expected output from `spec.json` | by hand |
+| `reference/requirements.in`, `requirements.txt` | Reference libraries, pinned with hashes | `uv pip compile` |
+| `expected.json` | Every key and address the tool must print, per vault and HD row | `kat_reference.py` |
+| `fixtures/hd/addresses.csv` | HD addresses CSV the tool takes as input (xpubs and paths) | `kat_reference.py` |
+| `gen/main.go` | Writes every other input file and `cases.json`, deterministically | by hand |
+| `fixtures/` | Input files: mobile and legacy exports, `.dr` files, bundles, ML-KEM keys | `gen` |
+| `cases.json` | Each case: input files, phrases, keys, flags and the expected vault or error | `gen` |
+| `run-binary.py` | Runs a built binary on every case and compares what it prints | by hand |
+
+`kat_test.go` in the repository root is the Go runner.
+
+## How the values are produced
+
+**Secrets.** Each key in `spec.json` is `SHA-256("<domain>/<label>/<counter>")` reduced modulo the
+curve order (secp256k1 `n` or Ed25519 `L`). The counter is 0 unless a vault needs an edge case;
+the counters were found by search and `kat_reference.py` asserts the property each one claims
+(`short-x`, `short-y`, `short-private-key`, `parent-short-x`), so a changed counter cannot
+silently drop the edge case. HD chain codes are `SHA-256("<domain>/<label>/0")`.
+
+**Inputs (`gen`, Go).** The generator splits each secret into Shamir shares with its own
+polynomial evaluation (not the tool's VSS code) and writes them in each backup format. All
+randomness (share IDs, coefficients, phrases, ML-KEM seeds, ML-KEM encapsulation through
+`crypto/mlkem/mlkemtest`, AES-GCM nonces) comes from SHA-256 of labels, so a rerun writes the same
+bytes. Bundles are stored uncompressed with no timestamps. It reads only `spec.json` and the HD
+CSV; it never reads `expected.json`.
+
+**Expected outputs (`kat_reference.py`, Python 3.12).** Computed from `spec.json` alone, with
+libraries the Go code does not use. The versions below are pinned in `requirements.txt` and also
+recorded in `expected.json` under `producedBy`.
+
+| Field in `expected.json` | Library |
+|---|---|
+| `ecdsa.privateKey` | the secret, 32 bytes big-endian |
+| `ecdsa.publicKeyCompressed` / `publicKeyUncompressed` | coincurve 20.0.0 (libsecp256k1) |
+| `ecdsa.ethereumAddress` (EIP-55) | eth-utils 6.0.0 `keccak` and `to_checksum_address` (eth-hash 0.8.0, pycryptodome 3.24.1) |
+| `ecdsa.bitcoinWIF.mainnet` / `testnet` (compressed) | base58 2.2.0 `b58encode_check`, version `0x80` / `0xef` |
+| `eddsa.privateKey` | the scalar, 32 bytes big-endian, as the tool prints it |
+| `eddsa.publicKey` | PyNaCl 1.6.2 `crypto_scalarmult_ed25519_base_noclamp` (libsodium) |
+| `eddsa.xrplAddress` | xrpl-py 5.2.2 `derive_classic_address` of the `ED`-prefixed key |
+| `eddsa.solanaAddress` | solders 0.29.0 `Pubkey` |
+| `hd` rows, secp256k1: keys, WIF, xpub | bip32 5.0.0 (on coincurve); child address with eth-utils |
+| `hd` rows, Ed25519: keys, xpub | the script's own implementation of the tool's scheme (below), PyNaCl for points, base58 for the xpub; child address with solders |
+
+The tool's Ed25519 HD derivation is non-hardened only: `I = HMAC-SHA512(chainCode, pub ‖ index)`,
+`child = (parent + int_le(I[0:32])) mod L`, next chain code `I[32:64]`, where `pub` is the
+32-byte public key. The Ed25519 xpub carries `0x00 ‖ pub` in place of the compressed key.
+
+The tool prints no Bitcoin or Tron address and no ECDSA public key, so those are not compared.
+The Ethereum address in an exported V3 keystore is compared with `ethereumAddress`. Bittensor was
+removed in v7 and is not covered.
+
+## Cases
+
+| Case | Inputs | Covers |
+|---|---|---|
+| `mobile-v5` | 2 of 3 mobile v5 exports | threshold in the file; two reshares, the export names the current one; public key Y with a leading zero byte |
+| `mobile-v4` | 2 mobile v4 exports | no threshold in the file, given with `-threshold` |
+| `legacy` | 3 legacy exports | hex iv/tag, two vaults per file, reshare nonces 0 and 1 (highest used) |
+| `legacy-ecdsa-only` | same files | vault made before EdDSA (old `shares` field): no EdDSA output |
+| `dr-loose-fallback-hd` | loose `.dr` files | reshare chain keygen → reshare-1 → reshare-2 (3 of 4, one signer only): falls back to reshare-1 with `reshare.fallback-older`; HD CSV (secp256k1 and Ed25519 paths, see below); V3 keystore export |
+| `dr-multikey` | loose `.dr` files | each signer encrypted to a different ML-KEM-768 key, all passed with `-keys` (CLI only: the browser UI takes one key) |
+| `vs-bundle` | 2 bundles, manifest format 4 | two rounds not linked by `previousRequestId`; the manifest's `currentRequestId` picks the current one |
+| `mixed` | 1 mobile v5 export, `.dr` files, 1 bundle | one signer from each, 3 of 3 needed |
+| `leading-zero` | loose `.dr` files | BONY-1942: public key X, ECDSA private key and EdDSA private key each start with a zero byte |
+
+HD rows (`fixtures/hd/addresses.csv`): secp256k1 `m`, `m/0`, `m/44/60/0/0/7`, `m/2147483647`,
+`m/113` (child private key with a leading zero byte), `m/362/5` (parent public key X with a
+leading zero byte); Ed25519 `m`, `m/0`, `m/1/2/3`, `m/12` (child scalar with a leading zero byte).
+
+Negative cases must fail with the error in `cases.json` and print no key:
+
+| Case | Failure |
+|---|---|
+| `neg-below-threshold` | one share of a 2-of-3 reshare |
+| `neg-wrong-mnemonic` | a valid phrase of another signer |
+| `neg-wrong-mlkem-key` | an ML-KEM key the files were not encrypted to |
+| `neg-truncated-dr`, `neg-tampered-dr` | `.dr` ciphertext cut short, or one bit flipped |
+| `neg-truncated-mobile`, `neg-tampered-mobile` | mobile export ciphertext cut short, or one bit flipped |
+| `neg-unsupported-version` | `.dr` envelope declaring format version 2 |
+| `neg-pubkey-mismatch-ecdsa`, `neg-pubkey-mismatch-eddsa` | shares that reconstruct a key other than the public key they carry: the tool must check the recovered key before it prints anything |
+
+## Running
+
+Go runner (part of `go test ./...`):
+
+```bash
+go test -run 'TestKAT' -v .
+```
+
+`TestKAT` runs every case through the CLI's recovery path in process and through the browser
+API (`POST /api/recover`), compares every field and HD row with `expected.json`, and checks the
+CLI and the API agree. `TestKAT_CLIProcess` runs the real CLI as a subprocess on the cases that
+need no typed phrase.
+
+Against a built binary (Python 3, standard library only):
+
+```bash
+make build-linux-amd64
+python3 testdata/kat/run-binary.py --binary bin/recovery-tool-linux-amd64
+```
+
+On Linux and macOS the phrases are typed into a pseudo-terminal. On Windows, or with
+`--no-pty`, the cases that need a phrase are skipped and listed. `--case <name>` runs one case.
+
+CI: the `Known-answer tests` workflow regenerates everything and fails on any difference, then
+builds the Linux, macOS and Windows release targets and runs each on its own OS. The release
+workflow runs `run-binary.py` on the linux-amd64 binary before it publishes the release.
+
+## Regenerating
+
+Change `spec.json` (or a generator), then from the repository root:
+
+```bash
+python3.12 -m venv /tmp/kat-venv
+/tmp/kat-venv/bin/pip install --require-hashes --no-deps -r testdata/kat/reference/requirements.txt
+/tmp/kat-venv/bin/python -I testdata/kat/reference/kat_reference.py   # expected.json, HD CSV
+go run ./testdata/kat/gen                                             # fixtures/, cases.json
+git add -f testdata/kat/fixtures/keys/*.pem                           # *.pem is ignored repo-wide
+```
+
+Run the reference first: the generator keeps the HD CSV it wrote. Both are deterministic, so a
+second run changes nothing. To update the pinned libraries, edit `requirements.in` and run
+`uv pip compile requirements.in --generate-hashes --python-version 3.12 --universal --no-header -o requirements.txt`
+in `reference/`, then regenerate and review every changed expected value.
