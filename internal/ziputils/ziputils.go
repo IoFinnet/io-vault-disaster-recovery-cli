@@ -62,6 +62,32 @@ func IsBundleZip(zipPath string) bool {
 	return false
 }
 
+// BundleDREntries lists the .dr files of a Virtual Signer bundle, as cleaned paths inside the
+// archive, so a frontend can show them before recovery. It reads only the archive's directory
+// and extracts nothing: the recovery pipeline extracts and checks the bundle later. Entries the
+// pipeline does not read as .dr files (directories, OS metadata, non-regular entries, unsafe
+// paths, other extensions) are left out. Names come from an untrusted archive.
+func BundleDREntries(zipPath string) ([]string, error) {
+	reader, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return nil, errors2.Errorf("unable to open ZIP file `%s`: %s", filepath.Base(zipPath), fileutils.StripPathFromError(err))
+	}
+	defer reader.Close()
+
+	var names []string
+	for _, f := range reader.File {
+		if f.FileInfo().IsDir() || IsIgnoredZipEntry(f.Name) || !f.Mode().IsRegular() {
+			continue
+		}
+		name := path.Clean(f.Name)
+		if strings.Contains(f.Name, `\`) || !filepath.IsLocal(name) || !strings.EqualFold(path.Ext(name), ".dr") {
+			continue
+		}
+		names = append(names, name)
+	}
+	return names, nil
+}
+
 // ProcessZipFile extracts JSON files from a ZIP archive to a temporary directory
 // It returns a list of extracted file paths, or an error if the ZIP isn't valid
 func ProcessZipFile(zipPath string) ([]string, error) {

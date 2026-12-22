@@ -38,6 +38,7 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 
 	inputs, err := recoverypipeline.Discover(vaultsDataFile, opts.Presentation)
 	if err != nil {
+		warnings = warningLines(inputs.Warnings())
 		inputs.Close()
 		welp = fileutils.StripPathFromError(err)
 		return
@@ -46,6 +47,10 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 
 	res, err := recoverypipeline.Prepare(inputs, opts)
 	if err != nil {
+		// What was found while reading the inputs (an unusable manifest, a file that does not
+		// match it) often explains the failure, so it is returned with the error, also when only
+		// listing the vaults.
+		warnings = warningLines(inputs.Warnings())
 		switch {
 		case errors.Is(err, recoverypipeline.ErrPrivateKeyRequired):
 			welp = fmt.Errorf("%s; supply the ML-KEM-768 private key PEM to decrypt it", err)
@@ -238,8 +243,9 @@ func getTSSPubKeyForEthereum(x, y *big.Int) (*secp256k1.PublicKey, string, error
 }
 
 // warningLines renders the warnings a recovery operator must not miss, as chosen by
-// recoverypipeline.Warning.Reported. A source is reduced to its base name so no server-side
-// path reaches the page; the page sets each line as text, so archive entry names stay inert.
+// recoverypipeline.Warning.Reported. Each line starts with the warning code in brackets, so a
+// client can match on it. A source is reduced to its base name so no server-side path reaches
+// the page; the page sets each line as text, so archive entry names stay inert.
 func warningLines(warnings []recoverypipeline.Warning) []string {
 	var lines []string
 	for _, w := range warnings {
@@ -253,7 +259,7 @@ func warningLines(warnings []recoverypipeline.Warning) []string {
 		if w.VaultID != "" {
 			body = fmt.Sprintf("%s (vault %s)", body, w.VaultID)
 		}
-		lines = append(lines, body)
+		lines = append(lines, fmt.Sprintf("[%s] %s", w.Code, body))
 	}
 	return lines
 }

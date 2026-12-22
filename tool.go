@@ -49,6 +49,11 @@ func runTool(inputs *recoverypipeline.InputSet, vaultID string, nonceOverride in
 	}
 	res, err := recoverypipeline.Prepare(inputs, opts)
 	if err != nil {
+		// What was found while reading the inputs (an unusable manifest, a file that does not
+		// match it) often explains the failure, so it is shown before the error.
+		for _, line := range pipelineWarningLines(inputs.Warnings()) {
+			fmt.Println(line)
+		}
 		switch {
 		case errors.Is(err, recoverypipeline.ErrPrivateKeyRequired):
 			welp = fmt.Errorf("%s; use -keys to supply one or more ML-KEM-768 private key PEM paths", err)
@@ -235,8 +240,9 @@ func reportPipelineWarnings(justListingVaults bool, vaultCount int) bool {
 // pipelineWarningLines renders the warnings a recovery operator must not miss, as chosen by
 // recoverypipeline.Warning.Reported.
 //
-// Messages already name the offending entry, so a line adds only the archive it came
-// from and the vault it was declared for, when known. Every line goes through
+// Messages already name the offending entry, so a line adds only the warning code (stable,
+// for scripts that check the output), the archive it came from and the vault it was
+// declared for, when known. Every line goes through
 // ui.PlainTextf: entry names come from an untrusted archive and must not be able to
 // emit terminal escapes.
 func pipelineWarningLines(warnings []recoverypipeline.Warning) []string {
@@ -252,7 +258,7 @@ func pipelineWarningLines(warnings []recoverypipeline.Warning) []string {
 		if w.VaultID != "" {
 			body = fmt.Sprintf("%s (vault %s)", body, w.VaultID)
 		}
-		lines = append(lines, ui.PlainTextf("⚠ %s", body))
+		lines = append(lines, ui.PlainTextf("⚠ [%s] %s", w.Code, body))
 	}
 	return lines
 }

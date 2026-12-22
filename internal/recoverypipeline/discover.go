@@ -58,6 +58,16 @@ func Discover(files []ui.VaultsDataFile, presentation ErrorPresentation) (*Input
 	return inputs, err
 }
 
+// Warnings returns what Discover found while reading the inputs: bundle manifest and entry
+// findings, and duplicate files. Prepare includes them in its Result; a frontend uses this
+// accessor to show them when Prepare fails, since they often explain the failure.
+func (s *InputSet) Warnings() []Warning {
+	if s == nil {
+		return nil
+	}
+	return append([]Warning(nil), s.warnings...)
+}
+
 // Close removes temp dirs and drops the set's mnemonic references — Go strings are
 // immutable, so the bytes are not overwritten. Later calls return the first call's
 // result. Safe on a nil receiver. No Prepare may follow it.

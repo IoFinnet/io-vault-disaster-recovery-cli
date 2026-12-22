@@ -1074,9 +1074,10 @@ func TestPipelineWarningLines_CodeFilter(t *testing.T) {
 	}{
 		{"bundle.entry-ignored is kept", recoverypipeline.WarningBundleEntryIgnored, true},
 		{"cleanup.failed is kept", recoverypipeline.WarningCleanupFailed, true},
-		{"bundle.file-problem is dropped", recoverypipeline.WarningBundleFileProblem, false},
-		{"bundle.file-mismatch is dropped", recoverypipeline.WarningBundleFileMismatch, false},
-		{"manifest.ignored is dropped", recoverypipeline.WarningManifestIgnored, false},
+		{"bundle.file-problem is kept", recoverypipeline.WarningBundleFileProblem, true},
+		{"bundle.file-mismatch is kept", recoverypipeline.WarningBundleFileMismatch, true},
+		{"manifest.ignored is kept", recoverypipeline.WarningManifestIgnored, true},
+		{"manifest.integrity is kept", recoverypipeline.WarningManifestIntegrity, true},
 		{"input.duplicate-artifact is dropped", recoverypipeline.WarningDuplicateArtifact, false},
 	}
 	for _, tt := range tests {
@@ -1097,7 +1098,7 @@ func TestPipelineWarningLines_Shape(t *testing.T) {
 			{Code: recoverypipeline.WarningBundleEntryIgnored, SourceID: "signer-backup.zip", Message: `ignoring unsupported entry "notes.txt"`},
 		})
 		require.Len(t, lines, 1)
-		assert.Equal(t, `⚠ signer-backup.zip: ignoring unsupported entry "notes.txt"`, lines[0])
+		assert.Equal(t, `⚠ [bundle.entry-ignored] signer-backup.zip: ignoring unsupported entry "notes.txt"`, lines[0])
 	})
 
 	t.Run("omits the prefix cleanly when the source id is absent", func(t *testing.T) {
@@ -1105,7 +1106,7 @@ func TestPipelineWarningLines_Shape(t *testing.T) {
 			{Code: recoverypipeline.WarningCleanupFailed, Message: "failed to remove temporary recovery files: device or resource busy"},
 		})
 		require.Len(t, lines, 1)
-		assert.Equal(t, "⚠ failed to remove temporary recovery files: device or resource busy", lines[0])
+		assert.Equal(t, "⚠ [cleanup.failed] failed to remove temporary recovery files: device or resource busy", lines[0])
 	})
 
 	t.Run("appends the vault id only when set", func(t *testing.T) {
@@ -1113,28 +1114,29 @@ func TestPipelineWarningLines_Shape(t *testing.T) {
 			{Code: recoverypipeline.WarningBundleEntryIgnored, SourceID: "signer-backup.zip", VaultID: "019f2838", Message: `could not extract "a.dr": permission denied`},
 		})
 		require.Len(t, withVault, 1)
-		assert.Equal(t, `⚠ signer-backup.zip: could not extract "a.dr": permission denied (vault 019f2838)`, withVault[0])
+		assert.Equal(t, `⚠ [bundle.entry-ignored] signer-backup.zip: could not extract "a.dr": permission denied (vault 019f2838)`, withVault[0])
 
 		withoutVault := pipelineWarningLines([]recoverypipeline.Warning{
 			{Code: recoverypipeline.WarningBundleEntryIgnored, SourceID: "signer-backup.zip", Message: `could not extract "a.dr": permission denied`},
 		})
 		require.Len(t, withoutVault, 1)
-		assert.Equal(t, `⚠ signer-backup.zip: could not extract "a.dr": permission denied`, withoutVault[0])
+		assert.Equal(t, `⚠ [bundle.entry-ignored] signer-backup.zip: could not extract "a.dr": permission denied`, withoutVault[0])
 	})
 }
 
 func TestPipelineWarningLines_PreservesProducerOrder(t *testing.T) {
 	lines := pipelineWarningLines([]recoverypipeline.Warning{
 		{Code: recoverypipeline.WarningBundleEntryIgnored, SourceID: "a.zip", Message: "first"},
-		{Code: recoverypipeline.WarningManifestIgnored, Message: "dropped, must not appear"},
+		{Code: recoverypipeline.WarningDuplicateArtifact, Message: "dropped, must not appear"},
 		{Code: recoverypipeline.WarningCleanupFailed, Message: "second"},
-		{Code: recoverypipeline.WarningBundleFileMismatch, Message: "dropped, must not appear"},
-		{Code: recoverypipeline.WarningBundleEntryIgnored, SourceID: "b.zip", Message: "third"},
+		{Code: recoverypipeline.WarningBundleFileMismatch, SourceID: "a.zip", Message: "third"},
+		{Code: recoverypipeline.WarningBundleEntryIgnored, SourceID: "b.zip", Message: "fourth"},
 	})
-	require.Len(t, lines, 3)
-	assert.Equal(t, "⚠ a.zip: first", lines[0])
-	assert.Equal(t, "⚠ second", lines[1])
-	assert.Equal(t, "⚠ b.zip: third", lines[2])
+	require.Len(t, lines, 4)
+	assert.Equal(t, "⚠ [bundle.entry-ignored] a.zip: first", lines[0])
+	assert.Equal(t, "⚠ [cleanup.failed] second", lines[1])
+	assert.Equal(t, "⚠ [bundle.file-mismatch] a.zip: third", lines[2])
+	assert.Equal(t, "⚠ [bundle.entry-ignored] b.zip: fourth", lines[3])
 }
 
 func TestPipelineWarningLines_EmptyInput(t *testing.T) {
