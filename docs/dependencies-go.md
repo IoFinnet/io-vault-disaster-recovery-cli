@@ -38,7 +38,8 @@ The tool used go-ethereum for two things: the EIP-55 (mixed-case checksum) form 
 
 The output is the same bytes as go-ethereum v1.17.0:
 
-- [`internal/eth/testdata/vectors.json`](../internal/eth/testdata/vectors.json) was written by go-ethereum v1.17.0 before it was removed, with the generator kept next to it ([`genvectors/main.go`](../internal/eth/testdata/genvectors/main.go)). It holds 69 addresses (including the private keys 1, 2 and n-1) and 6 keystore files (a Unicode password, a scalar with leading zero bytes, and the scrypt parameters the tool uses, N=2^18 and p=1).
+- [`internal/eth/testdata/vectors.json`](../internal/eth/testdata/vectors.json) was written by go-ethereum v1.17.0 before it was removed, with the generator kept next to it ([`genvectors/main.go`](../internal/eth/testdata/genvectors/main.go)). It holds 71 addresses (including the private keys 1, 2 and n-1, and public keys whose X or Y coordinate starts with a zero byte) and 6 keystore files (a Unicode password, a scalar with leading zero bytes, and the scrypt parameters the tool uses, N=2^18 and p=1). The generator computes every address both with the code the tool used and with go-ethereum's `crypto.PubkeyToAddress`, and stops if they differ, so the vectors do not depend only on the Keccak implementation that `internal/eth` uses too.
+- The tests also check the widely published addresses of the private keys 1, 2 and 3, which come from neither `internal/eth` nor the generator.
 - The tests give `internal/eth` the salt and IV that go-ethereum drew for each keystore and compare the whole file, byte for byte. They also check the EIP-55 examples from the EIP and decrypt every file without the code that wrote it.
 - `TestTool_WalletV3Export` recovers a test vault with a password set and opens the exported file the way a wallet does. It passes against both the old and the new code.
 

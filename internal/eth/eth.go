@@ -132,22 +132,24 @@ type scryptParamsJSON struct {
 // EncryptKey returns a wallet v3 JSON file holding the private key, encrypted with the
 // password: scrypt derives 32 bytes from the password and a random 32-byte salt, the first 16
 // encrypt the key with AES-128-CTR under a random IV, and the MAC is
-// Keccak-256(derived[16:32] || ciphertext).
+// Keccak-256(derived[16:32] || ciphertext). The address in the file is derived from the key.
 //
 // The salt and IV come from crypto/rand. scryptN and scryptP are normally StandardScryptN and
 // StandardScryptP.
-func EncryptKey(priv *secp256k1.PrivateKey, addr Address, id uuid.UUID, password string, scryptN, scryptP int) ([]byte, error) {
-	return encryptKey(rand.Reader, priv, addr, id, password, scryptN, scryptP)
+func EncryptKey(priv *secp256k1.PrivateKey, id uuid.UUID, password string, scryptN, scryptP int) ([]byte, error) {
+	return encryptKey(rand.Reader, priv, id, password, scryptN, scryptP)
 }
 
 // encryptKey is EncryptKey with the source of the salt and IV as a parameter, so tests can
 // replay the random bytes of a go-ethereum vector. It reads the salt first, then the IV, as
 // go-ethereum does.
-func encryptKey(random io.Reader, priv *secp256k1.PrivateKey, addr Address, id uuid.UUID, password string, scryptN, scryptP int) ([]byte, error) {
+func encryptKey(random io.Reader, priv *secp256k1.PrivateKey, id uuid.UUID, password string, scryptN, scryptP int) ([]byte, error) {
 	if priv == nil {
 		return nil, errors.New("no private key")
 	}
+	addr := PubKeyToAddress(priv.PubKey())
 	keyBytes := priv.Serialize() // 32 bytes, big-endian, zero-padded
+	defer clear(keyBytes)
 
 	salt := make([]byte, 32)
 	if _, err := io.ReadFull(random, salt); err != nil {
@@ -157,6 +159,7 @@ func encryptKey(random io.Reader, priv *secp256k1.PrivateKey, addr Address, id u
 	if err != nil {
 		return nil, err
 	}
+	defer clear(derived)
 
 	iv := make([]byte, aes.BlockSize)
 	if _, err := io.ReadFull(random, iv); err != nil {

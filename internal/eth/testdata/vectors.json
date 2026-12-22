@@ -345,6 +345,16 @@
       "privateKey": "5c04d4f425653444413945a957b1b72d51527f1eee63caface92d1473920b60f",
       "publicKey": "042ffdb97a2dd4bef02eea390c7c3cf2d4bbc2084ae864d115eee4bcb2bfad3722ae69b0c55c09a55be931eb4079b65bd4d40b24a21e65b6e5ad1a8ca1339af554",
       "address": "0xb8d64372cbfCC9764c81Db3051ce20FF77D8a80A"
+    },
+    {
+      "privateKey": "7d5c4e33dd154aa4348f6cc8ea5c482f1d237dbfca7d5037bde6e8fd81ae7fe0",
+      "publicKey": "04006468589abcf1f4050e155074e13b32b1e919017fd3c06a1b9d7ce12c38a6be2cc52c4df086a5664333e550e560bc732596534cabafcee93813a7beb5ef59d2",
+      "address": "0x4A7F80e743C7E09bb7E3726b258d711e246FcC18"
+    },
+    {
+      "privateKey": "d3ea47ab2d56f55077bde3dc0f2d5629574ebff5bed9a8789f1971e28e8b685f",
+      "publicKey": "043a1a9b68d01c1932dc741b412b34be83ebb61ead989cdf0bc34d44d314e9c22200104ae54b3394559c316da7e34818e244bcc546f01d029e19f2a2cde02edbde",
+      "address": "0xE5711D9A5471256c0a48Ec95C85BCa4417035913"
     }
   ],
   "keystores": [

@@ -12,9 +12,19 @@
 // scratch copy of the module (go get github.com/ethereum/go-ethereum@v1.17.0), then, from the
 // repository root:
 //
-//	go run ./internal/eth/testdata/genvectors/main.go > internal/eth/testdata/vectors.json
+//	go run ./internal/eth/testdata/genvectors/main.go > /tmp/vectors.json
 //
-// All keys are synthetic: they are derived from a fixed label with SHA-256 and hold nothing.
+// The addresses come out the same on every run. The keystores do not: go-ethereum draws the
+// salt and IV from crypto/rand. So vectors.json is only ever extended with new entries from a
+// run, and the entries already in it are kept as they are.
+//
+// Each address is computed twice, with the code the tool used (x/crypto Keccak and EIP-55 from
+// go-ethereum's common package) and with go-ethereum's own crypto.PubkeyToAddress, and the run
+// stops if the two differ. That way the vectors do not rest only on the Keccak implementation
+// the new code also uses.
+//
+// All keys are synthetic: they are small scalars or derived from a fixed label with SHA-256,
+// and hold nothing.
 package main
 
 import (
@@ -28,6 +38,7 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/ethereum/go-ethereum/accounts/keystore"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/sha3"
 )
@@ -67,12 +78,29 @@ func keyFromInt(d *big.Int) *secp256k1.PrivateKey {
 	return secp256k1.PrivKeyFromBytes(b[:])
 }
 
-// toolAddress is the address code the recovery tool used with go-ethereum.
+// toolAddress is the address code the recovery tool used with go-ethereum. It also checks the
+// result against go-ethereum's crypto.PubkeyToAddress, which hashes with its own Keccak.
 func toolAddress(pub *secp256k1.PublicKey) string {
 	h := sha3.NewLegacyKeccak256()
 	h.Write(pub.SerializeUncompressed()[1:])
 	sum := h.Sum(nil)
-	return common.HexToAddress("0x" + common.Bytes2Hex(sum[12:])).Hex()
+	addr := common.HexToAddress("0x" + common.Bytes2Hex(sum[12:])).Hex()
+	if geth := crypto.PubkeyToAddress(*pub.ToECDSA()).Hex(); geth != addr {
+		panic(fmt.Sprintf("address mismatch: tool code %s, go-ethereum %s", addr, geth))
+	}
+	return addr
+}
+
+// leadingZero returns the first key, derived from the label and a counter, whose public key
+// has a zero first byte in its X (coord 0) or Y (coord 1) coordinate. A careless encoding
+// that drops leading zeros would hash 63 bytes instead of 64 for these keys.
+func leadingZero(label string, coord int) *secp256k1.PrivateKey {
+	for i := 0; ; i++ {
+		k := key(fmt.Sprintf("%s %d", label, i))
+		if k.PubKey().SerializeUncompressed()[1+32*coord] == 0 {
+			return k
+		}
+	}
 }
 
 func main() {
@@ -92,6 +120,11 @@ func main() {
 	for i := 0; i < 64; i++ {
 		keys = append(keys, key(fmt.Sprintf("address %d", i)))
 	}
+	// Added later: public keys whose X or Y coordinate starts with a zero byte.
+	keys = append(keys,
+		leadingZero("leading zero x", 0),
+		leadingZero("leading zero y", 1),
+	)
 	for _, k := range keys {
 		pub := k.PubKey()
 		out.Addresses = append(out.Addresses, addressVector{

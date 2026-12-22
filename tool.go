@@ -205,12 +205,7 @@ func runTool(inputs *recoverypipeline.InputSet, vaultID string, nonceOverride in
 			welp = fmt.Errorf("⚠ could not create random uuid: %v", err2)
 			return
 		}
-		ethAddr, err2 := eth.ParseAddress(address)
-		if err2 != nil {
-			welp = fmt.Errorf("⚠ could not read the Ethereum address: %v", err2)
-			return
-		}
-		keyfile, err2 := eth.EncryptKey(privKey, ethAddr, ksUuid, passwordForKS, eth.StandardScryptN, eth.StandardScryptP)
+		keyfile, err2 := eth.EncryptKey(privKey, ksUuid, passwordForKS, eth.StandardScryptN, eth.StandardScryptP)
 		if err2 != nil {
 			welp = fmt.Errorf("⚠ could not create the wallet v3 file json %s: %v", exportKSFile, err2)
 			return

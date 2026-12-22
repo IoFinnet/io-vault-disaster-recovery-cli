@@ -76,6 +76,32 @@ func TestAddressMatchesGoEthereum(t *testing.T) {
 	}
 }
 
+// TestAddressWellKnownKeys checks addresses that are published widely for the private keys 1,
+// 2 and 3, so the result does not rest only on vectors.json.
+func TestAddressWellKnownKeys(t *testing.T) {
+	for scalar, want := range map[byte]string{
+		1: "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
+		2: "0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF",
+		3: "0x6813Eb9362372EEF6200f3b1dbC3f819671cBA69",
+	} {
+		priv := secp256k1.PrivKeyFromBytes([]byte{scalar})
+		require.Equal(t, want, PubKeyToAddress(priv.PubKey()).Hex(), "private key %d", scalar)
+	}
+}
+
+// TestAddressLeadingZeroCoordinates makes sure the vectors include public keys whose X or Y
+// coordinate starts with a zero byte, which a variable-length encoding would get wrong.
+func TestAddressLeadingZeroCoordinates(t *testing.T) {
+	var zeroX, zeroY bool
+	for _, v := range loadVectors(t).Addresses {
+		pub := mustHex(t, v.PublicKey)
+		zeroX = zeroX || pub[1] == 0
+		zeroY = zeroY || pub[33] == 0
+	}
+	require.True(t, zeroX, "no vector has a public key with a leading zero byte in X")
+	require.True(t, zeroY, "no vector has a public key with a leading zero byte in Y")
+}
+
 // Known EIP-55 examples from the EIP itself.
 func TestAddressEIP55Examples(t *testing.T) {
 	for _, want := range []string{
@@ -134,14 +160,12 @@ func TestKeystoreMatchesGoEthereum(t *testing.T) {
 			}
 		}
 		priv := secp256k1.PrivKeyFromBytes(mustHex(t, v.PrivateKey))
-		addr, err := ParseAddress(v.Address)
-		require.NoError(t, err)
-		require.Equal(t, PubKeyToAddress(priv.PubKey()), addr)
+		require.Equal(t, v.Address, PubKeyToAddress(priv.PubKey()).Hex())
 		id, err := uuid.Parse(v.ID)
 		require.NoError(t, err)
 
 		random := replayReader(t, v.JSON)
-		got, err := encryptKey(random, priv, addr, id, v.Password, v.ScryptN, v.ScryptP)
+		got, err := encryptKey(random, priv, id, v.Password, v.ScryptN, v.ScryptP)
 		require.NoError(t, err)
 		require.Equal(t, v.JSON, string(got))
 		require.Zero(t, random.Len(), "encryptKey must read exactly the salt and the IV")
@@ -185,9 +209,9 @@ func TestEncryptKeyRandom(t *testing.T) {
 	id := uuid.MustParse("00000000-0000-4000-8000-000000000000")
 	const n, p = 1 << 12, 6
 
-	a, err := EncryptKey(priv, addr, id, "pw", n, p)
+	a, err := EncryptKey(priv, id, "pw", n, p)
 	require.NoError(t, err)
-	b, err := EncryptKey(priv, addr, id, "pw", n, p)
+	b, err := EncryptKey(priv, id, "pw", n, p)
 	require.NoError(t, err)
 	require.NotEqual(t, a, b, "salt and IV must be random")
 
@@ -199,16 +223,15 @@ func TestEncryptKeyRandom(t *testing.T) {
 }
 
 func TestEncryptKeyErrors(t *testing.T) {
-	addr := Address{}
 	id := uuid.Nil
-	_, err := EncryptKey(nil, addr, id, "pw", 1<<12, 6)
+	_, err := EncryptKey(nil, id, "pw", 1<<12, 6)
 	require.Error(t, err)
 
 	priv := secp256k1.PrivKeyFromBytes([]byte{1})
-	_, err = encryptKey(bytes.NewReader(make([]byte, 31)), priv, addr, id, "pw", 1<<12, 6)
+	_, err = encryptKey(bytes.NewReader(make([]byte, 31)), priv, id, "pw", 1<<12, 6)
 	require.ErrorContains(t, err, "salt")
-	_, err = encryptKey(bytes.NewReader(make([]byte, 40)), priv, addr, id, "pw", 1<<12, 6)
+	_, err = encryptKey(bytes.NewReader(make([]byte, 40)), priv, id, "pw", 1<<12, 6)
 	require.ErrorContains(t, err, "IV")
-	_, err = encryptKey(bytes.NewReader(make([]byte, 48)), priv, addr, id, "pw", 3, 6) // N not a power of 2
+	_, err = encryptKey(bytes.NewReader(make([]byte, 48)), priv, id, "pw", 3, 6) // N not a power of 2
 	require.Error(t, err)
 }
