@@ -42,7 +42,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/dr"
 	"github.com/iofinnet/tss-lib/v3/crypto"
 	"github.com/iofinnet/tss-lib/v3/tss"
 	"github.com/tyler-smith/go-bip39"
@@ -73,6 +72,64 @@ type spec struct {
 	Domain        string      `json:"domain"`
 	Vaults        []specVault `json:"vaults"`
 	HD            []specHD    `json:"hd"`
+}
+
+// --- wire format, version 1 ---------------------------------------------------------------------
+//
+// The share payloads and the .dr envelope are written from these local definitions, not from
+// the tool's internal/dr types, so the fixtures stay version 1 files whatever the tool's types
+// become. A tool that moves to a new format must still read these files (or reject them with a
+// clear error); regenerating them from its new types would hide exactly that change.
+
+const (
+	// wireFormatVersion is the .dr envelope's formatVersion these fixtures declare.
+	wireFormatVersion = 1
+	// wireKEMSuite is the envelope's kemSuite for version 1.
+	wireKEMSuite = "ML-KEM-768+AES-256-GCM"
+)
+
+// wirePoint is a public key as {"Curve": "...", "Coords": [X, Y]}.
+type wirePoint struct {
+	Curve  string
+	Coords [2]*big.Int
+}
+
+// wireECDSAShare and wireEdDSAShare are one signer's share in a payload. Field order is the
+// JSON key order.
+type wireECDSAShare struct {
+	Xi, ShareID *big.Int
+	ECDSAPub    *wirePoint
+}
+
+type wireEdDSAShare struct {
+	Xi, ShareID *big.Int
+	EDDSAPub    *wirePoint
+}
+
+// wireECDSAPayload and wireEdDSAPayload are the share payloads inside mobile exports and .dr
+// files. Threshold is always written (0 in mobile payloads, which carry it outside).
+type wireECDSAPayload struct {
+	Data      []*wireECDSAShare
+	VaultId   string
+	Threshold int
+}
+
+type wireEdDSAPayload struct {
+	Data      []*wireEdDSAShare
+	VaultId   string
+	Threshold int
+}
+
+// wireEnvelope is the .dr file's JSON envelope.
+type wireEnvelope struct {
+	FormatVersion     int    `json:"formatVersion,omitempty"`
+	KEMSuite          string `json:"kemSuite,omitempty"`
+	VaultId           string `json:"vaultId"`
+	RequestId         string `json:"requestId"`
+	PreviousRequestId string `json:"previousRequestId,omitempty"`
+	Algo              string `json:"algo"`
+	Curve             string `json:"curve"`
+	DataB64           string `json:"dataB64"`
 }
 
 // --- deterministic randomness -------------------------------------------------------------------
@@ -132,7 +189,7 @@ func order(c curveKind) *big.Int {
 	return tss.Edwards().Params().N
 }
 
-func pubPoint(c curveKind, k *big.Int) *dr.ECPoint {
+func pubPoint(c curveKind, k *big.Int) *wirePoint {
 	ec, name := tss.S256(), "secp256k1"
 	if c == edwards {
 		ec, name = tss.Edwards(), "ed25519"
@@ -141,7 +198,7 @@ func pubPoint(c curveKind, k *big.Int) *dr.ECPoint {
 	if err != nil {
 		log.Fatal(err)
 	}
-	return &dr.ECPoint{Curve: name, Coords: [2]*big.Int{p.X(), p.Y()}}
+	return &wirePoint{Curve: name, Coords: [2]*big.Int{p.X(), p.Y()}}
 }
 
 // share is one signer's Shamir share of a round.
@@ -155,8 +212,8 @@ type round struct {
 	Threshold int // shares needed (the vault quorum)
 	ECDSA     []share
 	EdDSA     []share // nil when the vault has no EdDSA key
-	ECDSAPub  *dr.ECPoint
-	EdDSAPub  *dr.ECPoint
+	ECDSAPub  *wirePoint
+	EdDSAPub  *wirePoint
 }
 
 // split shares secret into n shares, any threshold of which reconstruct it, with share IDs and
@@ -202,9 +259,9 @@ func newRound(v vaultKeys, requestID string, threshold, n int) round {
 	return r
 }
 
-func (r round) ecdsaPayload(vaultID string, i int, withThreshold bool) *dr.ECDSASharesAndVaultId {
-	p := &dr.ECDSASharesAndVaultId{
-		Data:    []*dr.ECDSAShare{{Xi: r.ECDSA[i].Xi, ShareID: r.ECDSA[i].ID, ECDSAPub: r.ECDSAPub}},
+func (r round) ecdsaPayload(vaultID string, i int, withThreshold bool) *wireECDSAPayload {
+	p := &wireECDSAPayload{
+		Data:    []*wireECDSAShare{{Xi: r.ECDSA[i].Xi, ShareID: r.ECDSA[i].ID, ECDSAPub: r.ECDSAPub}},
 		VaultId: vaultID,
 	}
 	if withThreshold {
@@ -213,9 +270,9 @@ func (r round) ecdsaPayload(vaultID string, i int, withThreshold bool) *dr.ECDSA
 	return p
 }
 
-func (r round) eddsaPayload(vaultID string, i int, withThreshold bool) *dr.EdDSASharesAndVaultId {
-	p := &dr.EdDSASharesAndVaultId{
-		Data:    []*dr.EdDSAShare{{Xi: r.EdDSA[i].Xi, ShareID: r.EdDSA[i].ID, EDDSAPub: r.EdDSAPub}},
+func (r round) eddsaPayload(vaultID string, i int, withThreshold bool) *wireEdDSAPayload {
+	p := &wireEdDSAPayload{
+		Data:    []*wireEdDSAShare{{Xi: r.EdDSA[i].Xi, ShareID: r.EdDSA[i].ID, EDDSAPub: r.EdDSAPub}},
 		VaultId: vaultID,
 	}
 	if withThreshold {
@@ -403,7 +460,7 @@ func drCiphertext(key *mlkem.DecapsulationKey768, label string, plaintext []byte
 // drFile is one .dr file: its envelope (dataB64 included) as JSON.
 type drFile struct {
 	Name     string
-	Envelope dr.FileEnvelope
+	Envelope wireEnvelope
 	Data     []byte
 }
 
@@ -412,8 +469,8 @@ func drFilesFor(key mlkemKey, vaultID, signerName string, signer int, r round, p
 	var files []drFile
 	add := func(algo, curve string, payload any) {
 		name := fmt.Sprintf("%s.%s.%s.%s.dr", signerName, r.RequestID, map[string]string{"ECDSA": "ecdsa", "EDDSA": "eddsa"}[algo], curve)
-		env := dr.FileEnvelope{
-			FormatVersion: dr.SupportedFormatVersion, KEMSuite: dr.SupportedKEMSuite,
+		env := wireEnvelope{
+			FormatVersion: wireFormatVersion, KEMSuite: wireKEMSuite,
 			VaultId: vaultID, RequestId: r.RequestID, PreviousRequestId: previous, Algo: algo, Curve: curve,
 		}
 		env.DataB64 = base64.StdEncoding.EncodeToString(drCiphertext(key.Key, vaultID+"/"+name, mustJSON(payload)))
