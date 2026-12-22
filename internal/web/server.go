@@ -165,10 +165,15 @@ func (s *Server) routes() *http.ServeMux {
 	return mux
 }
 
+// Handler returns the server's routes wrapped in the middleware Start serves them with: origin
+// validation for port around the routes, then the security headers around everything. Tests
+// serve it through httptest to exercise the same API a browser uses.
+func (s *Server) Handler(port int) http.Handler {
+	return securityHeaders(validateOrigin(s.routes(), port))
+}
+
 // Start starts the http server
 func (s *Server) Start() (string, error) {
-	mux := s.routes()
-
 	// Find an available port
 	port := s.config.Port
 	if port == 0 {
@@ -196,9 +201,7 @@ func (s *Server) Start() (string, error) {
 	s.listener = listener
 	s.actualPort = port
 
-	// Apply security middleware: origin validation wraps the mux,
-	// then security headers wrap everything.
-	handler := securityHeaders(validateOrigin(mux, port))
+	handler := s.Handler(port)
 
 	// Create the server
 	s.server = &http.Server{
