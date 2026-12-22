@@ -129,8 +129,11 @@ python3.12 -m venv /tmp/kat-venv
 /tmp/kat-venv/bin/pip install --require-hashes --no-deps -r testdata/kat/reference/requirements.txt
 /tmp/kat-venv/bin/python -I testdata/kat/reference/kat_reference.py   # expected.json, HD CSV
 go run ./testdata/kat/gen                                             # fixtures/, cases.json
-git add -f testdata/kat/fixtures/keys/*.pem                           # *.pem is ignored repo-wide
 ```
+
+`*.pem` is ignored repo-wide; `.gitignore` makes an exception for `fixtures/keys/*.pem` only.
+Each of those files starts with a `PUBLIC TEST KEY` line that the generator writes before the
+PEM block. The tool reads the key with `pem.Decode`, which skips text before the BEGIN line.
 
 Run the reference first: the generator keeps the HD CSV it wrote. Both are deterministic, so a
 second run changes nothing. To update the pinned libraries, edit `requirements.in` and run

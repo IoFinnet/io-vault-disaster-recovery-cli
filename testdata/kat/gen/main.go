@@ -419,6 +419,9 @@ type mlkemKey struct {
 	Key *mlkem.DecapsulationKey768
 }
 
+// pemPreamble is the first line of every key file: these keys are public test data.
+const pemPreamble = "PUBLIC TEST KEY - synthetic, derived from a public label in spec.json, never use for real data\n"
+
 // mlkemKeyFile writes an ML-KEM-768 private key PEM (PKCS#8 around the 64-byte seed).
 func mlkemKeyFile(name string) mlkemKey {
 	seed := stream("mlkem-seed/"+name, 64)
@@ -434,7 +437,10 @@ func mlkemKeyFile(name string) mlkemKey {
 	if err != nil {
 		log.Fatal(err)
 	}
-	rel := writeFile("fixtures/keys/"+name+".pem", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	// pem.Decode skips text before the BEGIN line, so the warning travels with the file and
+	// the tool still reads it.
+	body := append([]byte(pemPreamble), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})...)
+	rel := writeFile("fixtures/keys/"+name+".pem", body)
 	return mlkemKey{Rel: rel, Key: key}
 }
 
