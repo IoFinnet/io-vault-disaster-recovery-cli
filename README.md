@@ -22,6 +22,8 @@ To move SOL or XRP, follow [docs/eddsa-scalar-keys.md](docs/eddsa-scalar-keys.md
 >
 > The app ends at showing your recovered keys and addresses. It does not check balances, and it does not build or broadcast transactions.
 
+The threat model and security requirements for the tool are in [docs/security/threat-model.md](docs/security/threat-model.md).
+
 ## Build from Source
 
 You can build the code from source. Clone the repo, and make sure the latest [Go](http://go.dev) is installed.
