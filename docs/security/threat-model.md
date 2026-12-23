@@ -90,8 +90,13 @@ The requirements reduce risk. None of them, alone or together, makes the tool or
   decrypted payload; a manifest hash mismatch produces a warning and does not drop the file.
 - After reconstruction the tool derives the public key from the recovered ECDSA and EdDSA keys and
   compares it with the public key recorded in the shares; a mismatch stops the recovery.
-- `-web` serves the UI from `127.0.0.1` with a CSP and cross-origin checks. It is retired when the
-  desktop app ships ([D3](#10-decisions)).
+- The browser UI starts with `-web`, or by choosing it in the menu the CLI shows when started with
+  no arguments. Its server listens on `127.0.0.1` only. Every response carries a CSP
+  (`default-src 'self'`, scripts from the server only) and headers that forbid framing. A POST
+  whose `Origin` header names another origin is rejected, and so is an OPTIONS request without an
+  allowed `Origin`; a POST with no `Origin` header is accepted. The server does not check the
+  `Host` header. Any local process can therefore call the API (R15). The browser UI is retired
+  when the desktop app ships ([D3](#10-decisions)).
 
 The desktop app does not exist on `master` yet. Its isolation, hardening and tamper checks were
 measured in the ADR 0001 spike; the requirements below assume those mechanisms ship as tested.
@@ -210,7 +215,7 @@ Each row names the requirements in section 8 that answer it.
 | Clipboard history or sync keeps a copied key | I | SR-23 (partly; see R10) |
 | Compromised code passes secrets to a local accomplice through files, clipboard, D-Bus, unix sockets or named pipes | I | SR-24, SR-27, SR-8, SR-9 (partly; see R4) |
 | Debug switches or env vars (`ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS`, `--inspect`, `--remote-debugging-port`) used to run code in the app | E | SR-10, SR-11 |
-| `-web` mode: another local process or a local web page calls the localhost API | E, I | SR-34 |
+| `-web` mode: another local process or a local web page calls the localhost API | E, I | SR-34 (partly; see R15) |
 
 ### B7: Build and release
 
@@ -313,7 +318,7 @@ build from CI.
 
 | ID | Requirement | Mitigates | Ticket | Verification |
 |---|---|---|---|---|
-| SR-34 | `-web` is removed from the CLI when the desktop app ships (D3). Until then it keeps its current protections (loopback only, `Origin` and `Host` checks, CSP), and the docs say plainly that keys reach the browser's JavaScript and extensions and that it has no OS isolation. | A10, A7 | BONY-3592 (retired with the desktop app) | test (the release that ships the desktop app has no `-web` flag), review |
+| SR-34 | The browser UI is removed from the CLI when the desktop app ships (D3): in that release neither the `-web` flag nor the menu shown when the CLI starts with no arguments can start it. Until then it keeps at least the controls it has today (listener on `127.0.0.1` only, the `Origin` check on POST and OPTIONS, the CSP; see [section 2](#what-the-code-does-today-master)); its gaps are accepted as R15. The docs say plainly that keys reach the browser's JavaScript and extensions and that the mode has no OS isolation. | A10, A7 | BONY-3592 (retired with the desktop app) | test (in the release that ships the desktop app: `-web` is rejected as an unknown flag, the no-argument start offers no browser option and opens no listener, and the web server package is not linked into the binary), review |
 
 ### Build, release and distribution
 
@@ -356,6 +361,7 @@ build from CI.
 | R12 | The CLI has no OS isolation of its own; a user may run it on a networked machine. | The CLI makes no network calls; the runbook asks for an offline machine. | DR tool maintainers | the isolation code is reusable by the CLI |
 | R13 | A user installs a counterfeit build without verifying it. | Signing and notarization stop most of it at the OS; the rest depends on the user. | Release managers | — |
 | R14 | Compromise of GitHub, Apple notarization, Sigstore or a signing service. | Outside our control; two-person release and audit logs help detect it. | Security | — |
+| R15 | Until the browser UI is retired, any local process, of any user on the machine, can call its localhost API: a POST with no `Origin` header is accepted. There is no `Host` check, so a web page that rebinds its own name to `127.0.0.1` is stopped only because browsers send `Origin` on POST. | The mode is retired with the desktop app (SR-34); the attack needs code already running on the machine or a browser that leaves out `Origin`, and the runbook asks for an offline machine. | DR tool maintainers | the browser UI is not retired in the first desktop release |
 
 ## 10. Decisions
 
@@ -365,7 +371,7 @@ build from CI.
 |---|---|---|---|
 | D1 | How mnemonics reach the sidecar. | Typed in a dedicated input view of the app with no third-party packages, sent straight to the sidecar. The phrase passes through that view's JavaScript heap (R1). | SR-19, SR-21, R1 |
 | D2 | Windows isolation mechanism (ADR 0001 open item 6). | AppContainer with no network capability as the baseline; reopened if the evidence job cannot confirm it. | SR-7, R5 |
-| D3 | Future of the CLI `-web` mode once the desktop app ships. | Retired when the desktop app ships. | SR-34 |
+| D3 | Future of the CLI `-web` mode once the desktop app ships. | Retired when the desktop app ships, from both the `-web` flag and the no-argument menu. | SR-34, R15 |
 
 ### Open
 
