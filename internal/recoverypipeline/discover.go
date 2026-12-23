@@ -21,7 +21,16 @@ type Artifact struct {
 	Path          string
 	Mnemonics     string // empty for Virtual Signer .dr files
 	SourceID      string // bundle filename, or the input path for direct inputs
+	Entry         string // path inside the bundle, for bundle entries
 	ContentSHA256 string
+}
+
+// label names the artifact in messages: its entry and bundle for a bundle entry, else its path.
+func (a Artifact) label(p ErrorPresentation) string {
+	if a.Entry != "" {
+		return fmt.Sprintf("%s in %s", ui.PlainText(a.Entry), p.path(a.SourceID))
+	}
+	return p.path(a.Path)
 }
 
 // BundleInfo is manifest metadata for a later selection step. Identifiers only.
@@ -123,6 +132,9 @@ func (s *InputSet) BundleCurrentRequestIDs() map[string]string {
 // Bundle zips expand into temp dirs registered for cleanup before expansion
 // starts, so partial work is always removed. Content-identical artifacts are
 // dropped (first wins) — duplicate shares crash reconstruction later.
+//
+// The total input size is not checked here: the frontends check it on the files as supplied
+// (limits.CheckTotalInputBytes), before they replace legacy ZIPs with their extracted files.
 func discoverArtifacts(files []ui.VaultsDataFile, presentation ErrorPresentation) (
 	[]Artifact, []BundleInfo, []Warning, cleanupFunc, error) {
 

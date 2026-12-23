@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/vsbundletest"
 	"github.com/stretchr/testify/require"
 )
@@ -112,8 +114,8 @@ func legacyZipPath(t *testing.T) string {
 }
 
 // Uploaded bundles reach the recovery intact, as in the CLI: the two-round v4 bundles recover the
-// current round through the manifest's currentRequestId (the .dr envelopes alone cannot order the
-// rounds), in the vault list and in the recovery.
+// current round, which the .dr links give and the manifest's currentRequestId agrees with, in the
+// vault list and in the recovery.
 func TestUpload_VSBundle_UsesManifest(t *testing.T) {
 	scenario := vsbundletest.NewScenario(t, 4)
 	srv := newTestServer(t)
@@ -132,18 +134,43 @@ func TestUpload_VSBundle_UsesManifest(t *testing.T) {
 }
 
 // A manifest this tool cannot read is reported through the API, with the error it explains.
+// With unlinked rounds nothing left orders them, so the recovery asks for a request ID.
 func TestUpload_VSBundle_UnsupportedManifestIsReported(t *testing.T) {
-	scenario := vsbundletest.NewScenario(t, 5)
+	scenario := vsbundletest.NewUnlinkedScenario(t, 5)
 	srv := newTestServer(t)
 
 	res := postRecover(t, srv, bundleForm(t, scenario), scenario.VaultID)
 	require.False(t, res.Success)
-	require.Contains(t, res.ErrorMessage, "request ID")
+	require.Contains(t, res.ErrorMessage, "-request-id")
 	all := strings.Join(res.Warnings, "\n")
 	require.Contains(t, all, "[manifest.ignored] backup-signer1.zip: ignoring manifest.json")
 	require.Contains(t, all, "[manifest.ignored] backup-signer2.zip: ignoring manifest.json")
 	require.Contains(t, all, "format version 5 is newer than this tool reads")
 	requireNoRequestFiles(t, srv)
+}
+
+// Two unlinked rounds that both have enough shares stop the recovery whatever the manifest names.
+// The page has no request ID field, so the error names both rounds, the manifest's choice as a
+// hint, and points to the command-line tool's -request-id.
+func TestUpload_VSBundle_UnlinkedRoundsAreAmbiguous(t *testing.T) {
+	for _, hint := range []string{vsbundletest.OldRequestID, vsbundletest.CurrentRequestID} {
+		t.Run("manifest names "+hint, func(t *testing.T) {
+			scenario := vsbundletest.NewUnlinkedScenario(t, 4)
+			for i := range scenario.Manifests {
+				scenario.Manifests[i].Vaults[0].CurrentRequestID = hint
+			}
+			srv := newTestServer(t)
+
+			res := postRecover(t, srv, bundleForm(t, scenario), scenario.VaultID)
+			require.False(t, res.Success)
+			require.Empty(t, res.EcdsaPrivateKey)
+			require.Contains(t, res.ErrorMessage, recoverypipeline.ErrAmbiguousRootRequestID.Error())
+			require.Contains(t, res.ErrorMessage, fmt.Sprintf("(candidates: %s, %s)", vsbundletest.OldRequestID, vsbundletest.CurrentRequestID))
+			require.Contains(t, res.ErrorMessage, "the bundle manifest suggests "+hint)
+			require.Contains(t, res.ErrorMessage, "run the command-line tool with -request-id")
+			requireNoRequestFiles(t, srv)
+		})
+	}
 }
 
 // A legacy ZIP uploaded with the bundles is still extracted (its JSON files are skipped here, as
@@ -232,7 +259,7 @@ func TestListVaults_UndecryptableBundleFileIsReported(t *testing.T) {
 	other, _ := vsbundletest.NewKey(t)
 	f := &scenario.Manifests[0].Vaults[0].Files[1]
 	f.ArchiveData = scenario.Current.ShareFile(t, other.EncapsulationKey(), 0, scenario.VaultID,
-		scenario.Manifests[0].SignerID, vsbundletest.CurrentRequestID, "").Data
+		scenario.Manifests[0].SignerID, vsbundletest.CurrentRequestID, scenario.CurrentPrevious).Data
 	srv := newTestServer(t)
 
 	rec := postForm(t, srv, "/api/list-vaults", bundleForm(t, scenario), nil)

@@ -8,6 +8,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -18,12 +19,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/hd"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/solana"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
@@ -250,12 +253,72 @@ func (s *Server) Stop() error {
 	return nil
 }
 
+// parseUpload parses a multipart request of at most limits.MaxUploadBytes, holding up to 10 MiB
+// in memory and the rest in temporary files. On failure it answers the request (413 for an
+// upload over the limit, 400 otherwise) and returns false.
+func parseUpload(w http.ResponseWriter, r *http.Request) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limits.MaxUploadBytes)
+	err := r.ParseMultipartForm(10 << 20)
+	if err == nil {
+		return true
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		http.Error(w, limits.Exceeded("the upload", limits.MaxUploadBytes, "").Error(), http.StatusRequestEntityTooLarge)
+		return false
+	}
+	http.Error(w, fmt.Sprintf("Failed to parse form: %v", err), http.StatusBadRequest)
+	return false
+}
+
+// saveUpload copies an uploaded file into a new private dir under the server's temp dir, keeping
+// its base name, so two uploads with the same name (two signers' "backup.json") never overwrite
+// each other. It returns the file's path and the dir, which the caller removes with the request.
+func (s *Server) saveUpload(fh *multipart.FileHeader) (filePath, dir string, err error) {
+	src, err := fh.Open()
+	if err != nil {
+		return "", "", fmt.Errorf("failed to open file %s: %w", filepath.Base(fh.Filename), err)
+	}
+	defer src.Close()
+	dir, err = os.MkdirTemp(s.tempDir, "upload-")
+	if err != nil {
+		return "", "", fmt.Errorf("failed to create temporary directory: %w", fileutils.StripPathFromError(err))
+	}
+	filePath = filepath.Join(dir, filepath.Base(fh.Filename))
+	out, err := os.OpenFile(filePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileutils.PermissionOwnerRW)
+	if err != nil {
+		os.RemoveAll(dir)
+		return "", "", fmt.Errorf("failed to create temporary file %s: %w", filepath.Base(fh.Filename), fileutils.StripPathFromError(err))
+	}
+	_, err = io.Copy(out, src)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.RemoveAll(dir)
+		return "", "", fmt.Errorf("failed to copy file content: %w", fileutils.StripPathFromError(err))
+	}
+	return filePath, dir, nil
+}
+
+// checkUploadedTotal refuses uploaded input files whose sizes add up to more than
+// limits.MaxTotalInputBytes, archives at their uploaded size, before any is saved or extracted:
+// what an archive expands to counts against the ZIP limits instead.
+func checkUploadedTotal(headers []*multipart.FileHeader) error {
+	var total int64
+	for _, fh := range headers {
+		total += fh.Size
+	}
+	if err := limits.CheckTotalInputBytes(total); err != nil {
+		return fmt.Errorf("⚠ %w", err)
+	}
+	return nil
+}
+
 // handleListVaults handles the request to list vaults from uploaded files
 func (s *Server) handleListVaults(w http.ResponseWriter, r *http.Request) {
 	// Parse the multipart form data
-	err := r.ParseMultipartForm(10 << 20) // 10 MB max size
-	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to parse form: %v", err), http.StatusBadRequest)
+	if !parseUpload(w, r) {
 		return
 	}
 
@@ -321,9 +384,7 @@ func writeErrorWithWarnings(w http.ResponseWriter, status int, message string, w
 // handleRecovery handles the recovery API endpoint
 func (s *Server) handleRecovery(w http.ResponseWriter, r *http.Request) {
 	// Parse the multipart form data
-	err := r.ParseMultipartForm(10 << 20) // 10 MB max size
-	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to parse form: %v", err), http.StatusBadRequest)
+	if !parseUpload(w, r) {
 		return
 	}
 
@@ -334,20 +395,25 @@ func (s *Server) handleRecovery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get optional parameters
-	nonceOverride := 0
-	nonceOverrideProvided := false
-	if nonceOverrideStr := r.FormValue("nonceOverride"); nonceOverrideStr != "" {
-		nonceOverrideProvided = true
-		fmt.Sscanf(nonceOverrideStr, "%d", &nonceOverride)
+	// Get optional parameters. An empty field leaves the override unset; anything else must be
+	// a whole number, or the request is refused rather than run with a guessed value.
+	nonceOverride, nonceOverrideProvided, err := parseOverride(r, "nonceOverride")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 	nonceOverrideSet := nonceOverrideProvided && nonceOverride > -1
 
 	requestIDOverride := r.FormValue("requestIdOverride")
 
-	quorumOverride := 0
-	if quorumOverrideStr := r.FormValue("quorumOverride"); quorumOverrideStr != "" {
-		fmt.Sscanf(quorumOverrideStr, "%d", &quorumOverride)
+	quorumOverride, _, err := parseOverride(r, "quorumOverride")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if quorumOverride < 0 {
+		http.Error(w, "invalid quorumOverride: must not be negative", http.StatusBadRequest)
+		return
 	}
 
 	passwordForKS := r.FormValue("password")
@@ -464,6 +530,20 @@ func (s *Server) handleRecovery(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// parseOverride reads an optional integer form field. An empty (or blank) field is unset: it
+// returns 0, false. A non-empty field that is not a base-10 integer is an error naming the field.
+func parseOverride(r *http.Request, field string) (value int, set bool, err error) {
+	raw := strings.TrimSpace(r.FormValue(field))
+	if raw == "" {
+		return 0, false, nil
+	}
+	value, err = strconv.Atoi(raw)
+	if err != nil {
+		return 0, false, fmt.Errorf("invalid %s: %q is not a whole number", field, ui.PlainText(raw))
+	}
+	return value, true, nil
+}
+
 // readPrivateKeysPEM extracts the ML-KEM-768 private key PEM needed to decrypt any Virtual Signer
 // .dr inputs from the request, accepted either as an uploaded file ("privateKeyFile" multipart
 // field) or pasted PEM text ("privateKey" form field). The web UI stays single-key, so this
@@ -477,7 +557,7 @@ func readPrivateKeysPEM(r *http.Request) ([][]byte, error) {
 				return nil, fmt.Errorf("failed to open private key file: %w", err)
 			}
 			defer file.Close()
-			data, err := io.ReadAll(file)
+			data, err := limits.ReadAll(file, limits.MaxPEMBytes, "the private key file")
 			if err != nil {
 				return nil, fmt.Errorf("failed to read private key file: %w", err)
 			}
@@ -485,6 +565,9 @@ func readPrivateKeysPEM(r *http.Request) ([][]byte, error) {
 		}
 	}
 	if pem := r.FormValue("privateKey"); pem != "" {
+		if len(pem) > limits.MaxPEMBytes {
+			return nil, limits.Exceeded("the private key", limits.MaxPEMBytes, "")
+		}
 		return [][]byte{[]byte(pem)}, nil
 	}
 	return nil, nil
@@ -512,6 +595,10 @@ func (s *Server) processFilesAndMnemonics(r *http.Request) (ui.VaultsDataFiles, 
 		return nil, noopCleanup, fmt.Errorf("no files uploaded")
 	}
 
+	if err := checkUploadedTotal(fileHeaders); err != nil {
+		return nil, noopCleanup, err
+	}
+
 	vaultsDataFiles := make([]ui.VaultsDataFile, 0)
 	// This request's temp dirs: ZIP extraction dirs and the dirs holding uploaded bundles.
 	zipExtractedDirs := make([]string, 0)
@@ -524,59 +611,23 @@ func (s *Server) processFilesAndMnemonics(r *http.Request) (ui.VaultsDataFiles, 
 			os.RemoveAll(dir)
 		}
 	}
-	closeFiles := func(file *multipart.File, outFile *os.File) {
-		if file != nil {
-			(*file).Close()
-		}
-		if outFile != nil {
-			(*outFile).Close()
-		}
-	}
 
-	// Save each file to the temp directory
+	// Save each file to a temp directory of its own
 	for i, fileHeader := range fileHeaders {
-		// Open the uploaded file
-		file, err := fileHeader.Open()
+		filePath, uploadDir, err := s.saveUpload(fileHeader)
 		if err != nil {
 			cleanUpZipExtractedDirs()
-			closeFiles(&file, nil)
-			return nil, noopCleanup, fmt.Errorf("failed to open file %s: %w", fileHeader.Filename, err)
+			return nil, noopCleanup, err
 		}
-
-		// Create a file in the temp directory
-		filePath := filepath.Join(s.tempDir, fileHeader.Filename)
-		outFile, err := os.Create(filePath)
-		if err != nil {
-			cleanUpZipExtractedDirs()
-			closeFiles(&file, outFile)
-			os.Remove(filePath)
-			log.Printf("⚠ failed to create temporary file %s: %v", filePath, err)
-			return nil, noopCleanup, fmt.Errorf("failed to create temporary file %s: %w", filepath.Base(fileHeader.Filename), fileutils.StripPathFromError(err))
-		}
-
-		// Copy the file content
-		if _, err := io.Copy(outFile, file); err != nil {
-			cleanUpZipExtractedDirs()
-			closeFiles(&file, outFile)
-			os.Remove(filePath)
-			return nil, noopCleanup, fmt.Errorf("failed to copy file content: %w", err)
-		}
-
-		closeFiles(&file, outFile)
+		zipExtractedDirs = append(zipExtractedDirs, uploadDir)
 
 		// Process the file based on its type
 		if ziputils.IsBundleZip(filePath) {
 			// A Virtual Signer bundle is kept intact, as the CLI does: the recovery pipeline reads
 			// its manifest.json to check the .dr files' hashes, pick the current reshare and report
-			// what the signer recorded. It moves to a private dir of its own, removed with this
-			// request's other dirs, and keeps its name, which the warnings show.
-			bundlePath, err := s.keepBundle(filePath)
-			if err != nil {
-				cleanUpZipExtractedDirs()
-				return nil, noopCleanup, fmt.Errorf("failed to keep bundle %s: %w", filepath.Base(fileHeader.Filename), fileutils.StripPathFromError(err))
-			}
-			zipExtractedDirs = append(zipExtractedDirs, filepath.Dir(bundlePath))
-			vaultsDataFiles = append(vaultsDataFiles, ui.VaultsDataFile{File: bundlePath})
+			// what the signer recorded. saveUpload already put it in a private dir of its own,
+			// removed with this request's other dirs, under its own name, which the warnings show.
+			vaultsDataFiles = append(vaultsDataFiles, ui.VaultsDataFile{File: filePath})
 			jsonFileCount++
 		} else if ziputils.IsZipFile(filePath) {
 			// Extract JSON files from the ZIP
@@ -694,23 +745,6 @@ func (s *Server) processFilesAndMnemonics(r *http.Request) (ui.VaultsDataFiles, 
 
 	reqCleanup := func() { s.cleanupRequestDirs(zipExtractedDirs) }
 	return vaultsDataFiles, reqCleanup, nil
-}
-
-// keepBundle moves an uploaded bundle from the shared upload dir into a new private dir under
-// it and returns its new path. On error the upload is removed and no dir is left behind.
-func (s *Server) keepBundle(uploadPath string) (string, error) {
-	dir, err := os.MkdirTemp(s.tempDir, "bundle-")
-	if err != nil {
-		os.Remove(uploadPath)
-		return "", err
-	}
-	bundlePath := filepath.Join(dir, filepath.Base(uploadPath))
-	if err := os.Rename(uploadPath, bundlePath); err != nil {
-		os.Remove(uploadPath)
-		os.RemoveAll(dir)
-		return "", err
-	}
-	return bundlePath, nil
 }
 
 // securityHeaders wraps an http.Handler to add security headers to every response.
@@ -866,9 +900,7 @@ func getMapKeys(m interface{}) []string {
 // handleListZipFiles extracts JSON files from a ZIP and returns their filenames
 func (s *Server) handleListZipFiles(w http.ResponseWriter, r *http.Request) {
 	// Parse the multipart form data
-	err := r.ParseMultipartForm(10 << 20) // 10 MB max size
-	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to parse form: %v", err), http.StatusBadRequest)
+	if !parseUpload(w, r) {
 		return
 	}
 
@@ -876,6 +908,10 @@ func (s *Server) handleListZipFiles(w http.ResponseWriter, r *http.Request) {
 	zipFiles := r.MultipartForm.File["zipFile"]
 	if len(zipFiles) == 0 {
 		http.Error(w, "No ZIP files provided", http.StatusBadRequest)
+		return
+	}
+	if err := checkUploadedTotal(zipFiles); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
@@ -890,45 +926,18 @@ func (s *Server) handleListZipFiles(w http.ResponseWriter, r *http.Request) {
 	requestExtractedDirs := []string{}
 	defer func() { s.cleanupRequestDirs(requestExtractedDirs) }()
 
-	onZipFileProcessingFinished := func(file *multipart.File, outFile *os.File, filePath *string) {
-		if file != nil {
-			(*file).Close()
-		}
-		if outFile != nil {
-			(*outFile).Close()
-		}
-		if filePath != nil {
-			os.Remove(*filePath)
-		}
+	onZipFileProcessingFinished := func(filePath string) {
+		os.Remove(filePath)
 	}
 
 	// Process each ZIP file
 	for _, fileHeader := range zipFiles {
-		// Open the uploaded file
-		file, err := fileHeader.Open()
+		filePath, uploadDir, err := s.saveUpload(fileHeader)
 		if err != nil {
-			onZipFileProcessingFinished(&file, nil, nil)
-			http.Error(w, fmt.Sprintf("Failed to open file %s: %v", fileHeader.Filename, err), http.StatusBadRequest)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-
-		// Create a file in the temp directory
-		filePath := filepath.Join(s.tempDir, fileHeader.Filename)
-		outFile, err := os.Create(filePath)
-		if err != nil {
-			onZipFileProcessingFinished(&file, outFile, &filePath)
-			log.Printf("Failed to create temporary file %s: %v", filePath, err)
-			http.Error(w, "Failed to create temporary file", http.StatusInternalServerError)
-			return
-		}
-		log.Printf("created temporary file %s", filePath)
-
-		// Copy the file content
-		if _, err := io.Copy(outFile, file); err != nil {
-			onZipFileProcessingFinished(&file, outFile, &filePath)
-			http.Error(w, fmt.Sprintf("Failed to copy file content: %v", err), http.StatusInternalServerError)
-			return
-		}
+		requestExtractedDirs = append(requestExtractedDirs, uploadDir)
 
 		// A Virtual Signer bundle is not extracted here: list its .dr files from the archive's
 		// directory, as the recovery reads it intact.
@@ -944,7 +953,7 @@ func (s *Server) handleListZipFiles(w http.ResponseWriter, r *http.Request) {
 				}
 				bundleWarnings = append(bundleWarnings, warningLines(warnings)...)
 			}
-			onZipFileProcessingFinished(&file, outFile, &filePath)
+			onZipFileProcessingFinished(filePath)
 			if err != nil {
 				http.Error(w, fmt.Sprintf("Failed to process ZIP file %s: %v", fileHeader.Filename, err), http.StatusBadRequest)
 				return
@@ -956,7 +965,7 @@ func (s *Server) handleListZipFiles(w http.ResponseWriter, r *http.Request) {
 		// Process the ZIP file to extract JSON files
 		extractedFiles, err := ziputils.ProcessZipFile(filePath)
 		// Delete the uploaded ZIP file — it's no longer needed after extraction, regardless if it succeeded or failed
-		onZipFileProcessingFinished(&file, outFile, &filePath)
+		onZipFileProcessingFinished(filePath)
 		if err != nil {
 			http.Error(w, fmt.Sprintf("Failed to process ZIP file %s: %v", fileHeader.Filename, err), http.StatusBadRequest)
 			return

@@ -5,10 +5,9 @@ package recoverypipeline
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
-
-	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 )
 
 // pick selects which reshare to recover from this chain. Returns "" with no error
@@ -38,27 +37,31 @@ func (c drReshareChain) pick(override, manifestHint string, json jsonContributio
 		}
 	}
 
-	// Manifest hint.
-	if manifestHint != "" {
-		if entry, ok := c[manifestHint]; ok {
-			extra, _ := jsonExtras(manifestHint, entry, json)
-			if hasQuorum(entry, extra.ECDSA, extra.EdDSA) {
-				return manifestHint, nil, nil
-			}
-		}
-	}
-
-	// Chain walk.
+	// The .dr files' previousRequestId links order the reshares. When they lead back to a single
+	// newest reshare, the newest one with enough shares is chosen from them alone. When they cannot
+	// order the reshares (more than one has nothing pointing to it, as with rounds whose files
+	// carry no link, or they form a cycle), each unordered branch offers its newest reshare with
+	// enough shares; one such reshare is used, and more than one fails the selection and asks for
+	// -request-id. The bundle manifest's currentRequestId is not signed, so it never decides: a
+	// warning says when it names another reshare, and an ambiguity error mentions it only as a
+	// hint. Either way the recovered key is then checked against the public key in every share used.
 	ordered, roots := chainHead(c)
 
 	var warnings []Warning
 	if len(roots) > 1 {
-		sort.Strings(roots)
-		warnings = append(warnings, Warning{
-			Code:    WarningReshareAmbiguousRoot,
-			Message: fmt.Sprintf("found %d disconnected roots in previousRequestId chain (candidates: %s)", len(roots), strings.Join(roots, ", ")),
-		})
-		return "", warnings, fmt.Errorf("%w (candidates: %s)", ErrAmbiguousRootRequestID, strings.Join(roots, ", "))
+		candidates := viablePerRoot(c, roots, json)
+		switch len(candidates) {
+		case 0:
+			// Nothing has enough shares: the walk below finds none and reports the best candidate.
+		case 1:
+			return candidates[0], manifestDisagreement(manifestHint, candidates[0]), nil
+		default:
+			warnings = append(warnings, Warning{
+				Code:    WarningReshareAmbiguousRoot,
+				Message: fmt.Sprintf("found %d disconnected roots in previousRequestId chain (candidates: %s)", len(roots), strings.Join(candidates, ", ")),
+			})
+			return "", warnings, ambiguousRootError(candidates, manifestHint)
+		}
 	}
 
 	// Walk newest-to-oldest, pick first viable.
@@ -72,6 +75,7 @@ func (c drReshareChain) pick(override, manifestHint string, json jsonContributio
 					Message: fmt.Sprintf("chain head not viable, fell back to older reshare %s", reqID),
 				})
 			}
+			warnings = append(warnings, manifestDisagreement(manifestHint, reqID)...)
 			return reqID, warnings, nil
 		}
 	}
@@ -84,14 +88,71 @@ func (c drReshareChain) pick(override, manifestHint string, json jsonContributio
 		eddsaCount := len(head.eddsa) + extra.EdDSA
 		if head.hasEdDSA {
 			return "", warnings, &notEnoughSharesError{duplicates: duplicates, err: fmt.Errorf(
-				"not enough shares at any reshare (best candidate %s: %d/%d ECDSA, %d/%d EdDSA, need %d)",
+				"not enough shares at any reshare (best candidate %s: %d/%d distinct ECDSA, %d/%d distinct EdDSA, need %d)",
 				ordered[0], ecdsaCount, head.threshold, eddsaCount, head.threshold, head.threshold)}
 		}
 		return "", warnings, &notEnoughSharesError{duplicates: duplicates, err: fmt.Errorf(
-			"not enough shares at any reshare (best candidate %s: %d ECDSA, need %d)",
+			"not enough shares at any reshare (best candidate %s: %d distinct ECDSA, need %d)",
 			ordered[0], ecdsaCount, head.threshold)}
 	}
 	return "", warnings, fmt.Errorf("no reshares found in chain")
+}
+
+// viablePerRoot returns, sorted, the newest reshare with enough shares on each branch that
+// starts at one of roots, each reshare once. In a cycle every reshare is its own root, so each
+// one with enough shares is returned.
+func viablePerRoot(c drReshareChain, roots []string, json jsonContribution) []string {
+	cycle := len(roots) == len(c)
+	seen := make(map[string]bool)
+	var candidates []string
+	for _, root := range roots {
+		visited := make(map[string]bool)
+		for cur := root; cur != "" && !visited[cur]; {
+			entry, ok := c[cur]
+			if !ok {
+				break
+			}
+			visited[cur] = true
+			extra, _ := jsonExtras(cur, entry, json)
+			if hasQuorum(entry, extra.ECDSA, extra.EdDSA) {
+				if !seen[cur] {
+					seen[cur] = true
+					candidates = append(candidates, cur)
+				}
+				break
+			}
+			if cycle {
+				break
+			}
+			cur = entry.previousRequestId
+		}
+	}
+	sort.Strings(candidates)
+	return candidates
+}
+
+// ambiguousRootError names the reshares the tool cannot choose between and, when the bundle
+// manifest names one of them, says so as a hint for -request-id without acting on it.
+func ambiguousRootError(candidates []string, manifestHint string) error {
+	hint := ""
+	if slices.Contains(candidates, manifestHint) {
+		hint = fmt.Sprintf("; the bundle manifest suggests %s, but it is not signed, so it is not used to choose", manifestHint)
+	}
+	return fmt.Errorf("%w: the .dr files' previousRequestId links do not order these reshares and each has enough shares "+
+		"(candidates: %s)%s", ErrAmbiguousRootRequestID, strings.Join(candidates, ", "), hint)
+}
+
+// manifestDisagreement warns when the bundle manifest names a reshare other than the one chosen.
+func manifestDisagreement(manifestHint, chosen string) []Warning {
+	if manifestHint == "" || manifestHint == chosen {
+		return nil
+	}
+	return []Warning{{
+		Code: WarningReshareManifestDisagrees,
+		Message: fmt.Sprintf("the bundle manifest names request %s as current, but the .dr files give %s as the newest "+
+			"reshare with enough shares; using %s (the manifest is not signed, so it does not decide)",
+			manifestHint, chosen, chosen),
+	}}
 }
 
 // pickForListing returns a best-effort reshare for the vault listing pass.
@@ -181,8 +242,8 @@ func jsonExtras(reqID string, entry *drVaultShares, json jsonContribution) (json
 	if json.RequestID != "" && json.RequestID != reqID {
 		return jsonContribution{}, 0
 	}
-	sharedECDSA := countShared(json.ECDSAShareIDs, entry.ecdsa, ecdsaSecrets)
-	sharedEdDSA := countShared(json.EdDSAShareIDs, entry.eddsa, eddsaSecrets)
+	sharedECDSA := countShared(json.ECDSAShareIDs, entry.ecdsa, ecdsaSecrets, ecdsaOrder())
+	sharedEdDSA := countShared(json.EdDSAShareIDs, entry.eddsa, eddsaSecrets, eddsaOrder())
 	json.ECDSA -= sharedECDSA
 	json.EdDSA -= sharedEdDSA
 	return json, max(sharedECDSA, sharedEdDSA)
@@ -210,49 +271,4 @@ func rejectOnRequestIDDisagreement(vID, requestID string, clearVaults ClearVault
 	}
 	vaultLastRequestIDs[vID] = requestID
 	return nil
-}
-
-// pickLastLegacyNonce picks the highest nonce surviving the -nonce override, warning if it
-// disagrees with another legacy file's pick for the same vault. The warning's CLI-flag wording is
-// swapped for a neutral one when presentation.Path is set (the web frontend). Returns -1 if no
-// nonce survives the override.
-func pickLastLegacyNonce(nonces map[int]bool, vID string, clearVaults ClearVaultMap, nonceOverride int, nonceOverrideSet bool,
-	justListingVaults bool, vaultLastLegacyNonces map[string]int, presentation ErrorPresentation) int {
-
-	lastReshareNonce := -1
-	for nonce := range nonces {
-		// support the -nonce flag to override the last reshare nonce we use
-		if !justListingVaults && nonceOverrideSet && nonceOverride != nonce {
-			continue
-		}
-		if nonce > lastReshareNonce {
-			lastReshareNonce = nonce
-		}
-	}
-	if lastReshareNonce == -1 {
-		return -1
-	}
-	if glbLastReShareNonce, ok := vaultLastLegacyNonces[vID]; ok && glbLastReShareNonce != lastReshareNonce {
-		vaultName := vID
-		if cv, ok2 := clearVaults[vID]; ok2 && cv != nil {
-			vaultName = cv.Name
-		}
-		if presentation.Path == nil {
-			fmt.Println(ui.PlainTextf("\n⚠ Non matching reshare nonce for vault `%s`. You may have to specify prior reshare config with -nonce and -threshold when recovering that vault.", vaultName))
-			if lastReshareNonce-1 >= 0 {
-				fmt.Println(ui.PlainTextf("⚠ If you have problems recovering that vault, you could try: -vault-id %s -nonce %d -threshold x. Replace x with previous vault threshold.", vID, lastReshareNonce-1))
-			} else {
-				fmt.Println()
-			}
-		} else {
-			fmt.Println(ui.PlainTextf("\n⚠ Non matching reshare nonce for vault `%s`. You may have to specify a prior reshare config when recovering that vault.", vaultName))
-			if lastReshareNonce-1 >= 0 {
-				fmt.Println(ui.PlainTextf("⚠ If you have problems recovering that vault, try the previous reshare nonce (%d) and that reshare's threshold.", lastReshareNonce-1))
-			} else {
-				fmt.Println()
-			}
-		}
-	}
-	vaultLastLegacyNonces[vID] = lastReshareNonce
-	return lastReshareNonce
 }

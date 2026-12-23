@@ -6,6 +6,7 @@ package main
 
 import (
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/config"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/hd"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/solana"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
@@ -68,7 +70,10 @@ func (f *keyPathsFlag) Set(value string) error {
 func readPrivateKeys(paths []string) ([][]byte, error) {
 	keys := make([][]byte, 0, len(paths))
 	for _, path := range paths {
-		key, err := os.ReadFile(path)
+		key, err := limits.ReadFile(path, limits.MaxPEMBytes, fmt.Sprintf("private key file `%s`", path))
+		if errors.Is(err, limits.ErrExceeded) {
+			return keys, fmt.Errorf("⚠ %w", err)
+		}
 		if err != nil {
 			return keys, fmt.Errorf("⚠ unable to read private key file `%s`: %s", path, err)
 		}

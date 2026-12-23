@@ -426,7 +426,9 @@ func TestProcessZipFile_BasenameCollision(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to add entry %s: %v", name, err)
 		}
-		if _, err := w.Write([]byte(`{"key":"value"}`)); err != nil {
+		// Different content per entry: identical copies are accepted (see
+		// TestProcessZipFile_SameFileInTwoFolders).
+		if _, err := w.Write([]byte(`{"key":"` + name + `"}`)); err != nil {
 			t.Fatalf("failed to write entry %s: %v", name, err)
 		}
 	}
@@ -444,7 +446,7 @@ func TestProcessZipFile_BasenameCollision(t *testing.T) {
 	if err == nil {
 		t.Fatalf("ProcessZipFile() expected an error for basename collision, got nil")
 	}
-	if !strings.Contains(err.Error(), "multiple files named") {
+	if !strings.Contains(err.Error(), "different files with the same name") {
 		t.Fatalf("ProcessZipFile() error = %v, should mention basename collision", err)
 	}
 }
@@ -467,7 +469,9 @@ func TestProcessZipFile_BasenameCollisionCaseInsensitive(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to add entry %s: %v", name, err)
 		}
-		if _, err := w.Write([]byte(`{"key":"value"}`)); err != nil {
+		// Different content per entry: identical copies are accepted (see
+		// TestProcessZipFile_SameFileInTwoFolders).
+		if _, err := w.Write([]byte(`{"key":"` + name + `"}`)); err != nil {
 			t.Fatalf("failed to write entry %s: %v", name, err)
 		}
 	}
@@ -485,7 +489,7 @@ func TestProcessZipFile_BasenameCollisionCaseInsensitive(t *testing.T) {
 	if err == nil {
 		t.Fatalf("ProcessZipFile() expected an error for case-insensitive basename collision, got nil")
 	}
-	if !strings.Contains(err.Error(), "multiple files named") {
+	if !strings.Contains(err.Error(), "different files with the same name") {
 		t.Fatalf("ProcessZipFile() error = %v, should mention basename collision", err)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	ecdsa_keygen "github.com/iofinnet/tss-lib/v3/tss/ecdsa/keygen"
 	eddsa_keygen "github.com/iofinnet/tss-lib/v3/tss/schnorr/keygen"
 )
@@ -64,6 +65,9 @@ type MobileParsed struct {
 // legacy flat-nonce entries decrypt to a ClearVault object and are handled elsewhere.
 func ParseMobileSharePayload(plaintext []byte) (*MobileParsed, error) {
 	trimmed := bytes.TrimSpace(plaintext)
+	if err := limits.CheckJSONDepth(trimmed, "the mobile share payload"); err != nil {
+		return nil, err
+	}
 	var payload MobileSharePayload
 	if len(trimmed) > 0 && trimmed[0] == '[' {
 		// Legacy v4: the payload is the bare shares array, with no surrounding threshold.
@@ -95,6 +99,9 @@ func ParseMobileSharePayload(plaintext []byte) (*MobileParsed, error) {
 		switch strings.ToUpper(sh.Algorithm) {
 		case "ECDSA":
 			var s ECDSASharesAndVaultId
+			if err := limits.CheckJSONDepth(raw, "a mobile share"); err != nil {
+				return nil, err
+			}
 			if err := json.Unmarshal(raw, &s); err != nil {
 				return nil, fmt.Errorf("invalid ECDSA mobile share payload: %w", err)
 			}
@@ -106,6 +113,9 @@ func ParseMobileSharePayload(plaintext []byte) (*MobileParsed, error) {
 			shareVaultId = s.VaultId
 		case "EDDSA":
 			var s EdDSASharesAndVaultId
+			if err := limits.CheckJSONDepth(raw, "a mobile share"); err != nil {
+				return nil, err
+			}
 			if err := json.Unmarshal(raw, &s); err != nil {
 				return nil, fmt.Errorf("invalid EdDSA mobile share payload: %w", err)
 			}

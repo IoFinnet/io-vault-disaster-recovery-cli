@@ -200,9 +200,27 @@ while v4 carries neither, so a v4-only vault needs an explicit `-threshold`.
 
 The tool reads `manifest.json` format versions **2, 3 and 4**, which are the versions
 `signerctl share backup` has written. From the manifest it takes the SHA-256 and size of
-every `.dr` file, to check the files in the zip, and each vault's `currentRequestId`, to
-choose the current reshare. It also reports the problems the Virtual Signer recorded when it
-made the backup.
+every `.dr` file, to check the files in the zip, and each vault's `currentRequestId`. It also
+reports the problems the Virtual Signer recorded when it made the backup.
+
+The current reshare is chosen from the `.dr` files themselves: their `previousRequestId` links
+order the reshares, and the newest one with enough shares is used. The manifest's
+`currentRequestId` never makes that choice, since the manifest is not signed and describes the
+bundle rather than the shares; when it names another reshare the tool warns
+(`reshare.manifest-disagrees`).
+
+When the links cannot order the reshares (rounds whose files are not linked to each other), the
+tool looks for reshares with enough shares among them. If there is exactly one, it is used. If
+there are several, the tool stops with an `ambiguous root request id` error that lists them and,
+when the manifest names one of them, says which one it suggests:
+
+```
+vault <vault id>: ambiguous root request id: the .dr files' previousRequestId links do not order these reshares and each has enough shares (candidates: <request id A>, <request id B>); the bundle manifest suggests <request id B>, but it is not signed, so it is not used to choose; specify -request-id to disambiguate
+```
+
+Run the tool again with `-request-id` set to the reshare to recover. The browser UI has no
+request ID field, so it shows the same error and points to the command-line tool. In every case
+the recovered key is checked against the public key in every share used.
 
 | Version | Changes | What the tool reads |
 | --- | --- | --- |
@@ -215,8 +233,8 @@ A manifest the tool cannot use is not silently skipped. The tool reports it as
 required field that is missing or invalid) and then reads the `.dr` files without it, as
 before. Without the manifest the file hashes are not checked and the current reshare is
 found only by following the `.dr` files' `previousRequestId` links. If those links cannot
-order the reshares, the tool asks for `-request-id`. A newer format version means a newer
-recovery tool is needed.
+order the reshares and more than one has enough shares, the tool asks for `-request-id`. A newer
+format version means a newer recovery tool is needed.
 
 #### Warnings
 
@@ -235,7 +253,9 @@ that scripts can match:
 | `bundle.file-mismatch` | A `.dr` file's size or SHA-256 differs from its manifest entry, the manifest lists a file the zip does not contain, or the zip contains a `.dr` file the manifest does not list. |
 | `bundle.file-problem` | The Virtual Signer flagged the file when it made the backup (for example `envelope-parse-failed` or `main-storage-copy-differs`). The label and its meaning are shown. A file flagged `file-too-large` was left out of the bundle by the signer, so it is reported here and not as missing. |
 | `bundle.entry-ignored` | A zip entry was not read (an unsafe path, not a `.dr` file, a name collision, or the size limit). |
-| `input.duplicate-share`, `reshare.fallback-older`, `reshare.ambiguous-root` | Share selection: a signer supplied more than once, an older reshare used because the newest one is short on shares, or reshares the tool cannot order. |
+| `input.duplicate-share`, `reshare.fallback-older`, `reshare.ambiguous-root` | Share selection: a signer supplied more than once, an older reshare used because the newest one is short on shares (or a file set aside because another file holds a newer reshare of the vault), or reshares the tool cannot order. |
+| `reshare.manifest-disagrees` | A bundle manifest names another reshare as current than the one chosen from the `.dr` files. The files decide. |
+| `input.envelope-mismatch` | A `.dr` file's envelope names a different vault than its encrypted payload. The file is used for the payload's vault, which is authenticated. |
 | `cleanup.failed` | Temporary files could not be removed. |
 
 A `.dr` file that does not match the manifest is still used. The manifest is not signed, so
@@ -279,6 +299,53 @@ the only suite Virtual Signer has ever produced.
 > unauthenticated. They are a compatibility and diagnostic aid — a tampered value can only cause
 > the tool to refuse to decrypt, never to decrypt incorrectly. Anything security-relevant (vault
 > ID, threshold) is taken from the authenticated payload after decryption.
+
+## Input limits
+
+Every input is checked against the limits below before it is read into memory or decompressed,
+in the command line and the browser UI alike. The limits are far above what real backups need
+(the Virtual Signer itself refuses to back up a `.dr` file over 16 MiB); they stop inputs that
+are corrupt or built to exhaust memory or disk.
+
+| Input | Limit |
+| --- | --- |
+| `.dr` file | 64 MiB |
+| JSON backup (legacy or mobile) | 256 MiB |
+| ML-KEM-768 private key PEM | 64 KiB |
+| HD addresses CSV | 64 MiB, 100000 rows |
+| Derivation path | 255 indexes |
+| All input files together | 4 GiB, archives counted at their size on disk (what they expand to counts against the ZIP limits below) |
+| Browser UI upload | 4 GiB plus the CSV and the key |
+| ZIP archive on disk | 2 GiB |
+| Entries in one ZIP archive | 100000 |
+| Decompressed bytes from one ZIP archive | 8 GiB |
+| Compression ratio of one ZIP entry | 1000 to 1 (entries up to 1 MiB are always allowed) |
+| ZIP inside a ZIP | not read |
+| Bundle `manifest.json` | 16 MiB |
+| JSON nesting depth (files, decrypted payloads, manifests) | 64 levels |
+| One compressed legacy share once decompressed | 64 MiB |
+
+An input over a limit stops the recovery with an error that names the input and the limit:
+
+```
+⚠ input limit exceeded: .dr file `share.dr` is over the 64 MiB limit (see Input limits in the README)
+```
+
+ZIP entries are checked from the archive's directory first and again while decompressing, since
+the directory can lie. A legacy ZIP (of JSON or `.dr` files) with an entry over a limit, a path
+that leaves the archive (`../`, an absolute path, a backslash), a link or a nested archive is
+refused as a whole. In a Virtual Signer bundle such an entry is skipped instead, with a
+`bundle.entry-ignored` warning, and the other `.dr` files are still read. A bundle's
+`manifest.json` is held to the same entry limits and its bytes count towards the archive's
+decompressed total; one over a limit is ignored (`manifest.ignored`) and the `.dr` files are
+read without it.
+
+Share files are also checked before they count towards the threshold: a share without an ID,
+with an ID of zero (modulo the curve order) or without a secret is refused; the same signer
+supplied twice is counted once (`input.duplicate-share`); the same share ID with two different
+secrets or two different public keys, or shares carrying different vault public keys, stop the
+recovery with an error naming both files, whatever order the files are given in. After reconstruction, the public key of the recovered key must match the public key
+in every share used.
 
 ## Browser UI
 

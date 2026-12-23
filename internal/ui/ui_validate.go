@@ -6,12 +6,14 @@ package ui
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/config"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ziputils"
 	errors2 "github.com/pkg/errors"
 )
@@ -134,11 +136,17 @@ func ValidateFiles(appConfig *config.AppConfig) error {
 	uniqueFiles := make(map[string]struct{})
 	hasDR := false
 	var firstZipFile, firstLooseFile, firstBundleFile string
+	// Summed size of the files as given, archives at their size on disk (see limits.MaxTotalInputBytes).
+	var totalBytes int64
 
 	for _, file := range files {
 		// Verify file exists
-		if _, err := os.Stat(file); err != nil {
+		info, err := os.Stat(file)
+		if err != nil {
 			return errors2.Errorf("⚠ unable to see file `%s` - does it exist?: %s", file, err)
+		}
+		if info.Mode().IsRegular() {
+			totalBytes += info.Size()
 		}
 
 		// Prevent duplicates
@@ -164,6 +172,12 @@ func ValidateFiles(appConfig *config.AppConfig) error {
 				hasDR = true
 			}
 		}
+	}
+
+	// Checked before any legacy ZIP below is replaced by its extracted files: what an archive
+	// expands to counts against the ZIP limits, not this one.
+	if err := limits.CheckTotalInputBytes(totalBytes); err != nil {
+		return fmt.Errorf("⚠ %w", err)
 	}
 
 	hasBundle := firstBundleFile != ""
@@ -234,14 +248,18 @@ func ValidateFiles(appConfig *config.AppConfig) error {
 			continue
 		}
 
-		content, err := os.ReadFile(file)
+		content, err := limits.ReadFile(file, limits.MaxJSONBackupBytes, fmt.Sprintf("backup file `%s`", file))
 		if err != nil {
 			cleanupZipExtractedDirs(zipExtractedDirs)
 			return errors2.Errorf("unable to read file `%s`: %s", file, err)
 		}
-		if len(content) == 0 || content[0] != '{' {
+		if len(content) == 0 {
 			cleanupZipExtractedDirs(zipExtractedDirs)
-			return errors2.Errorf("⚠ invalid file format, expecting json. first char is %s", content[:1])
+			return errors2.Errorf("⚠ invalid file format, expecting json. file `%s` is empty", file)
+		}
+		if content[0] != '{' {
+			cleanupZipExtractedDirs(zipExtractedDirs)
+			return errors2.Errorf("⚠ invalid file format, expecting json. first char is %q", content[:1])
 		}
 
 		// Legacy flat-nonce JSON cannot mix with bundles or .dr (those select by request ID).

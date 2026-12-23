@@ -28,9 +28,13 @@ const (
 	WarningBundleFileMismatch   WarningCode = "bundle.file-mismatch" // kept anyway, or declared-but-absent
 	WarningDuplicateArtifact    WarningCode = "input.duplicate-artifact"
 	WarningDuplicateShare       WarningCode = "input.duplicate-share"
+	WarningEnvelopeMismatch     WarningCode = "input.envelope-mismatch" // .dr envelope disagrees with its payload; payload wins
 	WarningCleanupFailed        WarningCode = "cleanup.failed"
 	WarningReshareAmbiguousRoot WarningCode = "reshare.ambiguous-root"
 	WarningReshareFallback      WarningCode = "reshare.fallback-older"
+	// The bundle manifest's currentRequestId names another reshare than the one chosen from the
+	// .dr files; the files decide.
+	WarningReshareManifestDisagrees WarningCode = "reshare.manifest-disagrees"
 )
 
 // Warning is a non-fatal finding. Never carries key material.
