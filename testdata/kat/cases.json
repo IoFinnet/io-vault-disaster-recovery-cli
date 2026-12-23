@@ -1,0 +1,521 @@
+{
+  "cases": [
+    {
+      "name": "mobile-v5",
+      "description": "mobile app v5 exports (threshold in the file), two reshares, current one named by the export; secp256k1 public key with a short Y coordinate",
+      "inputs": [
+        {
+          "path": "fixtures/mobile-v5/signer-1.json",
+          "mnemonic": "dragon weird umbrella fun tobacco country raise apple knee naive smart merge match napkin bonus harvest juice together public sudden pear snow trophy rhythm"
+        },
+        {
+          "path": "fixtures/mobile-v5/signer-2.json",
+          "mnemonic": "method toss hold long shield convince sound letter green alley blouse cannon clutch country render congress sell draw barely news attend auction mistake setup"
+        }
+      ],
+      "vaultId": "kat-mobile-v5",
+      "expect": {
+        "vault": "kat-mobile-v5"
+      },
+      "api": true
+    },
+    {
+      "name": "mobile-v4",
+      "description": "mobile app v4 exports (no threshold in the file, given with -threshold)",
+      "inputs": [
+        {
+          "path": "fixtures/mobile-v4/signer-1.json",
+          "mnemonic": "table transfer sock slow win hover paddle lift flip curtain liquid cart recipe bubble job bottom animal demand pilot transfer sunny print plastic little"
+        },
+        {
+          "path": "fixtures/mobile-v4/signer-2.json",
+          "mnemonic": "fruit final degree bring start among defy excuse crop orient garlic protect jaguar parent picture sick eagle field salute cement keen put level cousin"
+        }
+      ],
+      "vaultId": "kat-mobile-v4",
+      "threshold": 2,
+      "expect": {
+        "vault": "kat-mobile-v4"
+      },
+      "api": true
+    },
+    {
+      "name": "legacy",
+      "description": "legacy mnemonic-encrypted exports, hex iv/tag, two vaults per file, reshare nonces 0 and 1 (the highest is used)",
+      "inputs": [
+        {
+          "path": "fixtures/legacy/signer-1.json",
+          "mnemonic": "law barrel food skill pride spoil loud together champion hungry pioneer cricket feed capital damage salute feed address quiz debris situate wink latin fortune"
+        },
+        {
+          "path": "fixtures/legacy/signer-2.json",
+          "mnemonic": "post across embark float fence mixed bleak nephew genuine visa chief bulb joy weather zoo cloth coral crumble strike ostrich cattle walk dwarf artist"
+        },
+        {
+          "path": "fixtures/legacy/signer-3.json",
+          "mnemonic": "okay odor gauge inflict property toe twice purchase category future hockey matrix toss evidence farm anger daring organ tiger snow hill doctor wink crisp"
+        }
+      ],
+      "vaultId": "kat-legacy",
+      "expect": {
+        "vault": "kat-legacy"
+      },
+      "api": true
+    },
+    {
+      "name": "legacy-ecdsa-only",
+      "description": "legacy vault made before EdDSA: ECDSA shares only, so no EdDSA output",
+      "inputs": [
+        {
+          "path": "fixtures/legacy/signer-1.json",
+          "mnemonic": "law barrel food skill pride spoil loud together champion hungry pioneer cricket feed capital damage salute feed address quiz debris situate wink latin fortune"
+        },
+        {
+          "path": "fixtures/legacy/signer-2.json",
+          "mnemonic": "post across embark float fence mixed bleak nephew genuine visa chief bulb joy weather zoo cloth coral crumble strike ostrich cattle walk dwarf artist"
+        },
+        {
+          "path": "fixtures/legacy/signer-3.json",
+          "mnemonic": "okay odor gauge inflict property toe twice purchase category future hockey matrix toss evidence farm anger daring organ tiger snow hill doctor wink crisp"
+        }
+      ],
+      "vaultId": "kat-legacy-ecdsa-only",
+      "expect": {
+        "vault": "kat-legacy-ecdsa-only"
+      },
+      "api": true
+    },
+    {
+      "name": "dr-loose-fallback-hd",
+      "description": "loose .dr files, reshare chain of three; the newest reshare is short of shares so the previous one is used; HD CSV for secp256k1 and Ed25519 paths; Ethereum V3 keystore export",
+      "inputs": [
+        {
+          "path": "fixtures/dr-loose/signer-1.kat-dr-loose-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/dr-loose/signer-1.kat-dr-loose-keygen.eddsa.ed25519.dr"
+        },
+        {
+          "path": "fixtures/dr-loose/signer-2.kat-dr-loose-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/dr-loose/signer-2.kat-dr-loose-keygen.eddsa.ed25519.dr"
+        },
+        {
+          "path": "fixtures/dr-loose/signer-1.kat-dr-loose-reshare-1.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/dr-loose/signer-1.kat-dr-loose-reshare-1.eddsa.ed25519.dr"
+        },
+        {
+          "path": "fixtures/dr-loose/signer-2.kat-dr-loose-reshare-1.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/dr-loose/signer-2.kat-dr-loose-reshare-1.eddsa.ed25519.dr"
+        },
+        {
+          "path": "fixtures/dr-loose/signer-3.kat-dr-loose-reshare-1.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/dr-loose/signer-3.kat-dr-loose-reshare-1.eddsa.ed25519.dr"
+        },
+        {
+          "path": "fixtures/dr-loose/signer-1.kat-dr-loose-reshare-2.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/dr-loose/signer-1.kat-dr-loose-reshare-2.eddsa.ed25519.dr"
+        }
+      ],
+      "keys": [
+        "fixtures/keys/signer-key-1.pem"
+      ],
+      "vaultId": "kat-dr-loose",
+      "hdCsv": "fixtures/hd/addresses.csv",
+      "keystore": true,
+      "expect": {
+        "vault": "kat-dr-loose",
+        "hd": "kat-hd",
+        "warnings": [
+          "reshare.fallback-older"
+        ]
+      },
+      "api": true
+    },
+    {
+      "name": "dr-multikey",
+      "description": "loose .dr files encrypted to three different ML-KEM-768 keys, all passed with -keys",
+      "inputs": [
+        {
+          "path": "fixtures/dr-multikey/signer-1.kat-dr-multikey-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/dr-multikey/signer-1.kat-dr-multikey-keygen.eddsa.ed25519.dr"
+        },
+        {
+          "path": "fixtures/dr-multikey/signer-2.kat-dr-multikey-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/dr-multikey/signer-2.kat-dr-multikey-keygen.eddsa.ed25519.dr"
+        },
+        {
+          "path": "fixtures/dr-multikey/signer-3.kat-dr-multikey-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/dr-multikey/signer-3.kat-dr-multikey-keygen.eddsa.ed25519.dr"
+        }
+      ],
+      "keys": [
+        "fixtures/keys/signer-key-1.pem",
+        "fixtures/keys/signer-key-2.pem",
+        "fixtures/keys/signer-key-3.pem"
+      ],
+      "vaultId": "kat-dr-multikey",
+      "expect": {
+        "vault": "kat-dr-multikey"
+      },
+      "api": false
+    },
+    {
+      "name": "vs-bundle",
+      "description": "Virtual Signer backup bundles (manifest format 4) holding two unlinked rounds; -request-id picks the current one",
+      "inputs": [
+        {
+          "path": "fixtures/vs-bundle/signer-1-backup.zip"
+        },
+        {
+          "path": "fixtures/vs-bundle/signer-2-backup.zip"
+        }
+      ],
+      "keys": [
+        "fixtures/keys/signer-key-1.pem"
+      ],
+      "vaultId": "kat-vs-bundle",
+      "requestId": "kat-vs-bundle-reshare-1",
+      "expect": {
+        "vault": "kat-vs-bundle"
+      },
+      "api": true
+    },
+    {
+      "name": "vs-bundle-manifest-unsupported",
+      "description": "Virtual Signer bundles whose manifest declares format version 99: the manifest is ignored with manifest.ignored and the .dr files are read from their envelopes",
+      "inputs": [
+        {
+          "path": "fixtures/vs-bundle-manifest-v99/signer-1-backup.zip"
+        },
+        {
+          "path": "fixtures/vs-bundle-manifest-v99/signer-2-backup.zip"
+        }
+      ],
+      "keys": [
+        "fixtures/keys/signer-key-1.pem"
+      ],
+      "vaultId": "kat-vs-bundle",
+      "expect": {
+        "vault": "kat-vs-bundle",
+        "warnings": [
+          "manifest.ignored"
+        ]
+      },
+      "api": true
+    },
+    {
+      "name": "mixed",
+      "description": "one signer each from a mobile v5 export, loose .dr files and a bundle, all needed (3 of 3)",
+      "inputs": [
+        {
+          "path": "fixtures/mixed/signer-1.json",
+          "mnemonic": "fork twin confirm agent thumb author domain quantum level ice wing age outside hint rent valid sure host half exile radio library crisp demise"
+        },
+        {
+          "path": "fixtures/mixed/signer-2.kat-mixed-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/mixed/signer-2.kat-mixed-keygen.eddsa.ed25519.dr"
+        },
+        {
+          "path": "fixtures/mixed/signer-3-backup.zip"
+        }
+      ],
+      "keys": [
+        "fixtures/keys/signer-key-1.pem"
+      ],
+      "vaultId": "kat-mixed",
+      "expect": {
+        "vault": "kat-mixed"
+      },
+      "api": true
+    },
+    {
+      "name": "leading-zero",
+      "description": "BONY-1942: secp256k1 public key X coordinate, ECDSA private key and EdDSA private key each start with a zero byte",
+      "inputs": [
+        {
+          "path": "fixtures/leading-zero/signer-1.kat-leading-zero-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/leading-zero/signer-1.kat-leading-zero-keygen.eddsa.ed25519.dr"
+        },
+        {
+          "path": "fixtures/leading-zero/signer-2.kat-leading-zero-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/leading-zero/signer-2.kat-leading-zero-keygen.eddsa.ed25519.dr"
+        }
+      ],
+      "keys": [
+        "fixtures/keys/signer-key-1.pem"
+      ],
+      "vaultId": "kat-leading-zero",
+      "expect": {
+        "vault": "kat-leading-zero"
+      },
+      "api": true
+    },
+    {
+      "name": "neg-below-threshold",
+      "description": "one share of a 2-of-3 reshare",
+      "inputs": [
+        {
+          "path": "fixtures/dr-loose/signer-1.kat-dr-loose-reshare-1.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/dr-loose/signer-1.kat-dr-loose-reshare-1.eddsa.ed25519.dr"
+        }
+      ],
+      "keys": [
+        "fixtures/keys/signer-key-1.pem"
+      ],
+      "vaultId": "kat-dr-loose",
+      "expect": {
+        "error": "not enough shares at any reshare"
+      },
+      "api": true
+    },
+    {
+      "name": "neg-wrong-mnemonic",
+      "description": "a valid 24-word phrase, but not the one the file was encrypted with",
+      "inputs": [
+        {
+          "path": "fixtures/mobile-v5/signer-1.json",
+          "mnemonic": "dragon weird umbrella fun tobacco country raise apple knee naive smart merge match napkin bonus harvest juice together public sudden pear snow trophy rhythm"
+        },
+        {
+          "path": "fixtures/mobile-v5/signer-2.json",
+          "mnemonic": "cargo rotate bar leisure clarify sort lottery tilt twice rhythm detail avocado engage satoshi bright quantum wine matter sudden thumb derive heart stem elephant"
+        }
+      ],
+      "vaultId": "kat-mobile-v5",
+      "expect": {
+        "error": "(on decrypt)"
+      },
+      "api": true
+    },
+    {
+      "name": "neg-wrong-mlkem-key",
+      "description": ".dr files with an ML-KEM-768 key they were not encrypted to",
+      "inputs": [
+        {
+          "path": "fixtures/leading-zero/signer-1.kat-leading-zero-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/leading-zero/signer-1.kat-leading-zero-keygen.eddsa.ed25519.dr"
+        },
+        {
+          "path": "fixtures/leading-zero/signer-2.kat-leading-zero-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/leading-zero/signer-2.kat-leading-zero-keygen.eddsa.ed25519.dr"
+        }
+      ],
+      "keys": [
+        "fixtures/keys/unrelated-key.pem"
+      ],
+      "vaultId": "kat-leading-zero",
+      "expect": {
+        "error": "AES-GCM decryption failed"
+      },
+      "api": true
+    },
+    {
+      "name": "neg-truncated-dr",
+      "description": ".dr file whose ciphertext lost its last 40 bytes",
+      "inputs": [
+        {
+          "path": "fixtures/negative/truncated.signer-1.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/leading-zero/signer-2.kat-leading-zero-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/leading-zero/signer-2.kat-leading-zero-keygen.eddsa.ed25519.dr"
+        }
+      ],
+      "keys": [
+        "fixtures/keys/signer-key-1.pem"
+      ],
+      "vaultId": "kat-leading-zero",
+      "expect": {
+        "error": "AES-GCM decryption failed"
+      },
+      "api": true
+    },
+    {
+      "name": "neg-tampered-dr",
+      "description": ".dr file with one ciphertext bit flipped",
+      "inputs": [
+        {
+          "path": "fixtures/negative/tampered.signer-1.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/leading-zero/signer-2.kat-leading-zero-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/leading-zero/signer-2.kat-leading-zero-keygen.eddsa.ed25519.dr"
+        }
+      ],
+      "keys": [
+        "fixtures/keys/signer-key-1.pem"
+      ],
+      "vaultId": "kat-leading-zero",
+      "expect": {
+        "error": "AES-GCM decryption failed"
+      },
+      "api": true
+    },
+    {
+      "name": "neg-truncated-mobile",
+      "description": "mobile v5 export whose ciphertext was cut in half",
+      "inputs": [
+        {
+          "path": "fixtures/negative/truncated-mobile-v5.json",
+          "mnemonic": "dragon weird umbrella fun tobacco country raise apple knee naive smart merge match napkin bonus harvest juice together public sudden pear snow trophy rhythm"
+        },
+        {
+          "path": "fixtures/mobile-v5/signer-2.json",
+          "mnemonic": "method toss hold long shield convince sound letter green alley blouse cannon clutch country render congress sell draw barely news attend auction mistake setup"
+        }
+      ],
+      "vaultId": "kat-mobile-v5",
+      "expect": {
+        "error": "(on decrypt)"
+      },
+      "api": true
+    },
+    {
+      "name": "neg-tampered-mobile",
+      "description": "mobile v5 export with one ciphertext bit flipped",
+      "inputs": [
+        {
+          "path": "fixtures/negative/tampered-mobile-v5.json",
+          "mnemonic": "dragon weird umbrella fun tobacco country raise apple knee naive smart merge match napkin bonus harvest juice together public sudden pear snow trophy rhythm"
+        },
+        {
+          "path": "fixtures/mobile-v5/signer-2.json",
+          "mnemonic": "method toss hold long shield convince sound letter green alley blouse cannon clutch country render congress sell draw barely news attend auction mistake setup"
+        }
+      ],
+      "vaultId": "kat-mobile-v5",
+      "expect": {
+        "error": "(on decrypt)"
+      },
+      "api": true
+    },
+    {
+      "name": "neg-unsupported-version",
+      "description": ".dr envelope declaring format version 2",
+      "inputs": [
+        {
+          "path": "fixtures/negative/future-version.signer-1.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/leading-zero/signer-2.kat-leading-zero-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/leading-zero/signer-2.kat-leading-zero-keygen.eddsa.ed25519.dr"
+        }
+      ],
+      "keys": [
+        "fixtures/keys/signer-key-1.pem"
+      ],
+      "vaultId": "kat-leading-zero",
+      "expect": {
+        "error": "declares envelope format version 2"
+      },
+      "api": true
+    },
+    {
+      "name": "neg-pubkey-mismatch-ecdsa",
+      "description": "shares that reconstruct a key other than the ECDSA public key they carry",
+      "inputs": [
+        {
+          "path": "fixtures/negative/pubkey-mismatch-ecdsa/signer-1.kat-neg-pubkey-ecdsa-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/negative/pubkey-mismatch-ecdsa/signer-1.kat-neg-pubkey-ecdsa-keygen.eddsa.ed25519.dr"
+        },
+        {
+          "path": "fixtures/negative/pubkey-mismatch-ecdsa/signer-2.kat-neg-pubkey-ecdsa-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/negative/pubkey-mismatch-ecdsa/signer-2.kat-neg-pubkey-ecdsa-keygen.eddsa.ed25519.dr"
+        }
+      ],
+      "keys": [
+        "fixtures/keys/signer-key-1.pem"
+      ],
+      "vaultId": "kat-neg-pubkey-ecdsa",
+      "expect": {
+        "error": "recovered ECDSA public key"
+      },
+      "api": true
+    },
+    {
+      "name": "neg-pubkey-mismatch-eddsa",
+      "description": "shares that reconstruct a key other than the EdDSA public key they carry",
+      "inputs": [
+        {
+          "path": "fixtures/negative/pubkey-mismatch-eddsa/signer-1.kat-neg-pubkey-eddsa-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/negative/pubkey-mismatch-eddsa/signer-1.kat-neg-pubkey-eddsa-keygen.eddsa.ed25519.dr"
+        },
+        {
+          "path": "fixtures/negative/pubkey-mismatch-eddsa/signer-2.kat-neg-pubkey-eddsa-keygen.ecdsa.secp256k1.dr"
+        },
+        {
+          "path": "fixtures/negative/pubkey-mismatch-eddsa/signer-2.kat-neg-pubkey-eddsa-keygen.eddsa.ed25519.dr"
+        }
+      ],
+      "keys": [
+        "fixtures/keys/signer-key-1.pem"
+      ],
+      "vaultId": "kat-neg-pubkey-eddsa",
+      "expect": {
+        "error": "recovered EdDSA public key"
+      },
+      "api": true
+    },
+    {
+      "name": "neg-pubkey-mismatch-mobile",
+      "description": "mobile v5 exports whose shares reconstruct a key other than the ECDSA public key they carry",
+      "inputs": [
+        {
+          "path": "fixtures/negative/pubkey-mismatch-mobile/signer-1.json",
+          "mnemonic": "appear voyage glad rose ankle few tuition provide circle clock appear they lawn draft load monkey daughter cycle emotion long hollow denial corn vivid"
+        },
+        {
+          "path": "fixtures/negative/pubkey-mismatch-mobile/signer-2.json",
+          "mnemonic": "shop agree scout execute nature catch afraid real design ice valid gather gold wink artwork lecture aware earn insane wagon almost tone buffalo feel"
+        }
+      ],
+      "vaultId": "kat-neg-pubkey-mobile",
+      "expect": {
+        "error": "recovered ECDSA public key"
+      },
+      "api": true
+    }
+  ],
+  "comment": "PUBLIC TEST DATA, never fund these keys. Generated by gen/main.go from spec.json; do not edit by hand.",
+  "formatVersion": 1
+}

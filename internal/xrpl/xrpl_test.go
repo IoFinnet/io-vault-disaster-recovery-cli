@@ -9,7 +9,9 @@ import (
 	"encoding/hex"
 	"testing"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/edpub"
 	"github.com/btcsuite/btcd/btcutil/base58"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ripemd160"
 )
 
@@ -120,6 +122,44 @@ func TestDeriveXRPLAddress(t *testing.T) {
 					t.Logf("Successfully derived address: %s", gotAddr)
 				}
 			}
+		})
+	}
+}
+
+// BONY-917: the address is a hash of the exact bytes, so only the canonical 32-byte Ed25519 key
+// may be accepted. Any other encoding of a key must be an error, never a different address.
+func TestDeriveXRPLAddress_RejectsOtherEncodings(t *testing.T) {
+	pub, err := hex.DecodeString("c4c75ac0852c26164819f22bf144264df457a30a17926896f23ae81d3bf3f712")
+	require.NoError(t, err)
+	addr, err := DeriveXRPLAddress(pub)
+	require.NoError(t, err)
+	require.Equal(t, "rQKFCzntQegDZNfgCa48pREVdikKyRdHvj", addr)
+
+	secp, err := hex.DecodeString("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
+	require.NoError(t, err)
+	der, err := hex.DecodeString("302a300506032b6570032100")
+	require.NoError(t, err)
+	identity := make([]byte, 32)
+	identity[0] = 1
+	// y = 2 is not on the curve.
+	offCurve := make([]byte, 32)
+	offCurve[0] = 2
+
+	for name, tc := range map[string]struct {
+		pub  []byte
+		want error
+	}{
+		"0xED prefixed":            {append([]byte{Ed25519KeyPrefix}, pub...), edpub.ErrLength},
+		"secp256k1 compressed":     {secp, edpub.ErrLength},
+		"DER SubjectPublicKeyInfo": {append(der, pub...), edpub.ErrLength},
+		"truncated":                {pub[:31], edpub.ErrLength},
+		"off the curve":            {offCurve, edpub.ErrNotOnCurve},
+		"identity":                 {identity, edpub.ErrSmallOrder},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr, err := DeriveXRPLAddress(tc.pub)
+			require.ErrorIs(t, err, tc.want)
+			require.Empty(t, addr)
 		})
 	}
 }

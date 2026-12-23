@@ -12,11 +12,15 @@ CLAUDE.md
 #
 # The key-generation scripts write <basename>_priv.pem next to themselves, and recovery runs leave
 # operator keys in the working tree, so an untracked ML-KEM private key is the normal state of this
-# repo. No .pem is tracked today and none should be: the private half of a DR key pair decrypts
+# repo. No real key is tracked and none should be: the private half of a DR key pair decrypts
 # every .dr file the paired Virtual Signer has ever written.
 #
-# If a genuine non-secret fixture is ever needed, add it deliberately with `git add -f`.
+# The only tracked .pem files are the known-answer fixtures below. They are synthetic keys derived
+# from public labels in testdata/kat/spec.json, each starts with a "PUBLIC TEST KEY" line, and
+# they decrypt nothing but the fixtures next to them. Any other non-secret fixture needs its own
+# exception here.
 *.pem
+!testdata/kat/fixtures/keys/*.pem
 *.key
 # A pasted private key. The EdDSA guide puts it in a mktemp file outside the clone instead.
 key.txt

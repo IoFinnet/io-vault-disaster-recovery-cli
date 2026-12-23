@@ -1,0 +1,84 @@
+{
+  "comment": "Known-answer set, format 1. PUBLIC TEST DATA: every secret below is derived from a public label and must never hold funds. Both gen/ (the input files) and reference/ (the expected outputs) read this file; see README.md.",
+  "formatVersion": 1,
+  "domain": "io-vault-dr-kat/v1",
+  "vaults": [
+    {
+      "id": "kat-mobile-v5",
+      "name": "KAT mobile v5",
+      "ecdsa": { "label": "kat-mobile-v5/ecdsa", "counter": 2, "properties": ["short-y"] },
+      "eddsa": { "label": "kat-mobile-v5/eddsa", "counter": 0 }
+    },
+    {
+      "id": "kat-mobile-v4",
+      "name": "KAT mobile v4",
+      "ecdsa": { "label": "kat-mobile-v4/ecdsa", "counter": 0 },
+      "eddsa": { "label": "kat-mobile-v4/eddsa", "counter": 0 }
+    },
+    {
+      "id": "kat-legacy",
+      "name": "KAT legacy",
+      "ecdsa": { "label": "kat-legacy/ecdsa", "counter": 0 },
+      "eddsa": { "label": "kat-legacy/eddsa", "counter": 0 }
+    },
+    {
+      "id": "kat-legacy-ecdsa-only",
+      "name": "KAT legacy ECDSA only",
+      "ecdsa": { "label": "kat-legacy-ecdsa-only/ecdsa", "counter": 0 },
+      "eddsa": null
+    },
+    {
+      "id": "kat-dr-loose",
+      "name": "kat-dr-loose",
+      "ecdsa": { "label": "kat-dr-loose/ecdsa", "counter": 0 },
+      "eddsa": { "label": "kat-dr-loose/eddsa", "counter": 0 }
+    },
+    {
+      "id": "kat-dr-multikey",
+      "name": "kat-dr-multikey",
+      "ecdsa": { "label": "kat-dr-multikey/ecdsa", "counter": 0 },
+      "eddsa": { "label": "kat-dr-multikey/eddsa", "counter": 0 }
+    },
+    {
+      "id": "kat-vs-bundle",
+      "name": "kat-vs-bundle",
+      "ecdsa": { "label": "kat-vs-bundle/ecdsa", "counter": 0 },
+      "eddsa": { "label": "kat-vs-bundle/eddsa", "counter": 0 }
+    },
+    {
+      "id": "kat-mixed",
+      "name": "KAT mixed",
+      "ecdsa": { "label": "kat-mixed/ecdsa", "counter": 0 },
+      "eddsa": { "label": "kat-mixed/eddsa", "counter": 0 }
+    },
+    {
+      "id": "kat-leading-zero",
+      "name": "kat-leading-zero",
+      "ecdsa": { "label": "kat-leading-zero/ecdsa", "counter": 75387, "properties": ["short-x", "short-private-key"] },
+      "eddsa": { "label": "kat-leading-zero/eddsa", "counter": 39, "properties": ["short-private-key"] }
+    }
+  ],
+  "hd": [
+    {
+      "id": "kat-hd",
+      "vault": "kat-dr-loose",
+      "csv": "fixtures/hd/addresses.csv",
+      "chainCodes": {
+        "secp256k1": "kat-hd/chain-code/secp256k1",
+        "ed25519": "kat-hd/chain-code/ed25519"
+      },
+      "rows": [
+        { "curve": "secp256k1", "path": "m" },
+        { "curve": "secp256k1", "path": "m/0" },
+        { "curve": "secp256k1", "path": "m/44/60/0/0/7" },
+        { "curve": "secp256k1", "path": "m/2147483647" },
+        { "curve": "secp256k1", "path": "m/113", "properties": ["short-private-key"] },
+        { "curve": "secp256k1", "path": "m/362/5", "properties": ["parent-short-x"] },
+        { "curve": "ed25519", "path": "m" },
+        { "curve": "ed25519", "path": "m/0" },
+        { "curve": "ed25519", "path": "m/1/2/3" },
+        { "curve": "ed25519", "path": "m/12", "properties": ["short-private-key"] }
+      ]
+    }
+  ]
+}
