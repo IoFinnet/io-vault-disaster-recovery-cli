@@ -205,12 +205,22 @@ reports the problems the Virtual Signer recorded when it made the backup.
 
 The current reshare is chosen from the `.dr` files themselves: their `previousRequestId` links
 order the reshares, and the newest one with enough shares is used. The manifest's
-`currentRequestId` does not override that choice, since the manifest is not signed and describes
-the bundle rather than the shares; when it names another reshare the tool warns
-(`reshare.manifest-disagrees`). Only when the links cannot order the reshares (rounds
-whose files are not linked to each other) does the tool use the reshare the manifest names, if
-it has enough shares. In every case the recovered key is checked against the public key in
-every share used.
+`currentRequestId` never makes that choice, since the manifest is not signed and describes the
+bundle rather than the shares; when it names another reshare the tool warns
+(`reshare.manifest-disagrees`).
+
+When the links cannot order the reshares (rounds whose files are not linked to each other), the
+tool looks for reshares with enough shares among them. If there is exactly one, it is used. If
+there are several, the tool stops with an `ambiguous root request id` error that lists them and,
+when the manifest names one of them, says which one it suggests:
+
+```
+vault <vault id>: ambiguous root request id: the .dr files' previousRequestId links do not order these reshares and each has enough shares (candidates: <request id A>, <request id B>); the bundle manifest suggests <request id B>, but it is not signed, so it is not used to choose; specify -request-id to disambiguate
+```
+
+Run the tool again with `-request-id` set to the reshare to recover. The browser UI has no
+request ID field, so it shows the same error and points to the command-line tool. In every case
+the recovered key is checked against the public key in every share used.
 
 | Version | Changes | What the tool reads |
 | --- | --- | --- |
@@ -223,8 +233,8 @@ A manifest the tool cannot use is not silently skipped. The tool reports it as
 required field that is missing or invalid) and then reads the `.dr` files without it, as
 before. Without the manifest the file hashes are not checked and the current reshare is
 found only by following the `.dr` files' `previousRequestId` links. If those links cannot
-order the reshares, the tool asks for `-request-id`. A newer format version means a newer
-recovery tool is needed.
+order the reshares and more than one has enough shares, the tool asks for `-request-id`. A newer
+format version means a newer recovery tool is needed.
 
 #### Warnings
 
@@ -244,7 +254,7 @@ that scripts can match:
 | `bundle.file-problem` | The Virtual Signer flagged the file when it made the backup (for example `envelope-parse-failed` or `main-storage-copy-differs`). The label and its meaning are shown. A file flagged `file-too-large` was left out of the bundle by the signer, so it is reported here and not as missing. |
 | `bundle.entry-ignored` | A zip entry was not read (an unsafe path, not a `.dr` file, a name collision, or the size limit). |
 | `input.duplicate-share`, `reshare.fallback-older`, `reshare.ambiguous-root` | Share selection: a signer supplied more than once, an older reshare used because the newest one is short on shares (or a file set aside because another file holds a newer reshare of the vault), or reshares the tool cannot order. |
-| `reshare.manifest-disagrees` | A bundle manifest names another reshare as current than the one the `.dr` files' `previousRequestId` links give. The links decide. |
+| `reshare.manifest-disagrees` | A bundle manifest names another reshare as current than the one chosen from the `.dr` files. The files decide. |
 | `input.envelope-mismatch` | A `.dr` file's envelope names a different vault than its encrypted payload. The file is used for the payload's vault, which is authenticated. |
 | `cleanup.failed` | Temporary files could not be removed. |
 

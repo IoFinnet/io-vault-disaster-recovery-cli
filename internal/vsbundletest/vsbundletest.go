@@ -283,10 +283,12 @@ func WriteZip(t testing.TB, zipPath string, manifestJSON []byte, vaults []Vault)
 }
 
 // Scenario is one vault held by two signers with threshold 2, backed up as one bundle per
-// signer. Each bundle carries the signer's share of two rounds: an older keygen (OldRequestID)
-// and the current reshare (CurrentRequestID). Their envelopes do not link the rounds through
-// previousRequestId (as with files written before envelope versioning), so without a manifest
-// the tool cannot tell which round is current; the manifest's currentRequestId names it.
+// signer. Each bundle carries the signer's share of two rounds, an older keygen (OldRequestID)
+// and the current reshare (CurrentRequestID), and every manifest names the current one. In a
+// scenario from NewScenario the current round's envelopes link back to the old one through
+// previousRequestId, so the files alone order the rounds. NewUnlinkedScenario leaves that link
+// out, as in files written before envelope versioning, and then nothing the tool may trust
+// orders the rounds.
 type Scenario struct {
 	Key       *mlkem.DecapsulationKey768
 	KeyPEM    []byte
@@ -294,6 +296,9 @@ type Scenario struct {
 	Old       ECDSARound
 	Current   ECDSARound
 	Manifests []Manifest // one per signer; tests may change them before WriteZips
+	// CurrentPrevious is the previousRequestId of the current round's envelopes: OldRequestID,
+	// or "" in an unlinked scenario. Tests that rewrite a current-round file pass it on.
+	CurrentPrevious string
 }
 
 const (
@@ -302,16 +307,29 @@ const (
 	CurrentRequestID = "0190a1b2-0000-7000-8000-00000000b002"
 )
 
-// NewScenario builds the two signers' manifests at formatVersion version.
+// NewScenario builds the two signers' manifests at formatVersion version, with the current
+// round linked to the old one.
 func NewScenario(t testing.TB, version int) *Scenario {
+	t.Helper()
+	return newScenario(t, version, OldRequestID)
+}
+
+// NewUnlinkedScenario is NewScenario with no previousRequestId link between the rounds.
+func NewUnlinkedScenario(t testing.TB, version int) *Scenario {
+	t.Helper()
+	return newScenario(t, version, "")
+}
+
+func newScenario(t testing.TB, version int, currentPrevious string) *Scenario {
 	t.Helper()
 	const threshold, signers = 2, 2
 
 	key, keyPEM := NewKey(t)
 	s := &Scenario{
 		Key: key, KeyPEM: keyPEM, VaultID: ScenarioVaultID,
-		Old:     NewECDSARound(t, threshold, signers),
-		Current: NewECDSARound(t, threshold, signers),
+		Old:             NewECDSARound(t, threshold, signers),
+		Current:         NewECDSARound(t, threshold, signers),
+		CurrentPrevious: currentPrevious,
 	}
 	for i := 0; i < signers; i++ {
 		signerID := fmt.Sprintf("0190a1b2-0000-7000-8000-00000000c00%d", i+1)
@@ -324,7 +342,7 @@ func NewScenario(t testing.TB, version int) *Scenario {
 				CurrentRequestID: CurrentRequestID,
 				Files: []File{
 					s.Old.ShareFile(t, key.EncapsulationKey(), i, s.VaultID, signerID, OldRequestID, ""),
-					s.Current.ShareFile(t, key.EncapsulationKey(), i, s.VaultID, signerID, CurrentRequestID, ""),
+					s.Current.ShareFile(t, key.EncapsulationKey(), i, s.VaultID, signerID, CurrentRequestID, currentPrevious),
 				},
 			}},
 		})

@@ -32,8 +32,8 @@ const (
 	WarningCleanupFailed        WarningCode = "cleanup.failed"
 	WarningReshareAmbiguousRoot WarningCode = "reshare.ambiguous-root"
 	WarningReshareFallback      WarningCode = "reshare.fallback-older"
-	// The bundle manifest's currentRequestId names another reshare than the one the .dr files'
-	// previousRequestId links give; the links decide.
+	// The bundle manifest's currentRequestId names another reshare than the one chosen from the
+	// .dr files; the files decide.
 	WarningReshareManifestDisagrees WarningCode = "reshare.manifest-disagrees"
 )
 
