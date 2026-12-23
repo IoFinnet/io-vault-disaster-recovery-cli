@@ -47,6 +47,29 @@ make build-freebsd        # builds both FreeBSD variants
 
 The resulting executable(s) will be in the `bin/` folder. Windows may display a security warning when running the executable.
 
+### Tests and fuzzing
+
+Run the tests with `make test`. Every input parser also has a Go fuzz target (`func FuzzXxx`);
+`go test` runs their seed inputs as ordinary tests. To fuzz one target locally:
+
+```bash
+go test -run='^$' -fuzz='^FuzzDecryptAndParseEnvelope$' -fuzztime=60s ./internal/dr
+```
+
+| Package | Targets |
+| --- | --- |
+| `./internal/dr` | `FuzzDecryptAndParseEnvelope`, `FuzzDecryptAndParsePayload`, `FuzzMobileSharePayload`, `FuzzMLKEMPrivateKeyPEM` |
+| `./internal/recoverypipeline` | `FuzzSavedData`, `FuzzLegacyVault`, `FuzzBundleManifest`, `FuzzExpandBundle`, `FuzzReshareSelection`, `FuzzShareValidation` |
+| `./internal/ziputils` | `FuzzZipDiscovery` |
+| `./internal/hd` | `FuzzParseCSV` |
+
+An input that makes a target fail is saved under `testdata/fuzz/<target>/` in that package.
+Fix the bug and commit the file, so it stays a regression test. CI fuzzes every target for a
+short time on each pull request and for longer every night. A nightly failure uploads the
+failing input as a build artifact and opens an issue labelled `fuzzing` (or comments on the one
+already open). GitHub pauses scheduled workflows after 60 days without repository activity; if
+that happens, re-enable the Fuzz workflow from the Actions tab.
+
 ## Download a Binary
 
 If you prefer the convenience of downloading a pre-built binary for your platform, head to the [Releases area](https://github.com/IoFinnet/io-vault-disaster-recovery-cli/releases). We have pre-built binaries for:

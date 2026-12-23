@@ -1,0 +1,123 @@
+name: Fuzz
+on:
+  # Every pull request, whatever its base: stacked and release-branch PRs are fuzzed too.
+  pull_request:
+  schedule:
+    # Nightly, longer run of every target.
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    # Pull requests fuzz each target briefly; the nightly run fuzzes each for 4 minutes.
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { package: ./internal/dr, target: FuzzDecryptAndParseEnvelope }
+          - { package: ./internal/dr, target: FuzzDecryptAndParsePayload }
+          - { package: ./internal/dr, target: FuzzMobileSharePayload }
+          - { package: ./internal/dr, target: FuzzMLKEMPrivateKeyPEM }
+          - { package: ./internal/recoverypipeline, target: FuzzSavedData }
+          - { package: ./internal/recoverypipeline, target: FuzzLegacyVault }
+          - { package: ./internal/recoverypipeline, target: FuzzBundleManifest }
+          - { package: ./internal/recoverypipeline, target: FuzzExpandBundle }
+          - { package: ./internal/recoverypipeline, target: FuzzReshareSelection }
+          - { package: ./internal/recoverypipeline, target: FuzzShareValidation }
+          - { package: ./internal/ziputils, target: FuzzZipDiscovery }
+          - { package: ./internal/hd, target: FuzzParseCSV }
+
+    env:
+      FUZZ_TIME: ${{ github.event_name == 'pull_request' && '25s' || '4m' }}
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+
+      - name: Fuzz ${{ matrix.target }}
+        env:
+          FUZZ_PACKAGE: ${{ matrix.package }}
+          FUZZ_TARGET: ${{ matrix.target }}
+        run: go test -run='^$' -fuzz="^${FUZZ_TARGET}\$" -fuzztime="${FUZZ_TIME}" "${FUZZ_PACKAGE}"
+
+      # A failing input is written under testdata/fuzz/<target>/. Keep it, so it can be added to
+      # the repository as a regression seed once the crash is fixed.
+      - name: Upload the failing input
+        if: failure()
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: fuzz-crasher-${{ matrix.target }}
+          path: ${{ matrix.package }}/testdata/fuzz/${{ matrix.target }}
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # GitHub only emails whoever last edited the schedule when a scheduled run fails, so a nightly
+  # crash would go unnoticed. Open an issue instead (or comment on the one already open), where
+  # everyone watching the repository sees it.
+  report-nightly-failure:
+    name: Report the nightly failure
+    needs: fuzz
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+        with:
+          egress-policy: audit
+
+      - name: Open or update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: Nightly fuzzing failed
+          LABEL: fuzzing
+        run: |
+          set -euo pipefail
+
+          # Matrix jobs are named after their fuzz target.
+          failed=$(gh run view "$RUN_ID" --json jobs \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | "- `\(.name)` (\(.conclusion))"')
+
+          body_file=$(mktemp)
+          {
+            echo "The nightly fuzz run failed: ${RUN_URL}"
+            echo
+            echo "Failing targets:"
+            echo "${failed:-- (could not list the failed jobs, see the run)}"
+            echo
+            echo "The input that made a target fail is attached to the run as the \`fuzz-crasher-<target>\` artifact (kept for 30 days)."
+            echo "Fix the bug, then commit that input under \`testdata/fuzz/<target>/\` so it stays a regression test."
+          } > "$body_file"
+
+          gh label create "$LABEL" --color B60205 --description "Failures found by the nightly fuzz run" >/dev/null 2>&1 || true
+
+          existing=$(gh issue list --state open --label "$LABEL" --search "in:title \"${TITLE}\"" \
+            --json number,title --jq "map(select(.title == \"${TITLE}\")) | .[0].number // empty")
+
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file "$body_file"
+          else
+            gh issue create --title "$TITLE" --label "$LABEL" --body-file "$body_file"
+          fi
