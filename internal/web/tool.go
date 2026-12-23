@@ -55,7 +55,9 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 		case errors.Is(err, recoverypipeline.ErrPrivateKeyRequired):
 			welp = fmt.Errorf("%s; supply the ML-KEM-768 private key PEM to decrypt it", err)
 		case errors.Is(err, recoverypipeline.ErrAmbiguousRootRequestID):
-			welp = fmt.Errorf("%s; specify a request ID to disambiguate", err)
+			// The page has no request ID field, so the choice is made with the command-line tool.
+			welp = fmt.Errorf("%s; the browser page cannot choose between them, so run the command-line tool "+
+				"with -request-id set to the reshare to recover", err)
 		case errors.Is(err, recoverypipeline.ErrRequestIDMismatch):
 			welp = fmt.Errorf("%s; specify a request ID and threshold to disambiguate", err)
 		default:

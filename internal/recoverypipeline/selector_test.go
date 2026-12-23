@@ -6,6 +6,7 @@ package recoverypipeline
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	ecdsa_keygen "github.com/iofinnet/tss-lib/v3/tss/ecdsa/keygen"
@@ -260,32 +261,116 @@ func TestDRReshareChain_Pick(t *testing.T) {
 		}
 	})
 
-	// Rounds the .dr links do not connect cannot be ordered from the files, so the manifest is
-	// the only information left; a viable round it names is used.
-	t.Run("unlinked rounds: manifest hint picks", func(t *testing.T) {
+	// Rounds the .dr links do not connect cannot be ordered from the files. The manifest is not
+	// signed, so whichever round it names, two rounds with enough shares fail the selection: the
+	// error names both and mentions the manifest's round only as a hint.
+	t.Run("unlinked rounds both viable: ambiguous whatever the manifest names", func(t *testing.T) {
 		c := drReshareChain{
 			"round-a": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2)},
 			"round-b": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2)},
 		}
 		for _, hint := range []string{"round-a", "round-b"} {
 			got, warns, err := c.pick("", hint, jsonContribution{})
-			if err != nil {
-				t.Fatalf("hint %s: unexpected error: %v", hint, err)
+			if !errors.Is(err, ErrAmbiguousRootRequestID) {
+				t.Fatalf("hint %s: want ErrAmbiguousRootRequestID, got %q, %v", hint, got, err)
 			}
-			if got != hint || len(warns) != 0 {
-				t.Fatalf("hint %s: got %q with warnings %v", hint, got, warns)
+			if !strings.Contains(err.Error(), "(candidates: round-a, round-b)") {
+				t.Fatalf("hint %s: error should name both rounds: %v", hint, err)
+			}
+			if !strings.Contains(err.Error(), "the bundle manifest suggests "+hint) {
+				t.Fatalf("hint %s: error should name the manifest's round as a hint: %v", hint, err)
+			}
+			if !hasCode(warns, WarningReshareAmbiguousRoot) {
+				t.Fatalf("hint %s: want %s warning, got %v", hint, WarningReshareAmbiguousRoot, warns)
+			}
+		}
+
+		_, _, err := c.pick("", "", jsonContribution{})
+		if !errors.Is(err, ErrAmbiguousRootRequestID) || strings.Contains(err.Error(), "manifest") {
+			t.Fatalf("without a manifest: want an ambiguity error with no manifest hint, got %v", err)
+		}
+		_, _, err = c.pick("", "round-unknown", jsonContribution{})
+		if !errors.Is(err, ErrAmbiguousRootRequestID) || strings.Contains(err.Error(), "round-unknown") {
+			t.Fatalf("manifest naming neither round: want no hint, got %v", err)
+		}
+	})
+
+	t.Run("unlinked rounds both viable: -request-id picks either", func(t *testing.T) {
+		c := drReshareChain{
+			"round-a": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2)},
+			"round-b": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2)},
+		}
+		for _, override := range []string{"round-a", "round-b"} {
+			for _, hint := range []string{"", "round-a", "round-b"} {
+				got, _, err := c.pick(override, hint, jsonContribution{})
+				if err != nil || got != override {
+					t.Fatalf("override %s, hint %q: got %q, %v", override, hint, got, err)
+				}
 			}
 		}
 	})
 
-	t.Run("unlinked rounds: hint not viable is ambiguous", func(t *testing.T) {
+	t.Run("unlinked rounds, one viable: it is used, warned when the manifest names another", func(t *testing.T) {
 		c := drReshareChain{
 			"round-a": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 1)},
 			"round-b": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2)},
 		}
-		_, _, err := c.pick("", "round-a", jsonContribution{})
-		if !errors.Is(err, ErrAmbiguousRootRequestID) {
-			t.Fatalf("want ErrAmbiguousRootRequestID, got %v", err)
+		for _, tc := range []struct {
+			hint     string
+			disagree bool
+		}{{"round-b", false}, {"", false}, {"round-a", true}} {
+			got, warns, err := c.pick("", tc.hint, jsonContribution{})
+			if err != nil || got != "round-b" {
+				t.Fatalf("hint %q: got %q, %v; want round-b", tc.hint, got, err)
+			}
+			if hasCode(warns, WarningReshareManifestDisagrees) != tc.disagree || len(warns) > 1 {
+				t.Fatalf("hint %q: unexpected warnings %v", tc.hint, warns)
+			}
+		}
+	})
+
+	t.Run("unlinked branches: each offers its newest viable reshare", func(t *testing.T) {
+		// Branch a's newest reshare is short, its older one is viable; branch b is viable.
+		c := drReshareChain{
+			"a-old": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2)},
+			"a-new": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 1), previousRequestId: "a-old"},
+			"b":     {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2)},
+		}
+		_, _, err := c.pick("", "b", jsonContribution{})
+		if !errors.Is(err, ErrAmbiguousRootRequestID) || !strings.Contains(err.Error(), "(candidates: a-old, b)") {
+			t.Fatalf("want ambiguity between a-old and b, got %v", err)
+		}
+
+		// With branch b short too, a-old is the only reshare with enough shares.
+		c["b"].ecdsa = make([]*ecdsa_keygen.LocalPartySaveData, 1)
+		got, warns, err := c.pick("", "b", jsonContribution{})
+		if err != nil || got != "a-old" {
+			t.Fatalf("got %q, %v; want a-old", got, err)
+		}
+		if !hasCode(warns, WarningReshareManifestDisagrees) {
+			t.Fatalf("want %s warning, got %v", WarningReshareManifestDisagrees, warns)
+		}
+	})
+
+	t.Run("unlinked rounds, none viable: not enough shares", func(t *testing.T) {
+		c := drReshareChain{
+			"round-a": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 1)},
+			"round-b": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 1)},
+		}
+		_, _, err := c.pick("", "round-b", jsonContribution{})
+		if err == nil || errors.Is(err, ErrAmbiguousRootRequestID) || !strings.Contains(err.Error(), "not enough shares") {
+			t.Fatalf("want a not-enough-shares error, got %v", err)
+		}
+	})
+
+	t.Run("cycle: two viable reshares are ambiguous", func(t *testing.T) {
+		c := drReshareChain{
+			"req-1": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2), previousRequestId: "req-2"},
+			"req-2": {threshold: 2, ecdsa: make([]*ecdsa_keygen.LocalPartySaveData, 2), previousRequestId: "req-1"},
+		}
+		_, _, err := c.pick("", "req-2", jsonContribution{})
+		if !errors.Is(err, ErrAmbiguousRootRequestID) || !strings.Contains(err.Error(), "(candidates: req-1, req-2)") {
+			t.Fatalf("want ambiguity between req-1 and req-2, got %v", err)
 		}
 	})
 
