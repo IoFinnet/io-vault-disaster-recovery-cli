@@ -63,8 +63,10 @@ go test -run='^$' -fuzz='^FuzzDecryptAndParseEnvelope$' -fuzztime=60s ./internal
 
 An input that makes a target fail is saved under `testdata/fuzz/<target>/` in that package.
 Fix the bug and commit the file, so it stays a regression test. CI fuzzes every target for a
-short time on each pull request and for longer every night; a nightly failure uploads the
-failing input as a build artifact.
+short time on each pull request and for longer every night. A nightly failure uploads the
+failing input as a build artifact and opens an issue labelled `fuzzing` (or comments on the one
+already open). GitHub pauses scheduled workflows after 60 days without repository activity; if
+that happens, re-enable the Fuzz workflow from the Actions tab.
 
 ## Download a Binary
 
