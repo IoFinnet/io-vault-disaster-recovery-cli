@@ -577,7 +577,9 @@ type testCase struct {
 	Keys        []string `json:"keys,omitempty"`
 	VaultID     string   `json:"vaultId"`
 	Threshold   int      `json:"threshold,omitempty"`
-	HDCSV       string   `json:"hdCsv,omitempty"`
+	// RequestID is passed as -request-id (CLI) and requestIdOverride (browser API).
+	RequestID string `json:"requestId,omitempty"`
+	HDCSV     string `json:"hdCsv,omitempty"`
 	// Keystore asks the binary check to also export an Ethereum V3 keystore and compare its
 	// address.
 	Keystore bool   `json:"keystore,omitempty"`
@@ -746,7 +748,10 @@ func main() {
 		Inputs: files(dmRels), Keys: []string{k1.Rel, k2.Rel, k3.Rel}, VaultID: dm.ID, Expect: expect{Vault: dm.ID}, API: false,
 	})
 
-	// Virtual Signer bundles, manifest format 4: two unlinked rounds, the manifest names the current.
+	// Virtual Signer bundles, manifest format 4: two unlinked rounds that both have quorum. The
+	// case names the round it expects with -request-id rather than relying on the manifest's
+	// currentRequestId: the manifest is not signed, so the tool may refuse to let it choose
+	// between unlinked rounds.
 	vb := vault("kat-vs-bundle")
 	vbOld, vbCur := newRound(vb, "kat-vs-bundle-keygen", 2, 2), newRound(vb, "kat-vs-bundle-reshare-1", 2, 2)
 	var vbRels []string
@@ -756,8 +761,8 @@ func main() {
 		vbRels = append(vbRels, bundleZip(fmt.Sprintf("fixtures/vs-bundle/signer-%d-backup.zip", i+1), 4, signerID, vb.ID, vbCur.RequestID, fs))
 	}
 	cases = append(cases, testCase{
-		Name: "vs-bundle", Description: "Virtual Signer backup bundles (manifest format 4) holding two unlinked rounds; the manifest's currentRequestId picks the current one",
-		Inputs: files(vbRels), Keys: []string{k1.Rel}, VaultID: vb.ID, Expect: expect{Vault: vb.ID}, API: true,
+		Name: "vs-bundle", Description: "Virtual Signer backup bundles (manifest format 4) holding two unlinked rounds; -request-id picks the current one",
+		Inputs: files(vbRels), Keys: []string{k1.Rel}, VaultID: vb.ID, RequestID: vbCur.RequestID, Expect: expect{Vault: vb.ID}, API: true,
 	})
 
 	// A bundle whose manifest declares a format version the tool does not read. The tool ignores

@@ -169,6 +169,8 @@ def run_case(binary: Path, case: dict, expected: dict, use_pty: bool) -> list:
             cmd += ["-keys", str(KAT_DIR / k)]
         if case.get("threshold"):
             cmd += ["-threshold", str(case["threshold"])]
+        if case.get("requestId"):
+            cmd += ["-request-id", case["requestId"]]
         csv_path = None
         if case.get("hdCsv"):
             csv_path = tmp / Path(case["hdCsv"]).name

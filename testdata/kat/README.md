@@ -75,7 +75,7 @@ removed in v7 and is not covered.
 | `legacy-ecdsa-only` | same files | vault made before EdDSA (old `shares` field): no EdDSA output |
 | `dr-loose-fallback-hd` | loose `.dr` files | reshare chain keygen → reshare-1 → reshare-2 (3 of 4, one signer only): falls back to reshare-1 with `reshare.fallback-older`; HD CSV (secp256k1 and Ed25519 paths, see below); V3 keystore export |
 | `dr-multikey` | loose `.dr` files | each signer encrypted to a different ML-KEM-768 key, all passed with `-keys` (CLI only: the browser UI takes one key) |
-| `vs-bundle` | 2 bundles, manifest format 4 | two rounds not linked by `previousRequestId`; the manifest's `currentRequestId` picks the current one |
+| `vs-bundle` | 2 bundles, manifest format 4 | two rounds not linked by `previousRequestId`, both with quorum; `-request-id` (API: `requestIdOverride`) names the current one |
 | `vs-bundle-manifest-unsupported` | 2 bundles, manifest format 99 | the tool ignores a manifest version it does not read, warns `manifest.ignored` and recovers from the `.dr` envelopes (the bundles hold one round, since nothing else names the current one) |
 | `mixed` | 1 mobile v5 export, `.dr` files, 1 bundle | one signer from each, 3 of 3 needed |
 | `leading-zero` | loose `.dr` files | BONY-1942: public key X, ECDSA private key and EdDSA private key each start with a zero byte |
@@ -113,6 +113,14 @@ private key`, the two WIF lines, `Recovered EdDSA private key`).
 Mobile exports carry no format version: v4 and v5 differ by the shape of the decrypted payload, so
 there is no unsupported version case for them. An unsupported bundle manifest version is not an
 error (see `vs-bundle-manifest-unsupported` above).
+
+## Pending
+
+- `neg-vs-bundle-ambiguous`: the `vs-bundle` inputs without `-request-id` must fail with the
+  ambiguous root request error and print no key. The manifest is not signed, so it should not
+  choose between two unlinked rounds that both have quorum. Add this case once #97 is merged: on
+  the current master the manifest's `currentRequestId` still picks a round, which is why
+  `vs-bundle` names its round explicitly.
 
 ## Running
 

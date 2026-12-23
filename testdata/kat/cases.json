@@ -177,7 +177,7 @@
     },
     {
       "name": "vs-bundle",
-      "description": "Virtual Signer backup bundles (manifest format 4) holding two unlinked rounds; the manifest's currentRequestId picks the current one",
+      "description": "Virtual Signer backup bundles (manifest format 4) holding two unlinked rounds; -request-id picks the current one",
       "inputs": [
         {
           "path": "fixtures/vs-bundle/signer-1-backup.zip"
@@ -190,6 +190,7 @@
         "fixtures/keys/signer-key-1.pem"
       ],
       "vaultId": "kat-vs-bundle",
+      "requestId": "kat-vs-bundle-reshare-1",
       "expect": {
         "vault": "kat-vs-bundle"
       },

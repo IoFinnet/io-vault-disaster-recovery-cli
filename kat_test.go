@@ -49,6 +49,7 @@ type katCase struct {
 	Keys      []string   `json:"keys"`
 	VaultID   string     `json:"vaultId"`
 	Threshold int        `json:"threshold"`
+	RequestID string     `json:"requestId"`
 	HDCSV     string     `json:"hdCsv"`
 	Keystore  bool       `json:"keystore"`
 	API       bool       `json:"api"`
@@ -239,10 +240,10 @@ func katRunCLI(t *testing.T, c katCase) (katOutput, string, error) {
 			return
 		}
 		defer inputs.Close()
-		if _, _, _, _, _, err = runTool(inputs, "", -1, false, "", c.Threshold, "", "", keys); err != nil {
+		if _, _, _, _, _, err = runTool(inputs, "", -1, false, c.RequestID, c.Threshold, "", "", keys); err != nil {
 			return
 		}
-		address, ecSK, edSK, _, _, err = runTool(inputs, c.VaultID, -1, false, "", c.Threshold, "", "", keys)
+		address, ecSK, edSK, _, _, err = runTool(inputs, c.VaultID, -1, false, c.RequestID, c.Threshold, "", "", keys)
 	})
 	if discoveryErr != nil {
 		return out, printed, discoveryErr
@@ -326,6 +327,9 @@ func katRunAPI(t *testing.T, c katCase) (katOutput, web.RecoveryResult, int, str
 	require.NoError(t, mw.WriteField("vaultId", c.VaultID))
 	if c.Threshold > 0 {
 		require.NoError(t, mw.WriteField("quorumOverride", strconv.Itoa(c.Threshold)))
+	}
+	if c.RequestID != "" {
+		require.NoError(t, mw.WriteField("requestIdOverride", c.RequestID))
 	}
 	require.NoError(t, mw.Close())
 
@@ -490,6 +494,9 @@ func TestKAT_CLIProcess(t *testing.T) {
 			}
 			if c.Threshold > 0 {
 				args = append(args, "-threshold", strconv.Itoa(c.Threshold))
+			}
+			if c.RequestID != "" {
+				args = append(args, "-request-id", c.RequestID)
 			}
 			var csvPath string
 			if c.HDCSV != "" {
