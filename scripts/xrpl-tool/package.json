@@ -13,17 +13,17 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@noble/curves": "1.7.0",
-    "@noble/ed25519": "2.1.0",
+    "@noble/curves": "2.5.0",
+    "@noble/ed25519": "3.3.0",
     "readline-sync": "1.4.10",
-    "xrpl": "4.0.0"
+    "xrpl": "5.4.0"
   },
   "author": "io finnet group, inc.",
   "description": "Loads in a scalar format EDDSA keypair for onchain recovery of XRPL assets.",
   "devDependencies": {
-    "@types/node": "22.10.2",
-    "tsx": "4.19.3",
-    "typescript": "5.7.3"
+    "@types/node": "26.6.12",
+    "tsx": "4.23.16",
+    "typescript": "7.0.2"
   },
   "overrides": {
     "esbuild": "0.28.1",
