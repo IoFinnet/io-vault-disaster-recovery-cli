@@ -10,18 +10,16 @@ import (
 	"math/big"
 	"path/filepath"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/eth"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 	"github.com/decred/dcrd/dcrec/edwards/v2"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
-	"github.com/ethereum/go-ethereum/accounts/keystore"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
 	"github.com/iofinnet/tss-lib/v3/crypto"
 	"github.com/iofinnet/tss-lib/v3/crypto/vss"
 	"github.com/iofinnet/tss-lib/v3/tss"
-	"golang.org/x/crypto/sha3"
 )
 
 func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride int, nonceOverrideSet bool, requestIDOverride string, quorumOverride int, exportKSFile, passwordForKS string, privateKeysPEM [][]byte) (
@@ -193,12 +191,7 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 			welp = fmt.Errorf("⚠ could not create random uuid: %v", err2)
 			return
 		}
-		key := &keystore.Key{
-			Id:         ksUuid,
-			Address:    common.HexToAddress(address),
-			PrivateKey: privKey.ToECDSA(),
-		}
-		keyfile, err2 := keystore.EncryptKey(key, passwordForKS, keystore.StandardScryptN, keystore.StandardScryptP)
+		keyfile, err2 := eth.EncryptKey(privKey, ksUuid, passwordForKS, eth.StandardScryptN, eth.StandardScryptP)
 		if err2 != nil {
 			welp = fmt.Errorf("⚠ could not create the wallet v3 file json: %v", err2)
 			return
@@ -229,17 +222,8 @@ func getTSSPubKeyForEthereum(x, y *big.Int) (*secp256k1.PublicKey, string, error
 	if err != nil {
 		return nil, "", err
 	}
-	var pubKeyBz [65]byte
-	copy(pubKeyBz[:], pubKey.SerializeUncompressed())
-
-	hash := sha3.NewLegacyKeccak256()
-	hash.Write(pubKeyBz[1:])
-	sum := hash.Sum(nil)
-	addr := fmt.Sprintf("0x%s", common.Bytes2Hex(sum[len(sum)-20:]))
-
-	// render the address in "checksum" format (mix of uppercase and lowercase chars)
-	addr = common.HexToAddress(addr).Hex()
-	return pubKey, addr, nil
+	// EIP-55 "checksum" format (mix of uppercase and lowercase chars)
+	return pubKey, eth.PubKeyToAddress(pubKey).Hex(), nil
 }
 
 // warningLines renders the warnings a recovery operator must not miss, as chosen by

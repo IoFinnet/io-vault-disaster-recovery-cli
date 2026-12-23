@@ -1,3 +1,14 @@
 # Default owner for this repository.
 # GitHub automatically requests this team's review on every pull request.
 * @IoFinnet/crypto-core
+
+# Go modules compiled into the recovery tool, the record of why each one is there, and the
+# workspace and vendor files that would override them (CI fails if those exist).
+# Covered by the default above; listed so the rule stays if the default changes.
+/go.mod @IoFinnet/crypto-core
+/go.sum @IoFinnet/crypto-core
+/go.work @IoFinnet/crypto-core
+/go.work.sum @IoFinnet/crypto-core
+/vendor/ @IoFinnet/crypto-core
+/docs/dependencies-go.md @IoFinnet/crypto-core
+/scripts/check-go-modules.sh @IoFinnet/crypto-core
