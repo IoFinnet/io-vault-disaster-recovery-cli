@@ -18,7 +18,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 )
 
