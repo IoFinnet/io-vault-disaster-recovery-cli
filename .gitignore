@@ -1,6 +1,8 @@
 .DS_Store
 .idea
 bin/*
+.tools/
+dist/
 **/node_modules
 .vscode
 vendor/
