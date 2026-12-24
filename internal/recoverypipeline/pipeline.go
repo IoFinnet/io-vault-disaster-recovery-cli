@@ -205,7 +205,8 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 		// phrase -> key
 		aesKey32, err := bip39.EntropyFromMnemonic(artifact.Mnemonics)
 		if err != nil {
-			welp = fmt.Errorf("⚠ failed to generate key from mnemonic, are your words correct? %s", err)
+			welp = fmt.Errorf("⚠ failed to generate key from the mnemonic for backup file `%s`, are your words correct? %s",
+				source, mnemonicError(err, artifact.Mnemonics))
 			return
 		}
 		// This key is the mnemonic's entropy, so it must not survive in memory. Deferring inside
@@ -320,7 +321,8 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 					return
 				}
 				if err = json.Unmarshal(plainload, &legacyVault); err != nil {
-					welp = errors2.Wrapf(err, "invalid saveData format - is this an old backup file? (code: 3)")
+					welp = dr.DecodeError(fmt.Sprintf("invalid saveData format for vault %s in backup file `%s` - "+
+						"is this an old backup file? (code: 3)", vID, source), err)
 					return
 				}
 				if legacyVault.Quroum > 0 {
@@ -361,7 +363,8 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 					welp = fmt.Errorf("no legacy or new shares found for vault %s %s", vID, clearVaults[vID].Name)
 					return
 				}
-				if vaultSharesECDSA, welp = inflateSharesForCurve[ecdsa_keygen.LocalPartySaveData](sharesECDSA, justListingVaults); welp != nil {
+				if vaultSharesECDSA, welp = inflateSharesForCurve[ecdsa_keygen.LocalPartySaveData](sharesECDSA, justListingVaults,
+					legacyShareSource(source, vID, "ECDSA")); welp != nil {
 					return
 				}
 				decoded.add(vaultSharesECDSA, nil)
@@ -373,7 +376,8 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 				// / ECDSA
 				// EDDSA
 				if sharesEDDSA != nil {
-					if vaultSharesEDDSA, welp = inflateSharesForCurve[eddsa_keygen.LocalPartySaveData](sharesEDDSA, justListingVaults); welp != nil {
+					if vaultSharesEDDSA, welp = inflateSharesForCurve[eddsa_keygen.LocalPartySaveData](sharesEDDSA, justListingVaults,
+						legacyShareSource(source, vID, "EdDSA")); welp != nil {
 						return
 					}
 					decoded.add(nil, vaultSharesEDDSA)
@@ -392,7 +396,8 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 				// same reconstruction. See dr.ParseMobileSharePayload.
 				parsedMobile, err := dr.ParseMobileSharePayload(plainload)
 				if err != nil {
-					welp = errors2.Wrapf(err, "invalid saveData format - is this an old backup file? (code: 3)")
+					welp = errors2.Wrapf(err, "invalid saveData format for vault %s in backup file `%s` - "+
+						"is this an old backup file? (code: 3)", vID, source)
 					return
 				}
 				decoded.add(parsedMobile.ECDSA, parsedMobile.EdDSA)
@@ -846,16 +851,26 @@ func ensureClearVaultThreshold(clearVaults ClearVaultMap, vID string, threshold 
 	return nil
 }
 
+// legacyShareSource names where the shares of one curve of a legacy backup come from, for errors.
+func legacyShareSource(source, vaultID, algo string) string {
+	return fmt.Sprintf("%s shares of vault %s in backup file `%s`", algo, vaultID, source)
+}
+
 // inflateSharesForCurve inflates shares for a specific curve. The share strings come from the
-// decrypted vault JSON and cannot be cleared; the byte buffers decoded from them here are.
-func inflateSharesForCurve[T SaveData](shares []string, justListingVaults bool) (_ []*T, welp error) {
+// decrypted vault JSON and cannot be cleared; the byte buffers decoded from them here are. where
+// names the shares (see legacyShareSource); an error starts with it and the 1-based position of
+// the share that failed.
+func inflateSharesForCurve[T SaveData](shares []string, justListingVaults bool, where string) (_ []*T, welp error) {
 	shareDatas := make([]*T, len(shares))
+	failed := 0
 	defer func() {
 		if welp != nil {
 			wipeSaveData(shareDatas)
+			welp = fmt.Errorf("%s, share %d of %d: %w", where, failed+1, len(shares), welp)
 		}
 	}()
 	for j, strShare := range shares {
+		failed = j
 		var shareJSON []byte
 		// handle compressed "V2" format (ECDSA)
 		hadPrefix := strings.HasPrefix(strShare, v2MagicPrefix)
@@ -886,7 +901,7 @@ func inflateSharesForCurve[T SaveData](shares []string, justListingVaults bool) 
 			})
 			if err = json.Unmarshal(inflated, abridgedData); err != nil {
 				wipe(inflated)
-				return nil, errors2.Wrapf(err, "invalid data format - is this an old backup file? (code: 4)")
+				return nil, dr.DecodeError("invalid data format - is this an old backup file? (code: 4)", err)
 			}
 			if abridgedData.ShareID.String() != expShareID {
 				wipe(inflated)
@@ -916,8 +931,32 @@ func inflateSharesForCurve[T SaveData](shares []string, justListingVaults bool) 
 		// the deferred wipe above clears it with the others.
 		shareDatas[j] = shareData
 		if err != nil {
-			return nil, errors2.Wrapf(err, "invalid data format - is this an old backup file? (code: 4)")
+			return nil, dr.DecodeError("invalid data format - is this an old backup file? (code: 4)", err)
 		}
 	}
 	return shareDatas, nil
+}
+
+// mnemonicError keeps the words out of a mnemonic decoding error. go-bip39 names a word it does
+// not know, which may be a mistyped word of the real phrase; only its fixed errors are passed on,
+// and for unknown words their 1-based positions in mnemonic, never the words.
+func mnemonicError(err error, mnemonic string) error {
+	if errors.Is(err, bip39.ErrInvalidMnemonic) || errors.Is(err, bip39.ErrChecksumIncorrect) {
+		return err
+	}
+	var unknown []string
+	// go-bip39 splits the phrase the same way.
+	for i, word := range strings.Fields(mnemonic) {
+		if _, ok := bip39.GetWordIndex(word); !ok {
+			unknown = append(unknown, strconv.Itoa(i+1))
+		}
+	}
+	switch len(unknown) {
+	case 0:
+		return errors.New("a word is not in the BIP-39 English word list")
+	case 1:
+		return fmt.Errorf("word %s is not in the BIP-39 English word list", unknown[0])
+	default:
+		return fmt.Errorf("words %s are not in the BIP-39 English word list", strings.Join(unknown, ", "))
+	}
 }

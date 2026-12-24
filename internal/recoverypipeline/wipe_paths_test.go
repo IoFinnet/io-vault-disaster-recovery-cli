@@ -24,6 +24,8 @@ import (
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/vsbundletest"
 	"github.com/iofinnet/tss-lib/v3/tss"
+	ecdsa_keygen "github.com/iofinnet/tss-lib/v3/tss/ecdsa/keygen"
+	eddsa_keygen "github.com/iofinnet/tss-lib/v3/tss/schnorr/keygen"
 	"github.com/stretchr/testify/require"
 	"github.com/tyler-smith/go-bip39"
 )
@@ -271,4 +273,87 @@ func TestPrepare_WipesOtherVaultsEdDSAShare(t *testing.T) {
 	wiped := recordWipedInts(t)
 	_, _ = prepare(t, []ui.VaultsDataFile{{File: path}}, Options{VaultID: "vault-a", PrivateKeysPEM: [][]byte{keyPEM}})
 	require.True(t, containsValue(*wiped, secretValue))
+}
+
+// A V2 share whose ID does not match its prefix fails, and the shares decoded before it are wiped.
+func TestInflateSharesForCurve_WipesEarlierSharesOnIDMismatch(t *testing.T) {
+	wiped := recordWipedInts(t)
+	_, err := inflateSharesForCurve[ecdsa_keygen.LocalPartySaveData]([]string{
+		`{"Xi":777,"ShareID":1}`,
+		v2MagicPrefix + "3_" + deflateForTest(t, []byte(`{"shareID":2,"Xi":888}`)),
+	}, true, "test shares")
+	require.ErrorContains(t, err, "share ID mismatch")
+	require.True(t, containsValue(*wiped, big.NewInt(777)))
+}
+
+// A V2 share refused after it was inflated (nested too deeply, its share ID not matching the
+// prefix), or a plain share nested too deeply, has its decoded bytes cleared.
+func TestInflateSharesForCurve_ClearsRefusedShareBytes(t *testing.T) {
+	deep := []byte(strings.Repeat("[", 70) + strings.Repeat("]", 70))
+	mismatch := []byte(`{"shareID":2,"Xi":888}`)
+	badJSON := []byte(`{"shareID":"` + fixtureSecret + `z"}`)
+	for name, tc := range map[string]struct {
+		share   string
+		content []byte
+		errText string
+	}{
+		"V2 too deep":         {v2MagicPrefix + "1_" + deflateForTest(t, deep), deep, "nesting depth"},
+		"V2 share ID differs": {v2MagicPrefix + "3_" + deflateForTest(t, mismatch), mismatch, "share ID mismatch"},
+		"V2 not decodable":    {v2MagicPrefix + "1_" + deflateForTest(t, badJSON), badJSON, "(code: 4)"},
+		"plain too deep":      {string(deep), deep, "nesting depth"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := recordWipedBuffers(t)
+			_, err := inflateSharesForCurve[ecdsa_keygen.LocalPartySaveData]([]string{tc.share}, true, "test shares")
+			require.ErrorContains(t, err, tc.errText)
+			require.True(t, wipedOnce(t, *calls, tc.content), "the refused share's bytes were not cleared")
+		})
+	}
+}
+
+// A V2 share that does not inflate is refused with its compressed bytes cleared.
+func TestInflateSharesForCurve_ClearsBadDeflate(t *testing.T) {
+	compressed := []byte{0xff, 0xfe, 0xfd, 0xfc}
+	calls := recordWipedBuffers(t)
+	_, err := inflateSharesForCurve[ecdsa_keygen.LocalPartySaveData](
+		[]string{v2MagicPrefix + "1_" + base64.StdEncoding.EncodeToString(compressed)}, true, "test shares")
+	require.ErrorContains(t, err, "flate")
+	require.True(t, wipedOnce(t, *calls, compressed))
+}
+
+// Errors from a legacy backup name the file: a mnemonic with unknown words (by position, never
+// the word), and a decrypted vault that is not valid JSON (code 3).
+func TestPrepare_LegacyErrorsNameTheFile(t *testing.T) {
+	dir := t.TempDir()
+
+	typo := writeVaultFile(t, dir, "typo.json", "vault-a", encryptVault(t, otherMnemonic, []byte(`{}`), ""), true)
+	typo.Mnemonics = strings.Replace(otherMnemonic, "abandon art", "abandon secretwurd", 1)
+	_, err := prepare(t, []ui.VaultsDataFile{typo}, Options{})
+	require.ErrorContains(t, err, "typo.json")
+	require.ErrorContains(t, err, "word 24 is not in the BIP-39 English word list")
+	require.NotContains(t, err.Error(), "secretwurd")
+
+	for _, legacy := range []bool{true, false} {
+		name := "broken-mobile.json"
+		if legacy {
+			name = "broken-legacy.json"
+		}
+		broken := writeVaultFile(t, dir, name, "vault-a", encryptVault(t, otherMnemonic, []byte(`{"name":`+fixtureSecret+`q}`), ""), legacy)
+		broken.Mnemonics = otherMnemonic
+		_, err = prepare(t, []ui.VaultsDataFile{broken}, Options{})
+		require.ErrorContains(t, err, "(code: 3)")
+		require.ErrorContains(t, err, "vault vault-a in backup file `"+filepath.Join(dir, name)+"`")
+		require.NotContains(t, err.Error(), fixtureSecret)
+	}
+}
+
+// The EdDSA shares decoded before a legacy share that fails are cleared, as the ECDSA ones are.
+func TestInflateSharesForCurve_WipesEarlierEdDSASharesOnError(t *testing.T) {
+	wiped := recordWipedInts(t)
+	_, err := inflateSharesForCurve[eddsa_keygen.LocalPartySaveData]([]string{
+		`{"Xi":4242,"ShareID":1}`,
+		`{"Xi":"bad","ShareID":2}`,
+	}, true, "test shares")
+	require.Error(t, err)
+	require.True(t, containsValue(*wiped, big.NewInt(4242)), "the decoded EdDSA share was not wiped")
 }

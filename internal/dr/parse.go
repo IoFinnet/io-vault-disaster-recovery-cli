@@ -149,14 +149,14 @@ func DecryptAndParse(pemBytes, raw []byte) (*Parsed, error) {
 		if err := json.Unmarshal(plaintext, &shares); err != nil {
 			// The decoder stops at the first bad value; shares before it are already decoded.
 			wipeShareValues(shares.Data)
-			return nil, fmt.Errorf("invalid ECDSA .dr payload: %w", err)
+			return nil, DecodeError("invalid ECDSA .dr payload", err)
 		}
 		return &Parsed{Kind: KindECDSA, ECDSA: &shares, Envelope: envelope}, nil
 	case "EDDSA":
 		var shares EdDSASharesAndVaultId
 		if err := json.Unmarshal(plaintext, &shares); err != nil {
 			wipeShareValues(shares.Data)
-			return nil, fmt.Errorf("invalid EdDSA .dr payload: %w", err)
+			return nil, DecodeError("invalid EdDSA .dr payload", err)
 		}
 		return &Parsed{Kind: KindEdDSA, EdDSA: &shares, Envelope: envelope}, nil
 	default:
