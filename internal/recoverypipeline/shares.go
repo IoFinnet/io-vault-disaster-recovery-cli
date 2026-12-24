@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/big"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/secret"
 	"github.com/iofinnet/tss-lib/v3/crypto"
 	"github.com/iofinnet/tss-lib/v3/tss"
 	ecdsa_keygen "github.com/iofinnet/tss-lib/v3/tss/ecdsa/keygen"
@@ -97,6 +98,11 @@ func checkSecret(xi *big.Int) error {
 	return nil
 }
 
+// wipeReducedXi clears the reduced copies of share secrets that dedupByShareID makes to compare
+// shares. It is separate from wipeInt, which tests record by value to see which shares were
+// cleared: these copies hold the same values as shares that are still in use.
+var wipeReducedXi = secret.WipeInt
+
 // dedupByShareID keeps the first valid share for each share ID (input order), drops repeats of
 // it and drops invalid shares. It reports how many repeats were dropped, and as its error the
 // first invalid share or the first share ID whose copies carry different secrets or different
@@ -112,6 +118,11 @@ func dedupByShareID[T any](shares []*T, secrets func(*T) (shareID, xi *big.Int),
 	kept := make([]*T, 0, len(shares))
 	dropped := 0
 	var firstErr error
+	defer func() {
+		for _, prev := range seen {
+			wipeReducedXi(prev.xi)
+		}
+	}()
 	for _, s := range shares {
 		shareID, xi := secrets(s)
 		key, err := shareIDKey(shareID, order)
@@ -132,11 +143,13 @@ func dedupByShareID[T any](shares []*T, secrets func(*T) (shareID, xi *big.Int),
 			continue
 		}
 		dropped++
+		sameSecret := prev.xi.Cmp(xi) == 0
+		wipeReducedXi(xi)
 		if firstErr != nil {
 			continue
 		}
 		switch {
-		case prev.xi.Cmp(xi) != 0:
+		case !sameSecret:
 			firstErr = fmt.Errorf("share ID %s is in both %s and %s with different secret values: "+
 				"they come from different reshares or vaults. Make sure all supplied files are from the same vault epoch",
 				key, origins.of(prev.share), origins.of(s))

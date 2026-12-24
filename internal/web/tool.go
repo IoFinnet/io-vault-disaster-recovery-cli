@@ -65,6 +65,8 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 		}
 		return
 	}
+	// The shares are cleared on every return below, including the listing pass and errors.
+	defer res.Wipe()
 	orderedVaults = res.OrderedVaults
 
 	justListingVaults := vaultID == ""

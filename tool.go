@@ -66,6 +66,8 @@ func runTool(inputs *recoverypipeline.InputSet, vaultID string, nonceOverride in
 		}
 		return
 	}
+	// The shares are cleared on every return below, including the listing pass and errors.
+	defer res.Wipe()
 	orderedVaults = res.OrderedVaults
 
 	justListingVaults := vaultID == ""

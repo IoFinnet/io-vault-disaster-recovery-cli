@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"strings"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
@@ -63,7 +64,18 @@ type MobileParsed struct {
 // EdDSASharesAndVaultId — the same types the .dr path unmarshals — so mobile and VS shares merge
 // into one reconstruction. Callers should only pass payloads from v4/v5 mobile vault entries;
 // legacy flat-nonce entries decrypt to a ClearVault object and are handled elsewhere.
-func ParseMobileSharePayload(plaintext []byte) (*MobileParsed, error) {
+func ParseMobileSharePayload(plaintext []byte) (_ *MobileParsed, err error) {
+	// Every share value decoded below. On an error none of them is returned, so all are cleared,
+	// including those of a share that failed halfway.
+	var decoded []*big.Int
+	defer func() {
+		if err != nil {
+			for _, x := range decoded {
+				wipeInt(x)
+			}
+		}
+	}()
+
 	trimmed := bytes.TrimSpace(plaintext)
 	if err := limits.CheckJSONDepth(trimmed, "the mobile share payload"); err != nil {
 		return nil, err
@@ -100,9 +112,13 @@ func ParseMobileSharePayload(plaintext []byte) (*MobileParsed, error) {
 		case "ECDSA":
 			var s ECDSASharesAndVaultId
 			if err := limits.CheckJSONDepth(raw, "a mobile share"); err != nil {
+				wipe(raw)
 				return nil, err
 			}
-			if err := json.Unmarshal(raw, &s); err != nil {
+			err := json.Unmarshal(raw, &s)
+			wipe(raw) // the decoded share JSON; the share now lives in s
+			decoded = append(decoded, shareValues(s.Data)...)
+			if err != nil {
 				return nil, fmt.Errorf("invalid ECDSA mobile share payload: %w", err)
 			}
 			saves, err := s.ToECDSASaveData()
@@ -114,9 +130,13 @@ func ParseMobileSharePayload(plaintext []byte) (*MobileParsed, error) {
 		case "EDDSA":
 			var s EdDSASharesAndVaultId
 			if err := limits.CheckJSONDepth(raw, "a mobile share"); err != nil {
+				wipe(raw)
 				return nil, err
 			}
-			if err := json.Unmarshal(raw, &s); err != nil {
+			err := json.Unmarshal(raw, &s)
+			wipe(raw) // the decoded share JSON; the share now lives in s
+			decoded = append(decoded, shareValues(s.Data)...)
+			if err != nil {
 				return nil, fmt.Errorf("invalid EdDSA mobile share payload: %w", err)
 			}
 			saves, err := s.ToEdDSASaveData()
@@ -127,6 +147,7 @@ func ParseMobileSharePayload(plaintext []byte) (*MobileParsed, error) {
 			out.HasEdDSA = true
 			shareVaultId = s.VaultId
 		default:
+			wipe(raw)
 			return nil, fmt.Errorf("unknown mobile share algorithm %q (expected ECDSA or EDDSA)", sh.Algorithm)
 		}
 		if shareVaultId == "" {

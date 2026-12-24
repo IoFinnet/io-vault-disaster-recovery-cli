@@ -174,6 +174,19 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 	}
 	legacyTargets := newestLegacyNonces(savedByArtifact, vaultID, nonceOverride, nonceOverrideSet && !justListingVaults)
 
+	// Every share decoded below is recorded, and the ones not handed back in res are cleared on
+	// the way out. On an error return res is nil, so all of them are.
+	var decoded decodedShares
+	defer func() {
+		decoded.addChains(drSharesByVault)
+		decoded.wipeUnused(res)
+	}()
+
+	// The decrypted vault currently being read. It holds the shares, so it is cleared at the end
+	// of its iteration below, or here when an error returns early. Each buffer is cleared once.
+	var plainload []byte
+	defer func() { wipe(plainload) }()
+
 	// Process each vault data file
 	for i, artifact := range artifacts {
 		if isDRArtifact(artifact) {
@@ -283,7 +296,7 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 
 			// append the tag to the ciphertext, which is what golang's GCM implementation expects
 			aesCT = append(aesCT, aesTag...)
-			plainload, err := aesGCM.Open(nil, aesNonce, aesCT, nil)
+			plainload, err = aesGCM.Open(nil, aesNonce, aesCT, nil)
 			if err != nil {
 				welp = errors2.Errorf("⚠ failed to decrypt vault %s: %s (on decrypt)", vID, err)
 				return
@@ -351,6 +364,7 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 				if vaultSharesECDSA, welp = inflateSharesForCurve[ecdsa_keygen.LocalPartySaveData](sharesECDSA, justListingVaults); welp != nil {
 					return
 				}
+				decoded.add(vaultSharesECDSA, nil)
 				recordOrigins(origins, vaultSharesECDSA, source)
 				if _, ok := vaultAllSharesECDSA[vID]; !ok {
 					vaultAllSharesECDSA[vID] = make([]*ecdsa_keygen.LocalPartySaveData, 0, len(sharesECDSA))
@@ -362,6 +376,7 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 					if vaultSharesEDDSA, welp = inflateSharesForCurve[eddsa_keygen.LocalPartySaveData](sharesEDDSA, justListingVaults); welp != nil {
 						return
 					}
+					decoded.add(nil, vaultSharesEDDSA)
 					recordOrigins(origins, vaultSharesEDDSA, source)
 					if _, ok := vaultAllSharesEDDSA[vID]; !ok {
 						vaultAllSharesEDDSA[vID] = make([]*eddsa_keygen.LocalPartySaveData, 0, len(sharesEDDSA))
@@ -380,6 +395,7 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 					welp = errors2.Wrapf(err, "invalid saveData format - is this an old backup file? (code: 3)")
 					return
 				}
+				decoded.add(parsedMobile.ECDSA, parsedMobile.EdDSA)
 				if parsedMobile.VaultId != vID {
 					welp = fmt.Errorf("⚠ mobile backup for vault %s at request %s carries mismatched embedded vault id %s", vID, lastRequestID, parsedMobile.VaultId)
 					return
@@ -415,10 +431,14 @@ func Prepare(inputs *InputSet, opts Options) (res *Result, welp error) {
 					vaultHasEDDSA[vID] = true
 				}
 			}
+			wipe(plainload)
+			plainload = nil
 		}
 
 		clear(aesKey32)
 	}
+	// Record the .dr shares now, before deduplication drops any of them from the chains.
+	decoded.addChains(drSharesByVault)
 
 	// Fold in the .dr shares accumulated above: for each vault, walk the previousRequestId chain
 	// (or honor a -request-id override) to find its current reshare, then merge that reshare's
@@ -714,6 +734,13 @@ func processDRFile(artifact Artifact, privateKeysPEM [][]byte, vaultID string, j
 			firstErr = err
 		}
 	}
+	// The decrypted shares are cleared unless they are added to the chain below.
+	kept := false
+	defer func() {
+		if !kept {
+			wipeParsedDR(parsed)
+		}
+	}()
 	if parsed == nil {
 		if len(privateKeysPEM) > 1 {
 			return nil, fmt.Errorf("⚠ failed to decrypt %s: %s (tried %d keys)",
@@ -784,6 +811,7 @@ func processDRFile(artifact Artifact, privateKeysPEM [][]byte, vaultID string, j
 		}
 		recordOrigins(origins, shares, source)
 		entry.ecdsa = append(entry.ecdsa, shares...)
+		kept = true
 	case dr.KindEdDSA:
 		shares, err := parsed.EdDSA.ToEdDSASaveData()
 		if err != nil {
@@ -792,6 +820,7 @@ func processDRFile(artifact Artifact, privateKeysPEM [][]byte, vaultID string, j
 		recordOrigins(origins, shares, source)
 		entry.eddsa = append(entry.eddsa, shares...)
 		entry.hasEdDSA = true
+		kept = true
 	}
 	return warnings, nil
 }
@@ -817,10 +846,17 @@ func ensureClearVaultThreshold(clearVaults ClearVaultMap, vID string, threshold 
 	return nil
 }
 
-// inflateSharesForCurve inflates shares for a specific curve
-func inflateSharesForCurve[T SaveData](shares []string, justListingVaults bool) ([]*T, error) {
+// inflateSharesForCurve inflates shares for a specific curve. The share strings come from the
+// decrypted vault JSON and cannot be cleared; the byte buffers decoded from them here are.
+func inflateSharesForCurve[T SaveData](shares []string, justListingVaults bool) (_ []*T, welp error) {
 	shareDatas := make([]*T, len(shares))
+	defer func() {
+		if welp != nil {
+			wipeSaveData(shareDatas)
+		}
+	}()
 	for j, strShare := range shares {
+		var shareJSON []byte
 		// handle compressed "V2" format (ECDSA)
 		hadPrefix := strings.HasPrefix(strShare, v2MagicPrefix)
 		if hadPrefix {
@@ -836,10 +872,12 @@ func inflateSharesForCurve[T SaveData](shares []string, justListingVaults bool) 
 				return nil, err2
 			}
 			inflated, err := data.InflateSaveDataJSON(deflated)
+			wipe(deflated)
 			if err != nil {
-				return nil, err
+				return nil, err // InflateSaveDataJSON returns no data with an error
 			}
 			if err := limits.CheckJSONDepth(inflated, "share"); err != nil {
+				wipe(inflated)
 				return nil, err
 			}
 			// shareID integrity check
@@ -847,14 +885,15 @@ func inflateSharesForCurve[T SaveData](shares []string, justListingVaults bool) 
 				ShareID *big.Int `json:"shareID"`
 			})
 			if err = json.Unmarshal(inflated, abridgedData); err != nil {
-				err2 := errors2.Wrapf(err, "invalid data format - is this an old backup file? (code: 4)")
-				return nil, err2
+				wipe(inflated)
+				return nil, errors2.Wrapf(err, "invalid data format - is this an old backup file? (code: 4)")
 			}
 			if abridgedData.ShareID.String() != expShareID {
+				wipe(inflated)
 				err = fmt.Errorf("share ID mismatch in V2 save data with ShareID %s", abridgedData.ShareID)
 				return nil, err
 			}
-			strShare = string(inflated)
+			shareJSON = inflated
 
 			// log deflated vs inflated sizes in KB
 			if !justListingVaults {
@@ -862,16 +901,23 @@ func inflateSharesForCurve[T SaveData](shares []string, justListingVaults bool) 
 					abridgedData.ShareID, float64(len(deflated))/1024, float64(len(inflated))/1024)
 			}
 		}
+		if shareJSON == nil {
+			shareJSON = []byte(strShare)
+		}
 		// proceed with regular json unmarshal
-		if err := limits.CheckJSONDepth([]byte(strShare), "share"); err != nil {
+		if err := limits.CheckJSONDepth(shareJSON, "share"); err != nil {
+			wipe(shareJSON)
 			return nil, err
 		}
 		shareData := new(T)
-		if err := json.Unmarshal([]byte(strShare), shareData); err != nil {
-			err2 := errors2.Wrapf(err, "invalid data format - is this an old backup file? (code: 4)")
-			return nil, err2
-		}
+		err := json.Unmarshal(shareJSON, shareData)
+		wipe(shareJSON)
+		// Recorded before the error check: a share that failed halfway may already hold Xi, and
+		// the deferred wipe above clears it with the others.
 		shareDatas[j] = shareData
+		if err != nil {
+			return nil, errors2.Wrapf(err, "invalid data format - is this an old backup file? (code: 4)")
+		}
 	}
 	return shareDatas, nil
 }
