@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,13 +28,12 @@ import (
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/hd"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/reconstruct"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/solana"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
-	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/wif"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/xrpl"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ziputils"
-	"github.com/decred/dcrd/dcrec/edwards/v2"
 )
 
 //go:embed static
@@ -383,6 +383,13 @@ func writeErrorWithWarnings(w http.ResponseWriter, status int, message string, w
 
 // handleRecovery handles the recovery API endpoint
 func (s *Server) handleRecovery(w http.ResponseWriter, r *http.Request) {
+	// The server keeps running after a recovery. Deferred first, this runs last, after the
+	// deferred clearing below and on every return: the freed heap that held key text (strings,
+	// encoder and form buffers) goes back to the OS instead of staying mapped in the process. Best
+	// effort: memory still reachable, such as the parsed form until the request ends, or reused
+	// before this runs, is not affected.
+	defer debug.FreeOSMemory()
+
 	// Parse the multipart form data
 	if !parseUpload(w, r) {
 		return
@@ -452,6 +459,10 @@ func (s *Server) handleRecovery(w http.ResponseWriter, r *http.Request) {
 
 	// Run the recovery tool
 	result := RecoveryResult{}
+	// The master keys go into the response from these buffers, not from result; see
+	// writeRecoveryJSON.
+	var keys recoveredKeys
+	defer keys.wipe()
 	address, ecSK, edSK, _, exportedKsFile, warnings, err := runTool(vaultsDataFiles, vaultID, nonceOverride, nonceOverrideSet, requestIDOverride, quorumOverride, exportFile, passwordForKS, privateKeysPEM)
 	result.Warnings = warnings
 
@@ -462,16 +473,13 @@ func (s *Server) handleRecovery(w http.ResponseWriter, r *http.Request) {
 		// Set up the result with all the recovered key information
 		result.Success = true
 		result.Address = address
-		result.EcdsaPrivateKey = hex.EncodeToString(ecSK)
-		result.TestnetWIF = wif.ToBitcoinWIF(ecSK, true, true)
-		result.MainnetWIF = wif.ToBitcoinWIF(ecSK, false, true)
+		keys = newRecoveredKeys(ecSK, edSK)
 
 		if edSK != nil {
-			result.EddsaPrivateKey = hex.EncodeToString(edSK)
 			log.Printf("EdDSA Private Key present: %d bytes", len(edSK))
 
 			// Get the EdDSA public key
-			_, edPK, err := edwards.PrivKeyFromScalar(edSK)
+			edPK, err := reconstruct.EdDSAPublicKey(edSK)
 			if err == nil {
 				edPKC := edPK.SerializeCompressed()
 				result.EddsaPublicKey = hex.EncodeToString(edPKC)
@@ -517,14 +525,14 @@ func (s *Server) handleRecovery(w http.ResponseWriter, r *http.Request) {
 			log.Printf("Derived %d HD addresses", len(hdAddresses))
 		}
 
-		// Clear sensitive data again to be safe
-		clear(ecSK)
-		clear(edSK)
+		// The keys are now in the response buffers of keys.
+		wipe(ecSK)
+		wipe(edSK)
 	}
 
 	// Return the result as JSON
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(result); err != nil {
+	if err := writeRecoveryJSON(w, result, keys); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to encode response: %v", err), http.StatusInternalServerError)
 		return
 	}
@@ -557,8 +565,14 @@ func readPrivateKeysPEM(r *http.Request) ([][]byte, error) {
 				return nil, fmt.Errorf("failed to open private key file: %w", err)
 			}
 			defer file.Close()
-			data, err := limits.ReadAll(file, limits.MaxPEMBytes, "the private key file")
-			if err != nil {
+			// One buffer of the size the form parser recorded, so no growing copies of the key are
+			// left behind the way io.ReadAll leaves them. The caller clears it (clearKeys).
+			if files[0].Size < 0 || files[0].Size > limits.MaxPEMBytes {
+				return nil, limits.Exceeded("the private key file", limits.MaxPEMBytes, "")
+			}
+			data := make([]byte, files[0].Size)
+			if _, err := io.ReadFull(file, data); err != nil {
+				wipe(data)
 				return nil, fmt.Errorf("failed to read private key file: %w", err)
 			}
 			return [][]byte{data}, nil
@@ -578,7 +592,7 @@ func readPrivateKeysPEM(r *http.Request) ([][]byte, error) {
 // cleared and the form's own string survives until it is collected.
 func clearKeys(keys [][]byte) {
 	for _, k := range keys {
-		clear(k)
+		wipe(k)
 	}
 }
 

@@ -59,7 +59,7 @@ func TestHandleRecovery_ResultJSON(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &result))
 	require.Equal(t, true, result["success"], string(raw))
 
-	for _, field := range []string{"address", "ecdsaPrivateKey", "eddsaPrivateKey", "eddsaPublicKey", "xrplAddress", "solanaAddress"} {
+	for _, field := range []string{"address", "ecdsaPrivateKey", "testnetWIF", "mainnetWIF", "eddsaPrivateKey", "eddsaPublicKey", "xrplAddress", "solanaAddress"} {
 		assert.NotEmpty(t, result[field], field)
 	}
 	assert.Regexp(t, `^[0-9a-f]{64}$`, result["eddsaPrivateKey"])

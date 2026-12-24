@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"strings"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
@@ -63,7 +64,18 @@ type MobileParsed struct {
 // EdDSASharesAndVaultId — the same types the .dr path unmarshals — so mobile and VS shares merge
 // into one reconstruction. Callers should only pass payloads from v4/v5 mobile vault entries;
 // legacy flat-nonce entries decrypt to a ClearVault object and are handled elsewhere.
-func ParseMobileSharePayload(plaintext []byte) (*MobileParsed, error) {
+func ParseMobileSharePayload(plaintext []byte) (_ *MobileParsed, err error) {
+	// Every share value decoded below. On an error none of them is returned, so all are cleared,
+	// including those of a share that failed halfway.
+	var decoded []*big.Int
+	defer func() {
+		if err != nil {
+			for _, x := range decoded {
+				wipeInt(x)
+			}
+		}
+	}()
+
 	trimmed := bytes.TrimSpace(plaintext)
 	if err := limits.CheckJSONDepth(trimmed, "the mobile share payload"); err != nil {
 		return nil, err
@@ -72,12 +84,12 @@ func ParseMobileSharePayload(plaintext []byte) (*MobileParsed, error) {
 	if len(trimmed) > 0 && trimmed[0] == '[' {
 		// Legacy v4: the payload is the bare shares array, with no surrounding threshold.
 		if err := json.Unmarshal(trimmed, &payload.Shares); err != nil {
-			return nil, fmt.Errorf("invalid mobile v4 share array: %w", err)
+			return nil, DecodeError("invalid mobile v4 share array", err)
 		}
 	} else {
 		// v5: {threshold, shares}.
 		if err := json.Unmarshal(trimmed, &payload); err != nil {
-			return nil, fmt.Errorf("invalid mobile v5 share payload: %w", err)
+			return nil, DecodeError("invalid mobile v5 share payload", err)
 		}
 	}
 	if len(payload.Shares) == 0 {
@@ -90,52 +102,63 @@ func ParseMobileSharePayload(plaintext []byte) (*MobileParsed, error) {
 		out.Threshold = payload.Threshold
 	}
 
-	for _, sh := range payload.Shares {
+	for i, sh := range payload.Shares {
+		// Where this share is, for errors: its 1-based position in the payload.
+		position := fmt.Sprintf("share %d of %d", i+1, len(payload.Shares))
 		raw, err := base64.StdEncoding.DecodeString(sh.Data)
 		if err != nil {
-			return nil, fmt.Errorf("invalid base64 in mobile share data (%s/%s): %w", sh.Algorithm, sh.Curve, err)
+			return nil, fmt.Errorf("invalid base64 in mobile share data (%s/%s, %s): %w", sh.Algorithm, sh.Curve, position, err)
 		}
 		var shareVaultId string
 		switch strings.ToUpper(sh.Algorithm) {
 		case "ECDSA":
 			var s ECDSASharesAndVaultId
-			if err := limits.CheckJSONDepth(raw, "a mobile share"); err != nil {
+			if err := limits.CheckJSONDepth(raw, "a mobile share ("+position+")"); err != nil {
+				wipe(raw)
 				return nil, err
 			}
-			if err := json.Unmarshal(raw, &s); err != nil {
-				return nil, fmt.Errorf("invalid ECDSA mobile share payload: %w", err)
+			err := json.Unmarshal(raw, &s)
+			wipe(raw) // the decoded share JSON; the share now lives in s
+			decoded = append(decoded, shareValues(s.Data)...)
+			if err != nil {
+				return nil, DecodeError("invalid ECDSA mobile share payload ("+position+")", err)
 			}
 			saves, err := s.ToECDSASaveData()
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("invalid ECDSA mobile share (%s): %w", position, err)
 			}
 			out.ECDSA = append(out.ECDSA, saves...)
 			shareVaultId = s.VaultId
 		case "EDDSA":
 			var s EdDSASharesAndVaultId
-			if err := limits.CheckJSONDepth(raw, "a mobile share"); err != nil {
+			if err := limits.CheckJSONDepth(raw, "a mobile share ("+position+")"); err != nil {
+				wipe(raw)
 				return nil, err
 			}
-			if err := json.Unmarshal(raw, &s); err != nil {
-				return nil, fmt.Errorf("invalid EdDSA mobile share payload: %w", err)
+			err := json.Unmarshal(raw, &s)
+			wipe(raw) // the decoded share JSON; the share now lives in s
+			decoded = append(decoded, shareValues(s.Data)...)
+			if err != nil {
+				return nil, DecodeError("invalid EdDSA mobile share payload ("+position+")", err)
 			}
 			saves, err := s.ToEdDSASaveData()
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("invalid EdDSA mobile share (%s): %w", position, err)
 			}
 			out.EdDSA = append(out.EdDSA, saves...)
 			out.HasEdDSA = true
 			shareVaultId = s.VaultId
 		default:
-			return nil, fmt.Errorf("unknown mobile share algorithm %q (expected ECDSA or EDDSA)", sh.Algorithm)
+			wipe(raw)
+			return nil, fmt.Errorf("unknown mobile share algorithm %q in %s (expected ECDSA or EDDSA)", sh.Algorithm, position)
 		}
 		if shareVaultId == "" {
-			return nil, fmt.Errorf("mobile share (%s/%s) does not carry a vault id", sh.Algorithm, sh.Curve)
+			return nil, fmt.Errorf("mobile share (%s/%s, %s) does not carry a vault id", sh.Algorithm, sh.Curve, position)
 		}
 		if out.VaultId == "" {
 			out.VaultId = shareVaultId
 		} else if out.VaultId != shareVaultId {
-			return nil, fmt.Errorf("mobile share payload carries disagreeing vault ids (%s vs %s)", out.VaultId, shareVaultId)
+			return nil, fmt.Errorf("mobile share payload carries disagreeing vault ids (%s vs %s, %s)", out.VaultId, shareVaultId, position)
 		}
 	}
 	return out, nil

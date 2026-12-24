@@ -95,3 +95,54 @@ func TestDedupShares_ConflictingPublicKey(t *testing.T) {
 		}
 	}
 }
+
+// TestDedupShares_ClearsReducedCopies checks that the reduced copies of share secrets made for the
+// comparison (one per kept share and one per repeat) are cleared before dedupShares returns, on
+// both curves, and that the shares themselves are left alone.
+func TestDedupShares_ClearsReducedCopies(t *testing.T) {
+	type copied struct {
+		ptr   *big.Int
+		value *big.Int
+	}
+	var cleared []copied
+	orig := wipeReducedXi
+	wipeReducedXi = func(x *big.Int) {
+		cleared = append(cleared, copied{ptr: x, value: new(big.Int).Set(x)})
+		orig(x)
+	}
+	t.Cleanup(func() { wipeReducedXi = orig })
+
+	ec := []*ecdsa_keygen.LocalPartySaveData{ecdsaShare(1, 10), ecdsaShare(2, 20), ecdsaShare(1, 10)}
+	ed := []*eddsa_keygen.LocalPartySaveData{eddsaShare(5, 50), eddsaShare(5, 51)}
+
+	_, _, _, err := dedupShares(ec, ed, nil)
+	if err == nil {
+		t.Fatal("want the conflicting EdDSA secrets reported")
+	}
+	// 2 kept + 1 repeat (ECDSA), 1 kept + 1 repeat (EdDSA).
+	if len(cleared) != 5 {
+		t.Fatalf("want 5 reduced copies cleared, got %d", len(cleared))
+	}
+	want := map[int64]int{10: 2, 20: 1, 50: 1, 51: 1}
+	for _, c := range cleared {
+		if c.ptr.Sign() != 0 {
+			t.Errorf("a reduced copy was not cleared")
+		}
+		want[c.value.Int64()]--
+	}
+	for v, n := range want {
+		if n != 0 {
+			t.Errorf("value %d: %d copies not cleared", v, n)
+		}
+	}
+	for _, s := range ec {
+		if s.Xi.Sign() == 0 {
+			t.Error("dedupShares cleared a share's own secret")
+		}
+	}
+	for _, s := range ed {
+		if s.Xi.Sign() == 0 {
+			t.Error("dedupShares cleared a share's own secret")
+		}
+	}
+}

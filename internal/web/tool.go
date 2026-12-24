@@ -5,6 +5,9 @@
 package web
 
 import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -12,16 +15,20 @@ import (
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/secret"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
-	"github.com/decred/dcrd/dcrec/edwards/v2"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/ethereum/go-ethereum/accounts/keystore"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
-	"github.com/iofinnet/tss-lib/v3/crypto"
-	"github.com/iofinnet/tss-lib/v3/crypto/vss"
-	"github.com/iofinnet/tss-lib/v3/tss"
 	"golang.org/x/crypto/sha3"
+)
+
+// wipe clears secret buffers and encryptDataV3 encrypts the wallet v3 key. Tests swap them to see
+// what was cleared and what was encrypted; tests that do must not run in parallel.
+var (
+	wipe          = secret.Wipe
+	encryptDataV3 = keystore.EncryptDataV3
 )
 
 func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride int, nonceOverrideSet bool, requestIDOverride string, quorumOverride int, exportKSFile, passwordForKS string, privateKeysPEM [][]byte) (
@@ -65,6 +72,16 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 		}
 		return
 	}
+	// The shares are cleared on every return below, including the listing pass and errors.
+	defer res.Wipe()
+	// On an error the keys are not returned, so they are cleared here.
+	defer func() {
+		if welp != nil {
+			wipe(ecdsaSK)
+			wipe(eddsaSK)
+			ecdsaSK, eddsaSK = nil, nil
+		}
+	}()
 	orderedVaults = res.OrderedVaults
 
 	justListingVaults := vaultID == ""
@@ -106,73 +123,20 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 		welp = fmt.Errorf("⚠ vault %s: no threshold available for reconstruction (pass -threshold)", vaultID)
 		return
 	}
-	vssSharesECDSA := make(vss.Shares, len(vaultAllSharesECDSA[vaultID]))
-	vssSharesEDDSA := make(vss.Shares, len(vaultAllSharesEDDSA[vaultID]))
 	if len(vaultAllSharesECDSA[vaultID]) < tPlus1 {
 		welp = fmt.Errorf("⚠ not enough shares to recover the key for vault %s: need %d distinct shares, have %d", vaultID, tPlus1, len(vaultAllSharesECDSA[vaultID]))
 		return
 	}
-	for i, el := range vaultAllSharesECDSA[vaultID] {
-		vssSharesECDSA[i] = &vss.Share{
-			Threshold: tPlus1 - 1,
-			ID:        el.ShareID,
-			Share:     el.Xi,
-		}
-	}
-	if vaultHasEDDSA[vaultID] {
-		for i, el := range vaultAllSharesEDDSA[vaultID] {
-			vssSharesEDDSA[i] = &vss.Share{
-				Threshold: tPlus1 - 1,
-				ID:        el.ShareID,
-				Share:     el.Xi,
-			}
-		}
-	}
 
-	// Re-construct the secret keys
-	var ecdsaSKI, eddsaSKI *big.Int
-	if ecdsaSKI, welp = vssSharesECDSA.ReConstruct(tss.S256()); welp != nil {
-		return
-	}
-	if vaultHasEDDSA[vaultID] {
-		if eddsaSKI, welp = vssSharesEDDSA.ReConstruct(tss.Edwards()); welp != nil {
-			return
-		}
-		eddsaSK = leftPadTo32Bytes(eddsaSKI)
-		eddsaSKI.SetInt64(0)
-	}
-	ecdsaSK = leftPadTo32Bytes(ecdsaSKI)
-	ecdsaSKI.SetInt64(0)
-
-	// The public keys derived from the recovered secrets must match the one in every share used.
-	scl := secp256k1.ModNScalar{}
-	scl.SetByteSlice(ecdsaSK)
-	privKey := secp256k1.NewPrivateKey(&scl)
-	pk := privKey.PubKey()
-	ecPKPt, err := crypto.NewECPoint(tss.S256(), pk.X(), pk.Y())
+	// Rebuild the keys and check them against the public key in every share used. The shares stay
+	// in res and are cleared by res.Wipe; the keys are cleared by the caller, or below on an error.
+	keys, err := res.MasterKeys(vaultID, tPlus1)
 	if err != nil {
 		welp = err
 		return
 	}
-	var edPKPt *crypto.ECPoint
-	if vaultHasEDDSA[vaultID] {
-		_, edPK, err := edwards.PrivKeyFromScalar(eddsaSK)
-		if err != nil {
-			welp = err
-			return
-		}
-		if edPKPt, err = crypto.NewECPoint(tss.Edwards(), edPK.X, edPK.Y); err != nil {
-			welp = err
-			return
-		}
-	}
-	if welp = res.VerifyRecoveredKeys(vaultID, ecPKPt, edPKPt); welp != nil {
-		// A key that fails the check is not the vault's: never hand it back.
-		clear(ecdsaSK)
-		clear(eddsaSK)
-		ecdsaSK, eddsaSK = nil, nil
-		return
-	}
+	ecdsaSK, eddsaSK = keys.ECDSA, keys.EdDSA
+	pk := keys.ECDSAPub
 
 	// encode Ethereum address for human sanity check
 	if _, address, welp = getTSSPubKeyForEthereum(pk.X(), pk.Y()); welp != nil {
@@ -190,12 +154,7 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 			welp = fmt.Errorf("⚠ could not create random uuid: %v", err2)
 			return
 		}
-		key := &keystore.Key{
-			Id:         ksUuid,
-			Address:    common.HexToAddress(address),
-			PrivateKey: privKey.ToECDSA(),
-		}
-		keyfile, err2 := keystore.EncryptKey(key, passwordForKS, keystore.StandardScryptN, keystore.StandardScryptP)
+		keyfile, err2 := encryptWalletV3(ecdsaSK, common.HexToAddress(address), ksUuid, passwordForKS)
 		if err2 != nil {
 			welp = fmt.Errorf("⚠ could not create the wallet v3 file json: %v", err2)
 			return
@@ -261,16 +220,48 @@ func warningLines(warnings []recoverypipeline.Warning) []string {
 	return lines
 }
 
-// leftPadTo32Bytes pads the byte representation of a big.Int to 32 bytes with leading zeros.
+// leftPadTo32Bytes pads the byte representation of a big.Int to 32 bytes with leading zeros,
+// writing straight into the result. It is used for public key coordinates. A value longer than 32
+// bytes cannot be a coordinate on either curve and is returned whole, so the caller's parse fails;
+// internal/hd has its own copy, which keeps the low 32 bytes instead; valid input reaches neither.
 func leftPadTo32Bytes(i *big.Int) []byte {
-	padded := make([]byte, 32)
 	if i == nil {
-		return padded
+		return make([]byte, 32)
 	}
-	bytes := i.Bytes()
-	if len(bytes) >= 32 {
-		return bytes
+	if (i.BitLen()+7)/8 > 32 {
+		return i.Bytes()
 	}
-	copy(padded[32-len(bytes):], bytes)
-	return padded
+	return i.FillBytes(make([]byte, 32))
+}
+
+// walletV3JSON has the layout of go-ethereum's keystore file (encryptedKeyJSONV3), field for field
+// and in the same order, so the file matches what keystore.EncryptKey writes.
+type walletV3JSON struct {
+	Address string              `json:"address"`
+	Crypto  keystore.CryptoJSON `json:"crypto"`
+	Id      string              `json:"id"`
+	Version int                 `json:"version"`
+}
+
+// encryptWalletV3 builds a wallet v3 (keystore) file for the 32-byte secp256k1 key sk. It does what
+// keystore.EncryptKey does, minus the key copy EncryptKey makes from a big.Int and never clears: the
+// key is copied into one buffer, encrypted and cleared. sk itself is left to the caller.
+func encryptWalletV3(sk []byte, address common.Address, id uuid.UUID, password string) ([]byte, error) {
+	if len(sk) != 32 {
+		return nil, fmt.Errorf("invalid ECDSA key length %d", len(sk))
+	}
+	keyBytes := bytes.Clone(sk)
+	defer wipe(keyBytes)
+	auth := []byte(password)
+	defer wipe(auth)
+	cryptoJSON, err := encryptDataV3(keyBytes, auth, keystore.StandardScryptN, keystore.StandardScryptP)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(walletV3JSON{
+		Address: hex.EncodeToString(address[:]),
+		Crypto:  cryptoJSON,
+		Id:      id.String(),
+		Version: 3,
+	})
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math/big"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 )
@@ -135,6 +136,9 @@ func DecryptAndParse(pemBytes, raw []byte) (*Parsed, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The plaintext is the share JSON. Once it is unmarshalled the shares live in the big.Int
+	// values of the result, which the recovery pipeline clears after reconstruction.
+	defer wipe(plaintext)
 	if err := limits.CheckJSONDepth(plaintext, "the .dr payload"); err != nil {
 		return nil, err
 	}
@@ -143,16 +147,51 @@ func DecryptAndParse(pemBytes, raw []byte) (*Parsed, error) {
 	case "ECDSA":
 		var shares ECDSASharesAndVaultId
 		if err := json.Unmarshal(plaintext, &shares); err != nil {
-			return nil, fmt.Errorf("invalid ECDSA .dr payload: %w", err)
+			// The decoder stops at the first bad value; shares before it are already decoded.
+			wipeShareValues(shares.Data)
+			return nil, DecodeError("invalid ECDSA .dr payload", err)
 		}
 		return &Parsed{Kind: KindECDSA, ECDSA: &shares, Envelope: envelope}, nil
 	case "EDDSA":
 		var shares EdDSASharesAndVaultId
 		if err := json.Unmarshal(plaintext, &shares); err != nil {
-			return nil, fmt.Errorf("invalid EdDSA .dr payload: %w", err)
+			wipeShareValues(shares.Data)
+			return nil, DecodeError("invalid EdDSA .dr payload", err)
 		}
 		return &Parsed{Kind: KindEdDSA, EdDSA: &shares, Envelope: envelope}, nil
 	default:
 		return nil, fmt.Errorf("unknown .dr algo %q", envelope.Algo)
+	}
+}
+
+// share is either kind of decoded share; both carry the secret value in Xi.
+type share interface{ *ECDSAShare | *EdDSAShare }
+
+// shareValues returns the secret values of decoded shares, skipping missing ones.
+func shareValues[S share](shares []S) []*big.Int {
+	out := make([]*big.Int, 0, len(shares))
+	for _, s := range shares {
+		var xi *big.Int
+		switch v := any(s).(type) {
+		case *ECDSAShare:
+			if v != nil {
+				xi = v.Xi
+			}
+		case *EdDSAShare:
+			if v != nil {
+				xi = v.Xi
+			}
+		}
+		if xi != nil {
+			out = append(out, xi)
+		}
+	}
+	return out
+}
+
+// wipeShareValues clears the secret values of decoded shares that will not be used.
+func wipeShareValues[S share](shares []S) {
+	for _, x := range shareValues(shares) {
+		wipeInt(x)
 	}
 }
