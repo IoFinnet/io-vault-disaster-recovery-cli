@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	"filippo.io/edwards25519"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/secret"
 	"github.com/decred/dcrd/dcrec/edwards/v2"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/iofinnet/tss-lib/v3/crypto"
@@ -79,9 +80,11 @@ func MasterKeys(ecdsaShares []*ecdsa_keygen.LocalPartySaveData, eddsaShares []*e
 	}
 
 	// The public key is computed from the scalar directly, as PrivateKey.PubKey does, without the
-	// copy of the scalar a secp256k1.PrivateKey would hold.
+	// copy of the scalar a secp256k1.PrivateKey would hold. The base-point multiplication copies
+	// the scalar into its own stack frames, which ScrubStack overwrites.
 	var jp secp256k1.JacobianPoint
 	secp256k1.ScalarBaseMultNonConst(ecScalar, &jp)
+	secret.ScrubStack()
 	jp.ToAffine()
 	keys.ECDSAPub = secp256k1.NewPublicKey(&jp.X, &jp.Y)
 	ecPub, err := crypto.NewECPoint(tss.S256(), keys.ECDSAPub.X(), keys.ECDSAPub.Y())
@@ -127,5 +130,7 @@ func EdDSAPublicKey(sk []byte) (*edwards.PublicKey, error) {
 		return nil, errors.New("zero or negative scalar")
 	}
 	p := new(edwards25519.Point).ScalarBaseMult(s)
+	// ScalarBaseMult recodes the scalar into signed digits held in its own stack frame.
+	secret.ScrubStack()
 	return edwards.ParsePubKey(p.Bytes())
 }

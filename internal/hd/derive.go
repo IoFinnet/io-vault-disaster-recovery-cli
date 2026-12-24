@@ -242,6 +242,8 @@ func computePublicKey(sk []byte, alg Algorithm, curve Curve) ([]byte, error) {
 		// Use btcec for secp256k1
 		privKey, pubKey := btcec.PrivKeyFromBytes(sk)
 		zeroPrivKey(privKey)
+		// Computing pubKey copied the key into the library's stack frames.
+		secret.ScrubStack()
 		return pubKey.SerializeCompressed(), nil
 
 	case CurveEdwards25519:

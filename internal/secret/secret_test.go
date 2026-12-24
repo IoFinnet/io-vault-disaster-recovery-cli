@@ -89,3 +89,17 @@ func TestWipeInt_ClearsWordsPastLength(t *testing.T) {
 		require.Zerof(t, w, "word %d of the backing array still holds data", i)
 	}
 }
+
+// ScrubStack cannot be observed from Go: this only checks it runs, from a deep stack too.
+func TestScrubStack_Runs(t *testing.T) {
+	ScrubStack()
+	var recurse func(int)
+	recurse = func(n int) {
+		if n > 0 {
+			recurse(n - 1)
+			return
+		}
+		ScrubStack()
+	}
+	recurse(100)
+}
