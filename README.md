@@ -45,6 +45,10 @@ make build-freebsd        # builds both FreeBSD variants
 
 The resulting executable(s) will be in the `bin/` folder. Windows may display a security warning when running the executable.
 
+The build is reproducible: the same commit gives byte-identical binaries, and `make build` uses
+the exact Go toolchain named in `go.mod` (it downloads it if your Go is a different version). See
+[docs/release.md](docs/release.md#reproducible-builds).
+
 To check a build against the known-answer test set (synthetic backups with independently computed keys and addresses), see [testdata/kat](testdata/kat/README.md).
 
 ## Download a Binary
@@ -57,6 +61,11 @@ If you prefer the convenience of downloading a pre-built binary for your platfor
 - **Mac**: ARM64 (Apple Silicon)
 
 All binaries are compressed in versioned `.tar.gz` archives with maximum compression to reduce download size (approximately 50% smaller). The binaries in these archives already have executable permissions set, so no additional `chmod` commands are needed after extraction.
+
+Each release also has a `SHA256SUMS` file covering every download, a signature for it, an SBOM
+for each binary and build provenance attestations. Check what you downloaded before you run it,
+also offline: see [docs/release.md](docs/release.md#verify-a-release), which also describes how
+releases are built and approved, and how to reproduce a release binary from source.
 
 After downloading, extract the binary with:
 ```bash
