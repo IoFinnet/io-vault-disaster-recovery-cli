@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/config"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/hd"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/reconstruct"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/solana"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
@@ -25,7 +27,6 @@ import (
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/wif"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/xrpl"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/decred/dcrd/dcrec/edwards/v2"
 )
 
 func main() {
@@ -85,7 +86,7 @@ func readPrivateKeys(paths []string) ([][]byte, error) {
 // clearKeys zeroes every private key so its bytes don't linger in memory after the run.
 func clearKeys(keys [][]byte) {
 	for _, k := range keys {
-		clear(k)
+		wipe(k)
 	}
 }
 
@@ -277,8 +278,8 @@ func run() int {
 		return 1
 	}
 	defer func() {
-		clear(ecSK)
-		clear(edSK)
+		wipe(ecSK)
+		wipe(edSK)
 	}()
 	if ecSK == nil {
 		// only listing vaults
@@ -291,18 +292,18 @@ func run() int {
 	fmt.Println(ui.Bold(address))
 
 	fmt.Printf("\nHere is your private key for Ethereum and Tron assets. Keep safe and do not share.\n")
-	fmt.Println("Recovered ECDSA private key (for MetaMask, Phantom, TronLink): " + ui.Bold(hex.EncodeToString(ecSK)))
+	printKeyLine(os.Stdout, "Recovered ECDSA private key (for MetaMask, Phantom, TronLink): ", hex.AppendEncode(nil, ecSK))
 
 	fmt.Printf("\nHere are your private keys for Bitcoin assets. Keep safe and do not share.\n")
-	fmt.Println("Recovered testnet WIF (for BTC/Electrum Wallet): " + ui.Bold(wif.ToBitcoinWIF(ecSK, true, true)))
-	fmt.Println("Recovered mainnet WIF (for BTC/Electrum Wallet): " + ui.Bold(wif.ToBitcoinWIF(ecSK, false, true)))
+	printKeyLine(os.Stdout, "Recovered testnet WIF (for BTC/Electrum Wallet): ", wif.ToBitcoinWIFBytes(ecSK, true, true))
+	printKeyLine(os.Stdout, "Recovered mainnet WIF (for BTC/Electrum Wallet): ", wif.ToBitcoinWIFBytes(ecSK, false, true))
 
 	if edSK != nil {
 		fmt.Printf("\nHere is your private key for EdDSA based assets. Keep safe and do not share.\n")
-		fmt.Println("Recovered EdDSA private key: " + ui.Bold(hex.EncodeToString(edSK)))
+		printKeyLine(os.Stdout, "Recovered EdDSA private key: ", hex.AppendEncode(nil, edSK))
 
 		// load the eddsa private key in edSK and output the public key
-		_, edPK, err2 := edwards.PrivKeyFromScalar(edSK)
+		edPK, err2 := reconstruct.EdDSAPublicKey(edSK)
 		if err2 != nil {
 			panic("ed25519: internal error: setting scalar failed")
 		}
@@ -342,6 +343,23 @@ func run() int {
 	}
 
 	return 0
+}
+
+// printKeyLine writes label, then key in bold, then a newline, as one write from a buffer sized
+// up front, so the key text never becomes a Go string and no partial copy is left by a growing
+// buffer. key is the encoded key text (hex or WIF); it and the line are cleared after the write.
+// The output is the same as fmt.Println(label + ui.Bold(string(key))) for such text.
+func printKeyLine(w io.Writer, label string, key []byte) {
+	bold, reset := ui.AnsiCodes["bold"], ui.AnsiCodes["reset"]
+	line := make([]byte, 0, len(label)+len(bold)+len(key)+len(reset)+1)
+	line = append(line, label...)
+	line = append(line, bold...)
+	line = append(line, key...)
+	line = append(line, reset...)
+	line = append(line, '\n')
+	_, _ = w.Write(line)
+	wipe(line)
+	wipe(key)
 }
 
 // printInputHelp is shown on both no-input paths: the interactive prompt's "command

@@ -16,9 +16,19 @@ import (
 	"strings"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/reconstruct"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/secret"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/wif"
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/decred/dcrd/dcrec/edwards/v2"
+)
+
+// wipe, wipeInt and zeroPrivKey clear secret buffers, integers and library private keys. Tests
+// swap them to see what was cleared.
+var (
+	wipe        = secret.Wipe
+	wipeInt     = secret.WipeInt
+	zeroPrivKey = (*btcec.PrivateKey).Zero
 )
 
 // Deriver handles HD key derivation for recovered master keys
@@ -112,13 +122,19 @@ func (d *Deriver) deriveOne(rec AddressRecord) (DerivedRecord, error) {
 	if err != nil {
 		return result, err
 	}
+	// The child key stays in the record as hex and WIF strings, which cannot be cleared (see
+	// DerivedRecord). Only its byte form and the hex text it is encoded into are cleared here.
+	defer wipe(childSK)
 
-	result.PrivateKey = hex.EncodeToString(childSK)
+	// hex.EncodeToString would leave its own buffer behind; this one is cleared.
+	hexSK := hex.AppendEncode(make([]byte, 0, 2*len(childSK)), childSK)
+	result.PrivateKey = string(hexSK)
+	wipe(hexSK)
 	result.PublicKey = hex.EncodeToString(childPK)
 
 	// Electrum and most Bitcoin wallets import keys as WIF, not hex
 	if rec.Algorithm == AlgorithmECDSA && rec.Curve == CurveSecp256k1 {
-		result.WIF = wif.ToBitcoinWIF(bytes.Clone(childSK), false, true)
+		result.WIF = wif.ToBitcoinWIF(childSK, false, true)
 	}
 
 	return result, nil
@@ -127,6 +143,10 @@ func (d *Deriver) deriveOne(rec AddressRecord) (DerivedRecord, error) {
 // deriveChildKey derives a child private key using the direct scalar approach (BIP32)
 // For non-hardened derivation: child_sk = (parent_sk + IL) mod n
 // where IL = HMAC-SHA512(chainCode, parentPubKey || index)[:32]
+//
+// The returned private key is always a new slice the caller owns and should clear; the
+// intermediate keys along the path are cleared here. IL itself is not secret: anyone with the
+// xpub can compute it.
 func deriveChildKey(
 	masterSK []byte,
 	chainCode []byte,
@@ -142,7 +162,7 @@ func deriveChildKey(
 		if err != nil {
 			return nil, nil, err
 		}
-		return masterSK, childPK, nil
+		return bytes.Clone(masterSK), childPK, nil
 	}
 
 	// Get the curve order for modular arithmetic
@@ -153,6 +173,7 @@ func deriveChildKey(
 
 	// Start with master key
 	currentSK := new(big.Int).SetBytes(masterSK)
+	defer func() { wipeInt(currentSK) }()
 	currentPubKey := parentPubKey
 	currentChainCode := chainCode
 
@@ -193,14 +214,17 @@ func deriveChildKey(
 		}
 		childSK := new(big.Int).Add(currentSK, delta)
 		childSK.Mod(childSK, curveOrder)
+		wipeInt(currentSK)
+		currentSK = childSK
 
 		// Compute new public key for next iteration
-		childPubKey, err := computePublicKey(leftPadTo32Bytes(childSK), alg, curve)
+		childSKBytes := leftPadTo32Bytes(childSK)
+		childPubKey, err := computePublicKey(childSKBytes, alg, curve)
+		wipe(childSKBytes)
 		if err != nil {
 			return nil, nil, err
 		}
 
-		currentSK = childSK
 		currentPubKey = childPubKey
 		currentChainCode = IR
 	}
@@ -216,8 +240,8 @@ func computePublicKey(sk []byte, alg Algorithm, curve Curve) ([]byte, error) {
 	switch curve {
 	case CurveSecp256k1:
 		// Use btcec for secp256k1
-		privKey, _ := btcec.PrivKeyFromBytes(sk)
-		pubKey := privKey.PubKey()
+		privKey, pubKey := btcec.PrivKeyFromBytes(sk)
+		zeroPrivKey(privKey)
 		return pubKey.SerializeCompressed(), nil
 
 	case CurveEdwards25519:
@@ -227,9 +251,11 @@ func computePublicKey(sk []byte, alg Algorithm, curve Curve) ([]byte, error) {
 		scalar := new(big.Int).SetBytes(sk)
 		scalar.Mod(scalar, ec.N)
 
-		// Edwards.PrivKeyFromScalar requires the scalar to be within range
+		// EdDSAPublicKey requires the scalar to be within range
 		scalarBytes := leftPadTo32Bytes(scalar)
-		_, pubKey, err := edwards.PrivKeyFromScalar(scalarBytes)
+		wipeInt(scalar)
+		pubKey, err := reconstruct.EdDSAPublicKey(scalarBytes)
+		wipe(scalarBytes)
 		if err != nil {
 			return nil, fmt.Errorf("failed to derive EdDSA public key: %w", err)
 		}
@@ -331,16 +357,18 @@ func getCurveOrder(curve Curve) *big.Int {
 	}
 }
 
-// leftPadTo32Bytes pads a big.Int to 32 bytes with leading zeros
+// leftPadTo32Bytes pads a big.Int to 32 bytes with leading zeros, keeping the low 32 bytes of a
+// larger value. It writes straight into the result where it can, so no unpadded copy of a key is
+// left behind.
 func leftPadTo32Bytes(i *big.Int) []byte {
-	padded := make([]byte, 32)
 	if i == nil {
-		return padded
+		return make([]byte, 32)
 	}
-	bytes := i.Bytes()
-	if len(bytes) > 32 {
-		return bytes[len(bytes)-32:]
+	if (i.BitLen()+7)/8 <= 32 {
+		return i.FillBytes(make([]byte, 32))
 	}
-	copy(padded[32-len(bytes):], bytes)
+	b := i.Bytes()
+	padded := bytes.Clone(b[len(b)-32:])
+	wipe(b)
 	return padded
 }

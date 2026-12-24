@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -90,4 +91,19 @@ func TestReadPrivateKeys(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, [][]byte{[]byte("key-one"), []byte("key-two")}, keys)
 	})
+}
+
+// clearKeys zeroes every key file's contents in place.
+func TestClearKeys(t *testing.T) {
+	keys := [][]byte{bytes.Repeat([]byte{0xaa}, 40), {}, bytes.Repeat([]byte{0xbb}, 7)}
+	var seen int
+	origWipe := wipe
+	wipe = func(b []byte) { seen++; origWipe(b) }
+	t.Cleanup(func() { wipe = origWipe })
+
+	clearKeys(keys)
+	require.Equal(t, 3, seen)
+	for i, k := range keys {
+		require.Equal(t, make([]byte, len(k)), k, "key %d was not cleared", i)
+	}
 }
