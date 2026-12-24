@@ -13,14 +13,10 @@ import (
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
-	"github.com/decred/dcrd/dcrec/edwards/v2"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/ethereum/go-ethereum/accounts/keystore"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
-	"github.com/iofinnet/tss-lib/v3/crypto"
-	"github.com/iofinnet/tss-lib/v3/crypto/vss"
-	"github.com/iofinnet/tss-lib/v3/tss"
 	"golang.org/x/crypto/sha3"
 )
 
@@ -108,73 +104,20 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 		welp = fmt.Errorf("⚠ vault %s: no threshold available for reconstruction (pass -threshold)", vaultID)
 		return
 	}
-	vssSharesECDSA := make(vss.Shares, len(vaultAllSharesECDSA[vaultID]))
-	vssSharesEDDSA := make(vss.Shares, len(vaultAllSharesEDDSA[vaultID]))
 	if len(vaultAllSharesECDSA[vaultID]) < tPlus1 {
 		welp = fmt.Errorf("⚠ not enough shares to recover the key for vault %s: need %d distinct shares, have %d", vaultID, tPlus1, len(vaultAllSharesECDSA[vaultID]))
 		return
 	}
-	for i, el := range vaultAllSharesECDSA[vaultID] {
-		vssSharesECDSA[i] = &vss.Share{
-			Threshold: tPlus1 - 1,
-			ID:        el.ShareID,
-			Share:     el.Xi,
-		}
-	}
-	if vaultHasEDDSA[vaultID] {
-		for i, el := range vaultAllSharesEDDSA[vaultID] {
-			vssSharesEDDSA[i] = &vss.Share{
-				Threshold: tPlus1 - 1,
-				ID:        el.ShareID,
-				Share:     el.Xi,
-			}
-		}
-	}
 
-	// Re-construct the secret keys
-	var ecdsaSKI, eddsaSKI *big.Int
-	if ecdsaSKI, welp = vssSharesECDSA.ReConstruct(tss.S256()); welp != nil {
-		return
-	}
-	if vaultHasEDDSA[vaultID] {
-		if eddsaSKI, welp = vssSharesEDDSA.ReConstruct(tss.Edwards()); welp != nil {
-			return
-		}
-		eddsaSK = leftPadTo32Bytes(eddsaSKI)
-		eddsaSKI.SetInt64(0)
-	}
-	ecdsaSK = leftPadTo32Bytes(ecdsaSKI)
-	ecdsaSKI.SetInt64(0)
-
-	// The public keys derived from the recovered secrets must match the one in every share used.
-	scl := secp256k1.ModNScalar{}
-	scl.SetByteSlice(ecdsaSK)
-	privKey := secp256k1.NewPrivateKey(&scl)
-	pk := privKey.PubKey()
-	ecPKPt, err := crypto.NewECPoint(tss.S256(), pk.X(), pk.Y())
+	// Rebuild the keys and check them against the public key in every share used. The shares stay
+	// in res and are cleared by res.Wipe; the keys are cleared by the caller.
+	keys, err := res.MasterKeys(vaultID, tPlus1)
 	if err != nil {
 		welp = err
 		return
 	}
-	var edPKPt *crypto.ECPoint
-	if vaultHasEDDSA[vaultID] {
-		_, edPK, err := edwards.PrivKeyFromScalar(eddsaSK)
-		if err != nil {
-			welp = err
-			return
-		}
-		if edPKPt, err = crypto.NewECPoint(tss.Edwards(), edPK.X, edPK.Y); err != nil {
-			welp = err
-			return
-		}
-	}
-	if welp = res.VerifyRecoveredKeys(vaultID, ecPKPt, edPKPt); welp != nil {
-		// A key that fails the check is not the vault's: never hand it back.
-		clear(ecdsaSK)
-		clear(eddsaSK)
-		ecdsaSK, eddsaSK = nil, nil
-		return
-	}
+	ecdsaSK, eddsaSK = keys.ECDSA, keys.EdDSA
+	pk := keys.ECDSAPub
 
 	// encode Ethereum address for human sanity check
 	if _, address, welp = getTSSPubKeyForEthereum(pk.X(), pk.Y()); welp != nil {
@@ -192,11 +135,13 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 			welp = fmt.Errorf("⚠ could not create random uuid: %v", err2)
 			return
 		}
+		privKey := secp256k1.PrivKeyFromBytes(ecdsaSK)
 		key := &keystore.Key{
 			Id:         ksUuid,
 			Address:    common.HexToAddress(address),
 			PrivateKey: privKey.ToECDSA(),
 		}
+		privKey.Zero()
 		keyfile, err2 := keystore.EncryptKey(key, passwordForKS, keystore.StandardScryptN, keystore.StandardScryptP)
 		if err2 != nil {
 			welp = fmt.Errorf("⚠ could not create the wallet v3 file json: %v", err2)

@@ -32,6 +32,7 @@ jobs:
           - { package: ./internal/recoverypipeline, target: FuzzShareValidation }
           - { package: ./internal/ziputils, target: FuzzZipDiscovery }
           - { package: ./internal/hd, target: FuzzParseCSV }
+          - { package: ./internal/reconstruct, target: FuzzInterpolationMatchesVSS }
 
     env:
       FUZZ_TIME: ${{ github.event_name == 'pull_request' && '25s' || '4m' }}

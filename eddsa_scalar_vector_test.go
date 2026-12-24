@@ -14,6 +14,7 @@ import (
 	"github.com/decred/dcrd/dcrec/edwards/v2"
 	"github.com/stretchr/testify/require"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/reconstruct"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/solana"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/xrpl"
 )
@@ -45,8 +46,11 @@ func TestEdDSAScalarVector_MatchesRecoveryOutput(t *testing.T) {
 			sk, err := hex.DecodeString(v.Scalar)
 			require.NoError(t, err)
 
-			_, pk, err := edwards.PrivKeyFromScalar(sk)
+			pk, err := reconstruct.EdDSAPublicKey(sk)
 			require.NoError(t, err)
+			_, oldPK, err := edwards.PrivKeyFromScalar(sk)
+			require.NoError(t, err)
+			require.Equal(t, oldPK.SerializeCompressed(), pk.SerializeCompressed())
 			pub := pk.SerializeCompressed()
 			require.Equal(t, v.PublicKey, hex.EncodeToString(pub))
 

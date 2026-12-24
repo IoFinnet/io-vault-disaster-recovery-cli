@@ -5,6 +5,7 @@ go 1.25.10
 toolchain go1.27.5
 
 require (
+	filippo.io/edwards25519 v1.1.1
 	github.com/btcsuite/btcd/btcec/v2 v2.3.3
 	github.com/btcsuite/btcd/btcutil v1.1.6
 	github.com/charmbracelet/bubbletea v1.1.1
@@ -22,7 +23,6 @@ require (
 )
 
 require (
-	filippo.io/edwards25519 v1.1.1 // indirect
 	github.com/ProjectZKM/Ziren/crates/go-runtime/zkvm_runtime v0.0.0-20251001021608-1fe7b43fc4d6 // indirect
 	github.com/agl/ed25519 v0.0.0-20200305024217-f36fc4b53d43 // indirect
 	github.com/armfazh/h2c-go-ref v0.0.0-20220607205856-3348f2e48a0b // indirect
