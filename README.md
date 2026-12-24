@@ -49,8 +49,9 @@ The resulting executable(s) will be in the `bin/` folder. Windows may display a 
 
 ### Tests and fuzzing
 
-Run the tests with `make test`. Every input parser also has a Go fuzz target (`func FuzzXxx`);
-`go test` runs their seed inputs as ordinary tests. To fuzz one target locally:
+Run the tests with `make test`. Every input parser, and the key interpolation, also has a Go fuzz
+target (`func FuzzXxx`); `go test` runs their seed inputs as ordinary tests. To fuzz one target
+locally:
 
 ```bash
 go test -run='^$' -fuzz='^FuzzDecryptAndParseEnvelope$' -fuzztime=60s ./internal/dr
@@ -62,6 +63,7 @@ go test -run='^$' -fuzz='^FuzzDecryptAndParseEnvelope$' -fuzztime=60s ./internal
 | `./internal/recoverypipeline` | `FuzzSavedData`, `FuzzLegacyVault`, `FuzzBundleManifest`, `FuzzExpandBundle`, `FuzzReshareSelection`, `FuzzShareValidation` |
 | `./internal/ziputils` | `FuzzZipDiscovery` |
 | `./internal/hd` | `FuzzParseCSV` |
+| `./internal/reconstruct` | `FuzzInterpolationMatchesVSS` |
 
 An input that makes a target fail is saved under `testdata/fuzz/<target>/` in that package.
 Fix the bug and commit the file, so it stays a regression test. CI fuzzes every target for a
@@ -516,3 +518,90 @@ Using the derived keys:
 > **Input CSV Security**: The input CSV contains extended public keys (xpubs) which allow anyone to view your vault's total balance and transaction history. While it does not contain private keys, you should avoid sharing this file publicly.
 >
 > **Output CSV Security**: The recovered CSV file contains private keys and must be treated as highly confidential. Only generate this file on an air-gapped machine with no network connection. Never share this file with anyone, ever. Anyone with access to the private keys can steal your funds.
+
+## Memory
+
+While it runs, the tool holds secrets in memory: the mnemonics you type, the ML-KEM private
+keys, the decrypted shares and the recovered keys. It keeps them for as short a time as the
+recovery allows and overwrites the copies it controls once it is done with them:
+
+- the ML-KEM key seed and shared secret once a `.dr` file is decrypted, and the private key file
+  contents when the tool exits (CLI) or the request ends (browser UI)
+- the key derived from a mnemonic, the decrypted backup and the share data decoded from it, once
+  the shares are read, also when reading stops on an error
+- the shares, once the keys are reconstructed; shares that are not used (another vault, another
+  reshare, a duplicate, or all of them after an error) are cleared straight away
+- the values used to reconstruct the keys, which are computed on fixed-size numbers that are
+  cleared afterwards
+- the reconstructed keys and their hex and WIF text, once they are printed or exported
+- in the browser UI, the response, which is written into one buffer that holds the recovered
+  keys and the HD keys, once it is sent; the keys do not pass through Go's JSON encoder
+
+Errors about a share that cannot be read never quote the value. They name the file, the vault
+and the share where the tool knows them, and, where the decoder reports one, the byte offset
+within the share or the field. A malformed number inside a share comes with no offset. A mnemonic
+word that is not in the BIP-39 word list is reported by its position in the phrase, never the
+word itself.
+
+Some copies are out of the tool's reach. Go has no stable, cross-platform way to erase memory it
+manages; the `runtime/secret` package, which aims at this, is experimental and only available
+behind a `GOEXPERIMENT` setting, so the tool does not use it. What stays:
+
+- Go strings cannot be overwritten. The mnemonics, the wallet v3 password (the `-password` value,
+  or the password field of the browser UI's form), the share data inside a decrypted mobile or
+  legacy JSON backup and the HD child keys, as hex and as WIF text (in the CSV, in the derived
+  records and in the browser UI), are strings.
+- The Go runtime may copy data on its own, for example when a slice grows or a stack moves, and
+  libraries keep their own copies. The AES key schedule and the GCM state built from each ML-KEM
+  shared secret and mnemonic key, the ML-KEM decapsulation key, and the JSON and big-number
+  decoding of the shares are examples. The wallet v3 export encrypts the key from one buffer that
+  is cleared afterwards, and the AES-CTR step reads the key and writes only ciphertext, but the
+  scrypt state, the encryption key derived from the password and its AES key schedule are not
+  cleared: like the password, that key opens the exported file.
+- The secp256k1 and edwards25519 libraries copy the private key, or a recoding of it, into their
+  own stack frames when they compute a public key. Right after each such call the tool overwrites
+  2 KiB of the stack below it. This is best effort: whenever the runtime moves a stack, the old
+  copy is released without being overwritten, and that includes a move during the library call
+  and one caused by the overwrite itself. The scalars and buffers that hold keys and shares are
+  kept on the heap, which does not move, so a stack move does not leave copies of those; the
+  libraries' arithmetic still uses temporaries in their own stack frames, which the overwrite
+  clears on a best-effort basis.
+- In the browser UI the mnemonics and the private key file arrive as a web form, which Go's HTTP
+  server parses into its own buffers (multipart parts, and the pasted key as a string), and the
+  keys go back through the server's pooled write buffers to the browser, which keeps them for as
+  long as the page is open. After each recovery the server hands freed memory back to the
+  operating system, which helps but is not a guarantee.
+- The operating system can write any of this memory to swap or to a hibernation file.
+
+These copies are released when the process exits, without being overwritten, so the tool is
+meant to run for a short time on an isolated machine. Close the tool and the browser tab as soon
+as you have your keys, and use a machine with encrypted swap or none, and with hibernation turned
+off.
+
+The `-password` flag is visible to other users of the machine in the process list (`ps`), and
+your shell may save it in its history. The tool has no password prompt for the wallet v3 export,
+so on a shared machine leave out `-export` and `-password` and import the printed key into your
+wallet instead, or clear the shell history afterwards.
+
+A Go program that crashes prints a stack trace and exits. It writes a core dump (unix) only when
+the `GOTRACEBACK` environment variable is set to `crash`, and on Windows it reaches Windows Error
+Reporting only when `GOTRACEBACK` is set to `wer`. Leave `GOTRACEBACK` unset when you run the
+tool. Tools that dump a running process from outside (`gcore`, a debugger, Task Manager's
+"Create dump file", `procdump`) do not depend on this setting.
+
+When it starts, the tool also turns off core dumps on every unix system (Linux, macOS, FreeBSD and
+the others) by setting the core file size limit to zero, so even with `GOTRACEBACK=crash` a crash
+does not write its memory to disk. On Linux, a browser that `-web` starts, rather than one that
+was already running, inherits that limit and writes no core dumps either until it is closed. On
+Linux the tool also marks itself non-dumpable: other programs running as the same user, including
+debuggers such as `gdb` or `dlv`, cannot attach to it or read its memory through `/proc` without
+root or extra privileges. If either step fails, the tool prints a warning and carries on. macOS
+(`PT_DENY_ATTACH`) and FreeBSD (`procctl`) have similar settings the tool does not use yet. On
+Windows the tool changes nothing. With `GOTRACEBACK` unset or set to anything but `wer`, a crash
+of the tool does not reach Windows Error Reporting, so its `LocalDumps` setting does not apply. A
+debugger or dump tool attached to the running process can still capture its memory, so check
+that none runs on the machine you use.
+
+The tool does not lock its memory (`mlock`) to keep it out of swap. Go decides where heap data
+lives, so locking the few buffers the tool controls would leave the other copies unprotected,
+and default lock limits are small. Encrypted or disabled swap covers all of it.
