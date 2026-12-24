@@ -21,6 +21,7 @@ import (
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/reconstruct"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/secret"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/solana"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/web"
@@ -92,6 +93,8 @@ func clearKeys(keys [][]byte) {
 
 // run returns an exit code instead of calling os.Exit, so deferred cleanup runs on every path.
 func run() int {
+	hardenProcess()
+
 	vaultID := flag.String("vault-id", "", "(Optional) The vault id to export the keys for.")
 	nonceOverride := flag.Int("nonce", -1, "(Optional) Reshare Nonce override for legacy mnemonic-encrypted JSON files. Try it if the tool advises you to do so.")
 	requestIDOverride := flag.String("request-id", "", "(Optional) Request id override for Virtual Signer .dr files / v4 JSON exports. Try it if the tool advises you to do so.")
@@ -360,6 +363,19 @@ func printKeyLine(w io.Writer, label string, key []byte) {
 	_, _ = w.Write(line)
 	wipe(line)
 	wipe(key)
+}
+
+// hardenProcess turns off core dumps before any secret is read. A failure is reported and the
+// run goes on: the tool is still usable, and the README says what the setting protects against.
+//
+// On Linux it also makes the process non-dumpable, which makes its /proc files owned by root.
+// Anything that re-executes the tool in a new user namespace and writes the child's uid_map from
+// this process must therefore do so before this call, or set the process dumpable again around
+// it.
+func hardenProcess() {
+	if err := secret.DisableCoreDumps(); err != nil {
+		fmt.Fprintln(os.Stderr, ui.PlainTextf("⚠ %v", err))
+	}
 }
 
 // printInputHelp is shown on both no-input paths: the interactive prompt's "command
