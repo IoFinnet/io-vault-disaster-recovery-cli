@@ -1,17 +1,216 @@
 name: Build and Release
 
+# A push to master builds, checks and, if there are releasable commits, publishes a release.
+# Pull requests and manual runs do the same up to the release files (binaries, archives, SBOMs,
+# SHA256SUMS) and stop there: nothing is signed, attested or published. docs/release.md explains
+# every stage and how users verify a release.
 on:
   push:
     branches:
       - master
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
 
-# Three stages, so nothing is published until every binary that can run on a hosted runner has
-# reproduced the known-answer set (testdata/kat):
-#   build    builds every release target once and keeps bin/ as an artifact;
-#   kat      runs the macOS, Windows and Linux ARM64 binaries from that artifact on their own OS;
-#   release  takes the same artifact, and publishes only when build and every kat run passed.
-# The FreeBSD binaries are built and published but never executed: GitHub has no FreeBSD runner.
+# Every job states its own permissions; this is the default for any job that does not.
+permissions:
+  contents: read
+
+# A newer pull request run replaces an older one. Pushes and manual runs never wait for each
+# other here: only the release job is serialised (see its concurrency group), so a release
+# waiting for approval does not hold up the build and checks of later pushes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Both builders keep Go modules at this one path. -trimpath cannot rewrite the paths of
+  # assembly files that a dependency #includes from outside the including package (today
+  # gnark-crypto, through go-ethereum), so the module cache location ends up in the binary.
+  GOMODCACHE: /tmp/recovery-tool-gomodcache
+  # go.mod and go.sum only: no go.work file, no vendor directory, no edits to go.mod or go.sum.
+  GOWORK: "off"
+  GOFLAGS: -mod=readonly
+
+# Stages:
+#   plan               push to master only: works out the next version (release-me dry run) and
+#                      writes it with the changes to the job summary. With a version to release,
+#                      it also fails unless the "release" environment is protected. No version:
+#                      kat, required-checks and release are skipped, so no approval is requested.
+#   verify             go.sum matches the downloaded modules; govulncheck finds nothing reachable;
+#                      every action is pinned to a commit SHA; shellcheck on the release scripts.
+#   build              builds every target once (the release binaries) and their SBOMs.
+#   rebuild            builds every target again in a pinned golang container, offline.
+#   reproduce          fails unless both builds, and the release files packaged from each, are
+#                      byte-identical. Outputs the digest of the build it compared. Keeps the
+#                      release files of a dry run as an artifact.
+#   kat                runs the macOS, Windows and Linux ARM64 release binaries on their own OS
+#                      against the known-answer set (push to master with a version to release
+#                      only; kat.yml covers pull requests).
+#   required-checks    with a version to release: waits for the Go Test and CodeQL workflows on
+#                      the same commit, then checks that the planned version is still the next
+#                      one, so a run overtaken by a newer release fails before approval.
+#   release            in the "release" environment, only when plan found a version: checks
+#                      it signs the build reproduce compared, signs SHA256SUMS, attests every
+#                      file, tags the built commit, uploads everything to a draft release,
+#                      checks the draft and only then publishes it.
+# The FreeBSD binaries are built, reproduced and published but never executed: GitHub has no
+# FreeBSD runner.
+#
+# Egress: every Linux job blocks outbound traffic except the endpoints it lists (harden-runner
+# community tier, x64 runners only). The GitHub Actions service itself (artifacts, the job's
+# OIDC token, logs) is allowed by harden-runner without being listed. docs/release.md says why
+# each endpoint is needed.
 jobs:
+  plan:
+    name: Plan the release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read    # releases, tags and commits for the version; checkout
+      actions: read     # the protection rules of the release environment
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Harden the runner (block all but the listed endpoints)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # Works out the next version from the conventional commits since the last release,
+      # without creating anything. No version means nothing to release.
+      - name: Next version (dry run)
+        id: next
+        uses: dev-build-deploy/release-me@2cdc1871ff54247a5b7445e3b9c00a946787c98a # v0.17.0
+        with:
+          token: ${{ github.token }}
+          prefix: v
+          versioning: semver
+          create-release: false
+
+      - name: Version and changes
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANNED: ${{ steps.next.outputs.incremented-version }}
+          PREVIOUS: ${{ steps.next.outputs.previous-version }}
+        run: |
+          version="${PLANNED#v}"
+          if [ -n "$version" ] && ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release-me planned '$PLANNED', which is not a plain semantic version."
+            exit 1
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          if [ -z "$version" ]; then
+            echo "Nothing to release on $GITHUB_SHA." >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "## Release v$version (previous: $PREVIOUS)"
+            echo
+            echo "Commit: $GITHUB_SHA. The release job waits for approval in the \`release\` environment."
+            echo
+            echo "### Changes"
+            gh api "repos/$GITHUB_REPOSITORY/compare/$PREVIOUS...$GITHUB_SHA" \
+              --jq '.commits[] | "- " + (.commit.message | split("\n")[0])' ||
+              echo "(could not list the commits since $PREVIOUS)"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      # A commit that needs no new version may already carry a release tag: then that release
+      # must be complete. A release that stopped halfway fails here instead of passing as
+      # "nothing to release". (This token does not see drafts; the release job checks those.)
+      - name: An earlier release of this commit is complete
+        if: steps.version.outputs.version == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" \
+            --jq ".[] | select(.object.sha == \"$GITHUB_SHA\") | .ref | ltrimstr(\"refs/tags/v\")")"
+          for version in $tags; do
+            scripts/release/check-release.sh "$GITHUB_REPOSITORY" "$version" "$GITHUB_SHA" published
+          done
+
+      # GitHub creates a missing environment on first use with no protection, so this fails the
+      # run before the release job could start in an unprotected environment.
+      - name: The release environment is protected
+        if: steps.version.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release/check-environment.sh "$GITHUB_REPOSITORY" release master
+
+  verify:
+    name: Verify modules and vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner (block all but the listed endpoints)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            raw.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            proxy.golang.org:443
+            sum.golang.org:443
+            vuln.go.dev:443
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # No module cache: every module is downloaded again and checked against go.sum.
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Downloaded modules match go.sum
+        run: |
+          go mod download
+          go mod verify
+
+      # Installed by exact version, checked against sum.golang.org. The govulncheck action is
+      # not used: it installs govulncheck@latest.
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+      # A tag can be moved to other code; a full commit SHA cannot. Local actions (./) are part
+      # of the commit.
+      - name: Every action is pinned to a full commit SHA
+        run: |
+          unpinned="$(grep -nE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows/*.yml .github/workflows/*.yaml |
+            grep -vE 'uses:[[:space:]]*\./' |
+            grep -vE 'uses:[[:space:]]*[^@[:space:]]+@[0-9a-f]{40}([[:space:]]|$)' || true)"
+          if [ -n "$unpinned" ]; then
+            echo "::error::Actions not pinned to a full commit SHA:"
+            echo "$unpinned"
+            exit 1
+          fi
+
+      # The shellcheck the runner image provides.
+      - name: shellcheck the release scripts
+        run: |
+          shellcheck --version
+          shellcheck scripts/release/*.sh
+
   build:
     name: Build
     runs-on: ubuntu-latest
@@ -19,20 +218,33 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+      - name: Harden the runner (block all but the listed endpoints)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            raw.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            proxy.golang.org:443
+            sum.golang.org:443
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      # No build or module cache: a release never starts from a cache a pull request could have
+      # written.
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
+          cache: false
 
       - name: Build all binaries
         run: make build
+
+      - name: SBOM for each binary
+        run: make sbom
 
       # The linux-amd64 binary runs here, on the machine that built it. Standard library Python only.
       - name: Known-answer check of the linux-amd64 release binary
@@ -42,12 +254,147 @@ jobs:
         with:
           name: release-binaries
           path: bin/
+          # The release job downloads this one, possibly after waiting up to 30 days for approval
+          # (GitHub's limit for a pending deployment).
+          retention-days: 30
+          if-no-files-found: error
+
+  rebuild:
+    name: Independent rebuild
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      # The official Go image for the toolchain in go.mod, pinned by digest (multi-arch index).
+      # Update it together with the toolchain line in go.mod: the build runs with GOPROXY=off
+      # and no network, so the Makefile cannot download the go.mod toolchain and the build fails
+      # if the image has another Go.
+      GOLANG_IMAGE: golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50
+    steps:
+      - name: Harden the runner (block all but the listed endpoints)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          # Docker Hub: registry and token endpoints, then the layer storage the registry
+          # redirects to (Docker documents all three storage hosts; which one serves a layer
+          # can change).
+          allowed-endpoints: >
+            github.com:443
+            registry-1.docker.io:443
+            auth.docker.io:443
+            production.cloudflare.docker.com:443
+            production.cloudfront.docker.com:443
+            docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com:443
+            proxy.golang.org:443
+
+      # Checked out to a different directory than the build job's, as another check that no
+      # path reaches the binaries.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          path: rebuild-src
+
+      - name: Pull the pinned Go image
+        run: docker pull "$GOLANG_IMAGE"
+
+      # Modules go to a Docker volume mounted at the same path as the build job's module cache.
+      - name: Download modules (network)
+        working-directory: rebuild-src
+        run: |
+          docker run --rm \
+            -e GOMODCACHE -e GOWORK -e GOFLAGS \
+            -v rebuild-gomodcache:"$GOMODCACHE" \
+            -v "$PWD:/src" -w /src \
+            "$GOLANG_IMAGE" go mod download
+
+      # No network: the build uses the image's Go and the modules downloaded above, nothing else.
+      # The volume is writable on purpose: the Go command may write to the module cache (locks,
+      # extracted files) even when every module is there, and with no network nothing from
+      # outside can reach it.
+      - name: Build all binaries (no network)
+        working-directory: rebuild-src
+        run: |
+          docker run --rm --network none \
+            -e GOMODCACHE -e GOPROXY=off \
+            -v rebuild-gomodcache:"$GOMODCACHE" \
+            -v "$PWD:/src" -w /src \
+            "$GOLANG_IMAGE" make build
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rebuilt-binaries
+          path: rebuild-src/bin/
+          retention-days: 7
+          if-no-files-found: error
+
+  reproduce:
+    name: Reproducible build and release files
+    needs: [build, rebuild]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      build-digest: ${{ steps.digest.outputs.digest }}
+    steps:
+      - name: Harden the runner (block all but the listed endpoints)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-binaries
+          path: build-a
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rebuilt-binaries
+          path: build-b
+
+      - name: The two builds are byte-identical
+        run: scripts/release/compare.sh build-a build-b
+
+      # The release job signs and publishes the release-binaries artifact; it checks that what
+      # it downloaded gives this digest, so it publishes exactly the build compared here.
+      - name: Digest of the compared build
+        id: digest
+        run: |
+          digest="$(scripts/release/digest.sh build-a)"
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+          echo "release-binaries digest: $digest"
+
+      # The release job runs the same script with the real version. The SBOMs come from the
+      # build job for both sets, so this compares the archives and SHA256SUMS.
+      - name: Package both builds (dry run)
+        run: |
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
+          cp -R build-a/sbom build-b/sbom
+          scripts/release/package.sh 0.0.0-dryrun build-a dist-a
+          scripts/release/package.sh 0.0.0-dryrun build-b dist-b
+
+      - name: The release files are byte-identical
+        run: scripts/release/compare.sh dist-a dist-b
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files-dry-run
+          path: dist-a/
           retention-days: 7
           if-no-files-found: error
 
   kat:
     name: Known-answer check on ${{ matrix.os }}
-    needs: build
+    needs: [plan, build]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/master' &&
+      needs.plan.outputs.version != ''
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     permissions:
@@ -70,13 +417,10 @@ jobs:
             binary: recovery-tool-linux-arm64
             flags: ""
 
+    # None of these runners can block egress with the harden-runner community tier (macOS and
+    # Windows: audit only; ARM: not supported). The jobs hold no write permission and their
+    # output is a pass or fail, not a file that is published.
     steps:
-      - name: Harden the runner (Audit all outbound calls)
-        if: runner.os == 'Linux' && runner.arch == 'X64'
-        uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
-        with:
-          egress-policy: audit
-
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -89,130 +433,301 @@ jobs:
           path: bin
 
       - name: Known-answer check of the release binary
-        shell: bash
+        env:
+          BINARY: ${{ matrix.binary }}
+          FLAGS: ${{ matrix.flags }}
         run: |
-          chmod +x "bin/${{ matrix.binary }}"
-          python -I testdata/kat/run-binary.py --binary "bin/${{ matrix.binary }}" ${{ matrix.flags }}
+          chmod +x "bin/$BINARY"
+          # FLAGS is empty or a single flag from the matrix above.
+          # shellcheck disable=SC2086
+          python -I testdata/kat/run-binary.py --binary "bin/$BINARY" $FLAGS
 
-  build_and_release:
-    name: Build and Release
-    needs: [build, kat]
+  required-checks:
+    name: Required checks on this commit
+    needs: plan
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/master' &&
+      needs.plan.outputs.version != ''
     runs-on: ubuntu-latest
+    timeout-minutes: 70
     permissions:
-      contents: write       # create the release and upload the binaries
-      pull-requests: read   # release notes
-      id-token: write       # signs the provenance attestation through Sigstore
-      attestations: write   # stores the attestation on this repository
+      actions: read     # list the workflow runs of this commit
+      contents: read    # checkout, whether a workflow file exists at this commit; releases and tags
     steps:
-      - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+      - name: Harden the runner (block all but the listed endpoints)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      # The binaries the kat jobs ran, not a rebuild.
+      # The tests (Linux, plus the Windows smoke tests) and CodeQL run in their own workflows on
+      # the same push; this waits for them and fails if either did not pass. The Go module
+      # check is required once its workflow exists. govulncheck and go mod verify run in the
+      # verify job above.
+      - name: Go Test, CodeQL and Go modules passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TIMEOUT_SECONDS: "3600"
+        run: |
+          scripts/release/require-workflows.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" \
+            .github/workflows/test.yml \
+            .github/workflows/codeql.yml \
+            '?.github/workflows/go-modules.yml'
+
+      # This job ends before the release job asks for approval. If a newer release was published
+      # since the plan (two releasable merges in a row: the first one's release went out while
+      # this run waited here), the planned version is stale and the release job would fail after
+      # being approved. Fail here instead. A release published after this point is still caught
+      # by the same check in the release job, after approval.
+      - name: Next version, again
+        id: recheck
+        uses: dev-build-deploy/release-me@2cdc1871ff54247a5b7445e3b9c00a946787c98a # v0.17.0
+        with:
+          token: ${{ github.token }}
+          prefix: v
+          versioning: semver
+          create-release: false
+
+      - name: The planned version is still the next one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          RECHECKED: ${{ steps.recheck.outputs.incremented-version }}
+        run: scripts/release/check-version.sh "$GITHUB_REPOSITORY" "$VERSION" "$RECHECKED" "$GITHUB_SHA"
+
+  release:
+    name: Release
+    needs: [plan, verify, build, reproduce, kat, required-checks]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/master' &&
+      needs.plan.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One release at a time, never cancelled. GitHub keeps at most one more release job
+    # pending in this group: a newer one replaces it, and the newer run's version covers the
+    # same commits.
+    concurrency:
+      group: ${{ github.workflow }}-release
+      cancel-in-progress: false
+    # Required reviewers and the master-only deployment rule are set on this environment in the
+    # repository settings (docs/release.md, "Settings a repository admin keeps"); the plan job
+    # fails if they are missing.
+    environment: release
+    permissions:
+      contents: write       # create the tag and the release, upload its files
+      id-token: write       # Sigstore signing certificate for SHA256SUMS and the attestations
+      attestations: write   # stores the attestations on this repository
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: v${{ needs.plan.outputs.version }}
+    steps:
+      - name: Harden the runner (block all but the listed endpoints)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            uploads.github.com:443
+            release-assets.githubusercontent.com:443
+            tuf-repo-cdn.sigstore.dev:443
+            fulcio.sigstore.dev:443
+            rekor.sigstore.dev:443
+            timestamp.sigstore.dev:443
+
+      # package.sh takes the commit time from git; the scripts run from here. (release-me does not
+      # use the checkout: it reads .github/release.yml through the API at github.context.ref.)
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # The binaries the reproduce and kat jobs checked, not a rebuild.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-binaries
           path: bin
 
-      - name: Calculate SHA256
+      - name: These are the binaries reproduce compared
+        env:
+          EXPECTED: ${{ needs.reproduce.outputs.build-digest }}
         run: |
-          # Calculate SHA256 of the original binaries
-          sha256sum ./bin/recovery-tool-linux-amd64 | cut -d' ' -f1 > ./bin/recovery-tool-linux-amd64.sha256
-          sha256sum ./bin/recovery-tool-linux-arm64 | cut -d' ' -f1 > ./bin/recovery-tool-linux-arm64.sha256
-          sha256sum ./bin/recovery-tool-freebsd-amd64 | cut -d' ' -f1 > ./bin/recovery-tool-freebsd-amd64.sha256
-          sha256sum ./bin/recovery-tool-freebsd-arm64 | cut -d' ' -f1 > ./bin/recovery-tool-freebsd-arm64.sha256
-          sha256sum ./bin/recovery-tool-mac | cut -d' ' -f1 > ./bin/recovery-tool-mac.sha256
-          sha256sum ./bin/recovery-tool.exe | cut -d' ' -f1 > ./bin/recovery-tool.exe.sha256
-          
-          # Set executable permissions on all binaries (except Windows .exe)
-          chmod +x ./bin/recovery-tool-linux-amd64
-          chmod +x ./bin/recovery-tool-linux-arm64
-          chmod +x ./bin/recovery-tool-freebsd-amd64
-          chmod +x ./bin/recovery-tool-freebsd-arm64
-          chmod +x ./bin/recovery-tool-mac
+          actual="$(scripts/release/digest.sh bin)"
+          if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::The downloaded binaries (digest $actual) are not the build the reproduce job compared ('$EXPECTED')."
+            exit 1
+          fi
+          echo "Digest $actual matches the reproduce job."
 
-      - name: Release
+      # The plan was made before the approval. If another run released in between, or an
+      # earlier attempt left a draft release behind, the version is no longer the planned one.
+      - name: Next version, again
+        id: recheck
+        uses: dev-build-deploy/release-me@2cdc1871ff54247a5b7445e3b9c00a946787c98a # v0.17.0
+        with:
+          token: ${{ github.token }}
+          prefix: v
+          versioning: semver
+          create-release: false
+
+      # If this release is already published (this is "Re-run failed jobs" after a run that
+      # published it and then failed), the script checks the published release, outputs
+      # state=published and every step below is skipped: nothing is signed, tagged or uploaded
+      # again.
+      - name: The version is still the planned one
+        id: planned
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECHECKED: ${{ steps.recheck.outputs.incremented-version }}
+        run: scripts/release/check-version.sh "$GITHUB_REPOSITORY" "$VERSION" "$RECHECKED" "$GITHUB_SHA" >>"$GITHUB_OUTPUT"
+
+      # Before anything is signed or tagged: no draft release and no v* tag newer than the
+      # newest release without a release of its own. Either one is what an attempt that stopped
+      # halfway leaves behind. Skipped on the published re-run, which creates nothing.
+      - name: No release attempt was left halfway
+        if: steps.planned.outputs.state == 'planned'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release/check-leftovers.sh "$GITHUB_REPOSITORY"
+
+      - name: Release files
+        if: steps.planned.outputs.state == 'planned'
+        run: SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" scripts/release/package.sh "$VERSION" bin dist
+
+      - name: Install cosign
+        if: steps.planned.outputs.state == 'planned'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.5
+
+      # Keyless: the certificate names this workflow on master, and the bundle holds the
+      # certificate, the signature, the Rekor inclusion proof and a timestamp, so users can
+      # verify it offline.
+      - name: Sign SHA256SUMS
+        if: steps.planned.outputs.state == 'planned'
+        run: |
+          cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+          cosign verify-blob --bundle dist/SHA256SUMS.sigstore.json \
+            --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/build_and_release.yaml@refs/heads/master" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            dist/SHA256SUMS
+
+      # Before the tag and the release exist, so a failed attestation creates nothing.
+      # gh attestation verify <file> --repo IoFinnet/io-vault-disaster-recovery-cli
+      - name: Attest build provenance
+        if: steps.planned.outputs.state == 'planned'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            bin/recovery-tool-linux-amd64
+            bin/recovery-tool-linux-arm64
+            bin/recovery-tool-freebsd-amd64
+            bin/recovery-tool-freebsd-arm64
+            bin/recovery-tool-mac
+            bin/recovery-tool.exe
+            dist/*.tar.gz
+            dist/*.cdx.json
+            dist/SHA256SUMS
+
+      # release-me creates a release for refs/heads/master, which by then may have moved past
+      # the commit that was built and checked. Creating the tag first, on this exact commit,
+      # makes the release use it.
+      - name: Tag the built commit
+        if: steps.planned.outputs.state == 'planned'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if existing="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha' 2>&1)"; then
+            echo "::error::Tag $TAG already exists (it points at $existing). An earlier attempt stopped halfway: delete its draft release, have a repository admin delete the tag (the v* tag ruleset restricts deletions), then re-run all jobs. A published release's tag cannot be deleted while release immutability is on. See docs/release.md, \"If a release fails halfway\"."
+            exit 1
+          elif [[ "$existing" != *"(HTTP 404)"* ]]; then
+            echo "::error::Cannot check whether tag $TAG exists: $existing"
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" --silent
+          tagged="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')"
+          if [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag $TAG points at $tagged, not at $GITHUB_SHA."
+            exit 1
+          fi
+          echo "Tagged $GITHUB_SHA as $TAG."
+
+      # A draft: nobody sees the release, and it is not "latest", until every file is uploaded
+      # and checked below.
+      - name: Create the draft release
+        if: steps.planned.outputs.state == 'planned'
         id: release
         uses: dev-build-deploy/release-me@2cdc1871ff54247a5b7445e3b9c00a946787c98a # v0.17.0
         with:
           token: ${{ github.token }}
           prefix: v
           versioning: semver
-          
-      - name: Compress Binaries with Version
-        if: ${{ steps.release.outputs.created }}
-        run: |
-          # Get tag name without leading 'v'
-          VERSION="${{ fromJSON(steps.release.outputs.release).tag_name }}"
-          VERSION="${VERSION#v}"
-          
-          # Compress the binaries with version in filename using maximum compression (level 9)
-          tar -I 'gzip -9' -cf "./bin/recovery-tool-linux-amd64-${VERSION}.tar.gz" -C ./bin recovery-tool-linux-amd64
-          tar -I 'gzip -9' -cf "./bin/recovery-tool-linux-arm64-${VERSION}.tar.gz" -C ./bin recovery-tool-linux-arm64
-          tar -I 'gzip -9' -cf "./bin/recovery-tool-freebsd-amd64-${VERSION}.tar.gz" -C ./bin recovery-tool-freebsd-amd64
-          tar -I 'gzip -9' -cf "./bin/recovery-tool-freebsd-arm64-${VERSION}.tar.gz" -C ./bin recovery-tool-freebsd-arm64
-          tar -I 'gzip -9' -cf "./bin/recovery-tool-mac-${VERSION}.tar.gz" -C ./bin recovery-tool-mac
-          tar -I 'gzip -9' -cf "./bin/recovery-tool-windows-${VERSION}.tar.gz" -C ./bin recovery-tool.exe
+          draft: true
 
-      - name: Upload binary files to release
-        if: ${{ steps.release.outputs.created }}
-        run: |
-          # Get version for filenames
-          VERSION="${{ fromJSON(steps.release.outputs.release).tag_name }}"
-          VERSION="${VERSION#v}"
-          
-          # Upload files with version in filename
-          gh release upload ${{ fromJSON(steps.release.outputs.release).tag_name }} "./bin/recovery-tool-linux-amd64-${VERSION}.tar.gz"
-          gh release upload ${{ fromJSON(steps.release.outputs.release).tag_name }} "./bin/recovery-tool-linux-arm64-${VERSION}.tar.gz"
-          gh release upload ${{ fromJSON(steps.release.outputs.release).tag_name }} "./bin/recovery-tool-freebsd-amd64-${VERSION}.tar.gz"
-          gh release upload ${{ fromJSON(steps.release.outputs.release).tag_name }} "./bin/recovery-tool-freebsd-arm64-${VERSION}.tar.gz"
-          gh release upload ${{ fromJSON(steps.release.outputs.release).tag_name }} "./bin/recovery-tool-mac-${VERSION}.tar.gz"
-          gh release upload ${{ fromJSON(steps.release.outputs.release).tag_name }} "./bin/recovery-tool-windows-${VERSION}.tar.gz"
+      - name: Upload the release files
+        if: steps.planned.outputs.state == 'planned'
         env:
-          GITHUB_TOKEN: ${{ github.TOKEN }}
-
-      - name: Update GitHub Release with sha256sum
-        if: ${{ steps.release.outputs.created }}
+          GH_TOKEN: ${{ github.token }}
+          CREATED: ${{ steps.release.outputs.created }}
+          RELEASE: ${{ steps.release.outputs.release }}
         run: |
-          gh release edit ${{ fromJSON(steps.release.outputs.release).tag_name }} \
-            --notes "$(gh release view ${{ fromJSON(steps.release.outputs.release).tag_name }} --json body -q '.body')
+          created_tag="$(jq -r '.tag_name // empty' <<<"$RELEASE")"
+          created_draft="$(jq -r '.draft' <<<"$RELEASE")"
+          if [ "$CREATED" != "true" ] || [ "$created_tag" != "$TAG" ] || [ "$created_draft" != "true" ]; then
+            echo "::error::Expected draft release $TAG, release-me created '${created_tag}' (draft: ${created_draft})."
+            exit 1
+          fi
+          gh release upload "$TAG" dist/*.tar.gz dist/*.cdx.json dist/SHA256SUMS dist/SHA256SUMS.sigstore.json
+
+      - name: Add the SHA-256 of each binary to the release notes
+        if: steps.planned.outputs.state == 'planned'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sum() { awk -v f="$1" '$2 == f { print $1 }' dist/SHA256SUMS; }
+          body="$(gh release view "$TAG" --json body -q '.body')"
+          gh release edit "$TAG" --notes "$body
 
           ## Attached Binaries
           recovery-tool-mac - macOS build (Apple Silicon)
-          sha256sum: $(cat ./bin/recovery-tool-mac.sha256)
+          sha256sum: $(sum recovery-tool-mac)
 
           recovery-tool-linux-amd64 - Linux build (x86-64)
-          sha256sum: $(cat ./bin/recovery-tool-linux-amd64.sha256)
+          sha256sum: $(sum recovery-tool-linux-amd64)
 
           recovery-tool-linux-arm64 - Linux build (ARM64)
-          sha256sum: $(cat ./bin/recovery-tool-linux-arm64.sha256)
+          sha256sum: $(sum recovery-tool-linux-arm64)
 
           recovery-tool-freebsd-amd64 - FreeBSD build (x86-64)
-          sha256sum: $(cat ./bin/recovery-tool-freebsd-amd64.sha256)
+          sha256sum: $(sum recovery-tool-freebsd-amd64)
 
           recovery-tool-freebsd-arm64 - FreeBSD build (ARM64)
-          sha256sum: $(cat ./bin/recovery-tool-freebsd-arm64.sha256)
+          sha256sum: $(sum recovery-tool-freebsd-arm64)
 
           recovery-tool.exe - Windows build (x86-64)
-          sha256sum: $(cat ./bin/recovery-tool.exe.sha256)"
+          sha256sum: $(sum recovery-tool.exe)
+
+          ## Verify
+          SHA256SUMS lists every file of this release and every binary in the archives. It is
+          signed (SHA256SUMS.sigstore.json), each file has a build provenance attestation, and
+          each binary has a CycloneDX SBOM. How to check them:
+          $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/master/docs/release.md"
+
+      - name: The draft is complete
+        if: steps.planned.outputs.state == 'planned'
         env:
           GH_TOKEN: ${{ github.token }}
+        run: scripts/release/check-release.sh "$GITHUB_REPOSITORY" "$VERSION" "$GITHUB_SHA" draft dist
 
-      # Last, so a failed attestation never leaves a published release without its archives.
-      # Users can check a downloaded file (archive or extracted binary) with:
-      # gh attestation verify <file> --repo IoFinnet/io-vault-disaster-recovery-cli
-      - name: Attest build provenance
-        if: ${{ steps.release.outputs.created }}
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            ./bin/recovery-tool-linux-amd64
-            ./bin/recovery-tool-linux-arm64
-            ./bin/recovery-tool-freebsd-amd64
-            ./bin/recovery-tool-freebsd-arm64
-            ./bin/recovery-tool-mac
-            ./bin/recovery-tool.exe
-            ./bin/recovery-tool-*.tar.gz
+      - name: Publish the release
+        if: steps.planned.outputs.state == 'planned'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release edit "$TAG" --draft=false --latest
+          scripts/release/check-release.sh "$GITHUB_REPOSITORY" "$VERSION" "$GITHUB_SHA" published

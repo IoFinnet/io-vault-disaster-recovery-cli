@@ -1,12 +1,16 @@
 version: 2
 updates:
   # The third-party actions are pinned to commit SHAs, so Dependabot keeps them
-  # current. One grouped PR per round.
+  # current. One grouped PR per round. A new release waits a week before it is
+  # proposed, so a compromised release is more likely to be found and pulled
+  # before it reaches the release workflow.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     groups:
       github-actions:
         patterns:
