@@ -255,6 +255,10 @@ def run_case(binary: Path, case: dict, expected: dict, use_pty: bool, conpty: Pa
 
 
 def main() -> int:
+    # Problems quote the tool's output, box-drawing characters included; a Windows console's
+    # code page cannot print those.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--binary", required=True, type=Path, help="recovery-tool binary to check")
     ap.add_argument("--no-pty", action="store_true", help="skip cases that need a typed phrase")
