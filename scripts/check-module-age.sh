@@ -3,21 +3,31 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Full license text available in LICENSE file in repository root.
 #
-# Refuses module versions that are new to go.sum and were published less than MIN_AGE_DAYS ago,
-# so a hand-made update gets the same wait as a Dependabot one (docs/dependencies-go.md).
+# Refuses module versions that are new to go.sum and appeared less than MIN_AGE_DAYS ago, so a
+# hand-made update gets the same wait as a Dependabot one (docs/dependencies-go.md).
 #
 # Usage: scripts/check-module-age.sh <go.sum of the base branch>
 #
-# The publication time comes from the module proxy (proxy.golang.org/<module>/@v/<version>.info).
-# A version that must go in sooner, such as a security fix, is listed with its reason in
-# .github/go-module-age-exceptions, so the exception is reviewed in the same pull request.
+# Which date counts. The module proxy's .info Time is the commit time for a module fetched from
+# git, so a tag pushed today on an old commit looks old there. What counts is when the version
+# first appeared, which the module index (index.golang.org) records:
+#   1. a version whose proxy Time is less than MIN_AGE_DAYS old is too new, with no more lookups;
+#   2. for the others, the index of the last MIN_AGE_DAYS is read once: a version listed there
+#      first appeared within that window and is too new.
+# If the proxy or the index cannot be read, the check fails: it never passes on a date it could
+# not verify. A version that must go in sooner, such as a security fix, is listed with its
+# reason in .github/go-module-age-exceptions, so the exception is reviewed in the same pull
+# request.
 set -euo pipefail
 
 base_sum=${1:?usage: $0 <go.sum of the base branch>}
 min_days=${MIN_AGE_DAYS:-7}
-exceptions=.github/go-module-age-exceptions
+exceptions=${AGE_EXCEPTIONS:-.github/go-module-age-exceptions}
 proxy=${MODULE_PROXY:-https://proxy.golang.org}
+index=${MODULE_INDEX:-https://index.golang.org/index}
+page_limit=${INDEX_PAGE_LIMIT:-2000}
 now=${NOW_EPOCH:-$(date -u +%s)}
+cutoff=$((now - min_days * 86400))
 status=0
 
 # The module proxy wants upper-case letters as "!" plus the lower-case letter.
@@ -25,6 +35,15 @@ escape() { sed -E 's/([A-Z])/!\L\1/g' <<<"$1"; }
 
 excepted() {
 	[[ -f $exceptions ]] && grep -qE "^$(sed 's/[.[\*^$/]/\\&/g' <<<"$1")[[:space:]]+$(sed 's/[.[\*^$/+]/\\&/g' <<<"$2")([[:space:]]|$)" "$exceptions"
+}
+
+too_new() { # module version reason
+	if excepted "$1" "$2"; then
+		echo "allowed $1 $2 ($3; listed in $exceptions)"
+	else
+		echo "::error::$1 $2: $3. Wait until it is $min_days days old, or list it in $exceptions with the reason."
+		status=1
+	fi
 }
 
 # "module version" for every module version in go.sum that the base branch's go.sum lacks.
@@ -37,27 +56,83 @@ if [[ -z $new_versions ]]; then
 	exit 0
 fi
 
+# 1. Proxy time. Anything newer than the cutoff is too new already.
+to_check=""
 while read -r mod ver; do
 	info=$(curl -fsS --max-time 30 "$proxy/$(escape "$mod")/@v/$(escape "$ver").info") || {
-		echo "::error::Could not read the publication time of $mod $ver from $proxy."
+		echo "::error::Could not read $mod $ver from $proxy."
 		status=1
 		continue
 	}
 	published=$(jq -r '.Time // empty' <<<"$info")
 	if [[ -z $published ]]; then
-		echo "::error::$proxy gave no publication time for $mod $ver."
+		echo "::error::$proxy gave no time for $mod $ver."
 		status=1
 		continue
 	fi
-	age_days=$(((now - $(date -u -d "$published" +%s)) / 86400))
-	if ((age_days >= min_days)); then
-		echo "ok      $mod $ver (published $published, $age_days days ago)"
-	elif excepted "$mod" "$ver"; then
-		echo "allowed $mod $ver (published $published, $age_days days ago; listed in $exceptions)"
+	if (($(date -u -d "$published" +%s) > cutoff)); then
+		too_new "$mod" "$ver" "its proxy time is $published"
 	else
-		echo "::error::$mod $ver was published $age_days days ago ($published). Wait until it is $min_days days old, or list it in $exceptions with the reason."
-		status=1
+		to_check+="$mod $ver"$'\n'
 	fi
 done <<<"$new_versions"
+
+[[ -n $to_check ]] || exit "$status"
+
+# 2. First appearance. Read the index from the cutoff to now and collect the versions listed in
+# it, so a new tag on an older commit is caught.
+window_start=$(date -u -d "@$cutoff" +%Y-%m-%dT%H:%M:%SZ)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+printf '%s' "$to_check" | awk 'NF == 2 { print "\"" $1 "\" \"" $2 "\"" }' >"$tmp/wanted"
+
+# The window holds a few hundred pages and the index pages by time, so it is read in time
+# slices, several at once. Each slice keeps only the lines for the versions being checked.
+slice_secs=${INDEX_SLICE_SECS:-21600}
+parallel=${INDEX_PARALLEL:-4}
+scan_slice() { # start end
+	local since last lines n=0
+	since=$(date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ)
+	while :; do
+		if ! curl -fsS --max-time 60 --retry 6 --retry-max-time 180 -o "$tmp/page.$1" "$index?since=$since&limit=$page_limit"; then
+			echo "$since" >"$tmp/failed.$1"
+			return
+		fi
+		n=$((n + 1))
+		jq -r '"\"\(.Path)\" \"\(.Version)\" \(.Timestamp)"' "$tmp/page.$1" | grep -F -f "$tmp/wanted" >>"$tmp/found.$1" || true
+		lines=$(grep -c . "$tmp/page.$1" || true)
+		((lines < page_limit)) && break
+		last=$(tail -n 1 "$tmp/page.$1" | jq -r '.Timestamp')
+		(($(date -u -d "$last" +%s) >= $2)) && break
+		if [[ $last == "$since" ]]; then
+			echo "$since (a full page with one timestamp)" >"$tmp/failed.$1"
+			return
+		fi
+		since=$last
+	done
+	echo "$n" >"$tmp/pages.$1"
+}
+for ((t = cutoff; t < now; t += slice_secs)); do
+	while (($(jobs -rp | wc -l) >= parallel)); do wait -n || true; done
+	scan_slice "$t" "$((t + slice_secs < now ? t + slice_secs : now))" &
+done
+wait
+if compgen -G "$tmp/failed.*" >/dev/null; then
+	echo "::error::Could not read the module index ($index) since $(head -n 1 "$(compgen -G "$tmp/failed.*" | head -n 1)"), so the first appearance of a new version cannot be checked. Retry, or list the versions in $exceptions with the reason."
+	exit 1
+fi
+cat "$tmp"/found.* >"$tmp/found" 2>/dev/null || : >"$tmp/found"
+pages=$(cat "$tmp"/pages.* 2>/dev/null | awk '{ s += $1 } END { print s + 0 }')
+
+while read -r mod ver; do
+	[[ -n $mod ]] || continue
+	first=$(awk -v k="\"$mod\" \"$ver\"" 'index($0, k " ") == 1 { print $3 }' "$tmp/found" | sort | head -n 1)
+	if [[ -n $first ]]; then
+		too_new "$mod" "$ver" "the module index first lists it at $first"
+	else
+		echo "ok      $mod $ver (first listed before $window_start)"
+	fi
+done <<<"$to_check"
+echo "Read $pages page(s) of the module index."
 
 exit "$status"

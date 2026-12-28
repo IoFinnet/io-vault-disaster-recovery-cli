@@ -91,8 +91,10 @@ jobs:
       - name: Every module is documented and tss-lib is the recorded commit
         run: scripts/check-go-modules.sh
 
-      # A module version new to go.sum must be at least 7 days old, as Dependabot's cooldown
-      # requires for its own updates, unless .github/go-module-age-exceptions lists it.
+      # A module version new to go.sum must have first appeared at least 7 days ago (module
+      # index, not the proxy's commit time), as Dependabot's cooldown requires for its own
+      # updates, unless .github/go-module-age-exceptions lists it. The script's own tests run
+      # first, against a local stand-in for the proxy and the index.
       - name: New module versions are at least 7 days old
         if: github.event_name == 'pull_request'
         env:
@@ -101,6 +103,7 @@ jobs:
           git fetch --depth=1 --no-tags origin "$BASE_REF"
           base_sum="$(mktemp)"
           git show FETCH_HEAD:go.sum > "$base_sum"
+          scripts/check-module-age_test.sh
           scripts/check-module-age.sh "$base_sum"
 
       - name: Download and verify modules
