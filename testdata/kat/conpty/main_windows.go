@@ -157,6 +157,14 @@ func run(phrasesPath, stdoutPath, screenPath, dir string, timeout time.Duration,
 			// The prompt is drawn before the form takes keys: typing at once loses the first
 			// characters. Wait until the console has been quiet for a moment.
 			waitQuiet(&mu, &screen, 400*time.Millisecond, 5*time.Second)
+			// From the second prompt on, the first chunk typed is lost: the previous form's
+			// console reader is still waiting and takes it (bubbletea cannot cancel a console
+			// read on Windows). Send one space first for it to take. If it reaches the new form
+			// instead, the tool trims it from the phrase.
+			if _, err := io.WriteString(in, " "); err != nil {
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
 			// Typed as one paste, then Enter as its own key press, as run-binary.py does.
 			if _, err := io.WriteString(in, pending[0][1]); err != nil {
 				break
