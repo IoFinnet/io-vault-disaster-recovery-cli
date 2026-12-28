@@ -462,6 +462,11 @@ func requiredSecret(a map[string]node, op, field string, max int) ([]byte, *Erro
 		clear(out)
 		return nil, badArgs(op, "%s must be 1 to %d bytes of base64", field, max)
 	}
+	// The spec sends a secret's UTF-8 bytes; base64 can carry any bytes, so check.
+	if !utf8.Valid(out[:n]) {
+		clear(out)
+		return nil, badArgs(op, "%s is not valid UTF-8", field)
+	}
 	return out[:n], nil
 }
 

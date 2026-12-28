@@ -567,6 +567,8 @@ const RESPONSE_KEYS_OK = new Set(['v', 'id', 'ok', 'result', 'warnings']);
 const RESPONSE_KEYS_ERR = new Set(['v', 'id', 'ok', 'error', 'warnings']);
 
 /** Returns why msg is not a well-formed response envelope, or null. */
+export { isUtf8 as _isUtf8ForTests };
+
 export function checkResponse(msg) {
   if (!isPlainObject(msg)) return 'not an object';
   if (msg.v !== PROTOCOL_VERSION) return 'wrong version';
@@ -737,6 +739,39 @@ function checkSecret(bytes, name) {
   if (bytes.byteLength < 1 || bytes.byteLength > MAX_SECRET_BYTES) {
     throw new RangeError(`${name} must be 1 to ${MAX_SECRET_BYTES} bytes`);
   }
+  if (!isUtf8(bytes)) throw new RangeError(`${name} is not valid UTF-8`);
+}
+
+// Checks UTF-8 on the bytes themselves; decoding to a string would leave a copy of the secret
+// that cannot be overwritten. Refuses overlong forms, surrogates and code points over U+10FFFF,
+// as Go's utf8.Valid does.
+function isUtf8(b) {
+  for (let i = 0; i < b.length; ) {
+    const c = b[i];
+    if (c < 0x80) {
+      i++;
+      continue;
+    }
+    let n;
+    let lo = 0x80;
+    let hi = 0xbf;
+    if (c >= 0xc2 && c <= 0xdf) n = 1;
+    else if (c >= 0xe0 && c <= 0xef) {
+      n = 2;
+      if (c === 0xe0) lo = 0xa0;
+      if (c === 0xed) hi = 0x9f;
+    } else if (c >= 0xf0 && c <= 0xf4) {
+      n = 3;
+      if (c === 0xf0) lo = 0x90;
+      if (c === 0xf4) hi = 0x8f;
+    } else return false;
+    if (b[i + 1] === undefined || b[i + 1] < lo || b[i + 1] > hi) return false;
+    for (let k = 2; k <= n; k++) {
+      if (b[i + k] === undefined || b[i + k] < 0x80 || b[i + k] > 0xbf) return false;
+    }
+    i += n + 1;
+  }
+  return true;
 }
 
 // Encodes a secret as base64 for the request and overwrites the caller's bytes. The base64 string

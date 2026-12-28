@@ -241,8 +241,8 @@ Limits that apply to many operations:
 | path | 1 to 4,096 bytes of UTF-8, absolute, no C0 or C1 control character (U+0000 to U+001F, U+007F to U+009F), escaped or not |
 | input id, handle | 32 lowercase hex characters |
 | vault id, request id | 1 to 256 bytes, printable ASCII |
-| mnemonic (decoded) | 1 to 1,024 bytes |
-| password (decoded) | 1 to 1,024 bytes |
+| mnemonic (decoded) | 1 to 1,024 bytes of valid UTF-8 |
+| password (decoded) | 1 to 1,024 bytes of valid UTF-8 |
 | paths in one `add_inputs` | 1 to 256, and the whole request within 64 KiB: send long paths in smaller batches |
 | inputs in a session | 4,096 |
 | key files in a session | 16 |

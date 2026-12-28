@@ -88,7 +88,7 @@ func checkArgs(t *testing.T, req *Request) {
 			checkPath(t, p)
 		}
 	case *SetMnemonicArgs:
-		if !IsID(a.Input) || len(a.Mnemonic) < 1 || len(a.Mnemonic) > MaxMnemonicBytes {
+		if !IsID(a.Input) || len(a.Mnemonic) < 1 || len(a.Mnemonic) > MaxMnemonicBytes || !utf8.Valid(a.Mnemonic) {
 			t.Fatalf("bad set_mnemonic %q, %d bytes", a.Input, len(a.Mnemonic))
 		}
 	case *AddKeyFileArgs:
@@ -104,7 +104,7 @@ func checkArgs(t *testing.T, req *Request) {
 			t.Fatalf("bad reveal %+v", a)
 		}
 	case *ExportArgs:
-		if !IsID(a.Handle) || a.Format != FormatKeystoreV3 || len(a.Password) < 1 || len(a.Password) > MaxPasswordBytes {
+		if !IsID(a.Handle) || a.Format != FormatKeystoreV3 || len(a.Password) < 1 || len(a.Password) > MaxPasswordBytes || !utf8.Valid(a.Password) {
 			t.Fatalf("bad export %q %q", a.Handle, a.Format)
 		}
 		checkPath(t, a.Path)

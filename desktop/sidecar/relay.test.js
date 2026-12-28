@@ -16,7 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
-import { Sidecar, SidecarError, SidecarStopped, defaultEnv, startSidecar } from './relay.js';
+import { Sidecar, SidecarError, SidecarStopped, _isUtf8ForTests, defaultEnv, startSidecar } from './relay.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const isWindows = process.platform === 'win32';
@@ -353,6 +353,35 @@ function frameOf(text) {
   body.copy(f, 4);
   return f;
 }
+
+describe('UTF-8 check on secrets', () => {
+  it('agrees with a strict decoder', () => {
+    const strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+    const valid = (b) => {
+      try {
+        strict.decode(b);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const cases = [[0xff], [0xc0, 0x80], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xe2, 0x82], [0xf0, 0x9f, 0x98, 0x80], [0xc3, 0xa9]];
+    for (let i = 0; i < 20000; i++) {
+      const n = 1 + Math.floor(Math.random() * 6);
+      cases.push(Array.from({ length: n }, () => (Math.random() < 0.5 ? Math.floor(Math.random() * 256) : 0x80 + Math.floor(Math.random() * 0x40))));
+    }
+    for (const c of cases) {
+      const b = Uint8Array.from(c);
+      assert.equal(_isUtf8ForTests(b), valid(b), `bytes ${c.map((x) => x.toString(16)).join(' ')}`);
+    }
+  });
+
+  it('refuses a phrase that is not UTF-8 without sending it', async () => {
+    const { child, s } = await greeted();
+    await assert.rejects(s.setMnemonic('0'.repeat(32), Uint8Array.from([0xff])), RangeError);
+    assert.equal(child.written.length, 0);
+  });
+});
 
 describe('defaultEnv', () => {
   it('passes nothing but SystemRoot on Windows', () => {

@@ -152,6 +152,8 @@ func TestDecodeRequestInvalid(t *testing.T) {
 		{`{"v":1,"id":4,"op":"set_mnemonic","args":{"input":"` + testID + `","mnemonic":"YQ\u003d\u003d"}}`, CodeBadArgs, 4},
 		{`{"v":1,"id":4,"op":"set_mnemonic","args":{"input":"` + testID + `","mnemonic":"` + b64(strings.Repeat("a", MaxMnemonicBytes+1)) + `"}}`, CodeBadArgs, 4},
 		{`{"v":1,"id":4,"op":"set_mnemonic","args":{"input":"` + testID + `","mnemonic":["a"]}}`, CodeBadArgs, 4},
+		{`{"v":1,"id":4,"op":"set_mnemonic","args":{"input":"` + testID + `","mnemonic":"/w=="}}`, CodeBadArgs, 4},
+		{`{"v":1,"id":4,"op":"export","args":{"handle":"` + testID + `","format":"keystore_v3","path":"/w","password":"wMA="}}`, CodeBadArgs, 4},
 		{`{"v":1,"id":4,"op":"recover","args":{}}`, CodeBadArgs, 4},
 		{`{"v":1,"id":4,"op":"recover","args":{"vault":""}}`, CodeBadArgs, 4},
 		{`{"v":1,"id":4,"op":"recover","args":{"vault":"a\tb"}}`, CodeBadArgs, 4},
