@@ -31,6 +31,7 @@ from pathlib import Path
 
 KAT_DIR = Path(__file__).resolve().parent
 TIMEOUT = 180  # seconds per case
+CONPTY_TIMEOUT = 90  # seconds per case in a Windows pseudo console, where a case takes a few
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)")
 FIELDS = {
@@ -157,12 +158,14 @@ def run_conpty(helper: Path, cmd, cwd, phrases):
     phrases_file, out, screen = cwd / "conpty-phrases.json", cwd / "conpty-stdout.txt", cwd / "conpty-screen.txt"
     phrases_file.write_text(json.dumps([list(p) for p in phrases]))
     p = subprocess.run([str(helper), "-phrases", str(phrases_file), "-stdout", str(out), "-screen", str(screen),
-                        "-dir", str(cwd), "-timeout", f"{TIMEOUT}s", "--", *cmd],
+                        "-dir", str(cwd), "-timeout", f"{CONPTY_TIMEOUT}s", "--", *cmd],
                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                       timeout=TIMEOUT + 60)
-    if p.returncode in (124, 125):
-        raise RuntimeError(p.stdout.decode("utf-8", "replace").strip() or f"conpty exited {p.returncode}")
+                       timeout=CONPTY_TIMEOUT + 60)
     read = lambda f: f.read_bytes().decode("utf-8", "replace") if f.exists() else ""
+    if p.returncode in (124, 125):
+        tail = ANSI.sub("", read(screen))[-1500:]
+        raise RuntimeError((p.stdout.decode("utf-8", "replace").strip() or f"conpty exited {p.returncode}")
+                           + f"\n--- console ---\n{tail}\n--- stdout ---\n{read(out)[-1500:]}")
     return p.returncode, read(out), read(screen)
 
 
@@ -215,7 +218,7 @@ def run_case(binary: Path, case: dict, expected: dict, use_pty: bool, conpty: Pa
         want_error = case["expect"].get("error")
         if want_error:
             if code != 1:
-                problems.append(f"exit code {code}, want 1")
+                problems.append(f"exit code {code}, want 1:\n{text[-1500:]}\n--- terminal ---\n{ANSI.sub('', screen)[-1500:]}")
             if want_error not in text:
                 problems.append(f"error {want_error!r} not printed")
             for secret in all_secrets(expected):
@@ -228,7 +231,7 @@ def run_case(binary: Path, case: dict, expected: dict, use_pty: bool, conpty: Pa
             return problems
 
         if code != 0:
-            return [f"exit code {code}:\n{text[-2000:]}"]
+            return [f"exit code {code}:\n{text[-2000:]}\n--- terminal ---\n{ANSI.sub('', screen)[-2000:]}"]
         want = expected_fields(expected["vaults"][case["expect"]["vault"]])
         got = printed_fields(text)
         for name in want:
@@ -256,9 +259,9 @@ def run_case(binary: Path, case: dict, expected: dict, use_pty: bool, conpty: Pa
 
 def main() -> int:
     # Problems quote the tool's output, box-drawing characters included; a Windows console's
-    # code page cannot print those.
+    # code page cannot print those. Line by line, so a cancelled CI job still shows each case.
     for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8", errors="replace")
+        stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--binary", required=True, type=Path, help="recovery-tool binary to check")
     ap.add_argument("--no-pty", action="store_true", help="skip cases that need a typed phrase")
