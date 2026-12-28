@@ -154,6 +154,9 @@ func run(phrasesPath, stdoutPath, screenPath, dir string, timeout time.Duration,
 		// The console may move the cursor instead of printing spaces, so compare without them.
 		prompt := squeeze(fmt.Sprintf("Mnemonics for %q", pending[0][0]))
 		if strings.Contains(squeeze(ansi.ReplaceAllString(shown, "")), prompt) {
+			// The prompt is drawn before the form takes keys: typing at once loses the first
+			// characters. Wait until the console has been quiet for a moment.
+			waitQuiet(&mu, &screen, 400*time.Millisecond, 5*time.Second)
 			// Typed as one paste, then Enter as its own key press, as run-binary.py does.
 			if _, err := io.WriteString(in, pending[0][1]); err != nil {
 				break
@@ -254,6 +257,28 @@ func cmdLine(command []string, stdoutPath string) (string, error) {
 	}
 	b.WriteString(`"`)
 	return b.String(), nil
+}
+
+// waitQuiet returns once no console output has arrived for quiet, or after max.
+func waitQuiet(mu *sync.Mutex, screen *[]byte, quiet, max time.Duration) {
+	end := time.Now().Add(max)
+	mu.Lock()
+	last := len(*screen)
+	mu.Unlock()
+	since := time.Now()
+	for time.Now().Before(end) {
+		time.Sleep(50 * time.Millisecond)
+		mu.Lock()
+		n := len(*screen)
+		mu.Unlock()
+		if n != last {
+			last, since = n, time.Now()
+			continue
+		}
+		if time.Since(since) >= quiet {
+			return
+		}
+	}
 }
 
 func squeeze(s string) string {
