@@ -194,7 +194,10 @@ describe('relay with the Go sidecar', () => {
     const { s, child } = await startedRaw();
     // The relay never sends this; write it straight to the sidecar's stdin.
     child.stdin.write(frameOf(JSON.stringify({ v: 1, id: 2, op: 'eval', args: {} })));
-    assert.equal((await s.exited).code, 2);
+    // The relay kills the sidecar as soon as it reads the protocol error, which can be before the
+    // sidecar's own exit with code 2 (session_test.go checks that code).
+    const { code, signal } = await s.exited;
+    assert.ok(code === 2 || signal === 'SIGKILL', `exit code ${code}, signal ${signal}`);
     await assert.rejects(s.verify(), (e) => e instanceof SidecarStopped && /unknown_op/.test(e.message));
   });
 
