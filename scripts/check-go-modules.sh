@@ -39,12 +39,14 @@ for f in go.work go.work.sum vendor; do
 		fail "$f must not exist in this repository: the build must come from go.mod and go.sum alone"
 	fi
 done
-if [[ $(GOWORK= go env GOWORK) != "" ]]; then
-	fail "the go command finds a workspace file at $(GOWORK= go env GOWORK). Remove it, or build with GOWORK=off."
+if [[ $(GOWORK='' go env GOWORK) != "" ]]; then
+	fail "the go command finds a workspace file at $(GOWORK='' go env GOWORK). Remove it, or build with GOWORK=off."
 fi
 
 # 1. Module rows. A row starts with "| `module` |".
 gomod_modules=$(go mod edit -json | jq -r '(.Require // [])[].Path, (.Replace // [])[].New.Path' | sort -u)
+# The backticks below are literal Markdown, not command substitution.
+# shellcheck disable=SC2016
 doc_modules=$(grep -oE '^\| `[^`]+` \|' "$doc" | sed -E 's/^\| `([^`]+)` \|$/\1/' | sort -u)
 
 while IFS= read -r m; do
@@ -68,6 +70,7 @@ linux_deps=$(linked linux) || { rm -rf "$bin"; fail "could not build for linux/a
 windows_deps=$(linked windows) || { rm -rf "$bin"; fail "could not build for windows/amd64"; exit "$status"; }
 rm -rf "$bin"
 
+# shellcheck disable=SC2016 # the sed pattern below has literal Markdown backticks
 while IFS='|' read -r m col; do
 	[[ -n $m ]] || continue
 	in_linux=no in_windows=no
