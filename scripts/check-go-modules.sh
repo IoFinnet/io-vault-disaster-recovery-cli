@@ -100,8 +100,10 @@ if [[ -z $want_module || -z $want_version || -z $want_commit || -z $want_sum ]];
 fi
 
 have_module="" have_version=""
-read -r have_module have_version < <(go mod edit -json |
-	jq -r --arg p "$tss_require" '(.Replace // [])[] | select(.Old.Path == $p) | "\(.New.Path) \(.New.Version // "")"') || true
+# The replacement the build actually selects for the required version, not the first replace
+# line naming the module: a version-specific replace may apply instead.
+read -r have_module have_version < <(GOWORK=off go list -mod=readonly -m \
+	-f '{{with .Replace}}{{.Path}} {{.Version}}{{end}}' "$tss_require") || true
 if [[ -z $have_module ]]; then
 	fail "go.mod has no replace for $tss_require. The pin in $doc expects one; update both together."
 	exit "$status"

@@ -169,6 +169,7 @@ At that date govulncheck finds no vulnerability in code the tool calls. It lists
 - Dependabot proposes Go module updates once a week, as one grouped pull request, and only for releases at least 7 days old. The wait applies to version updates; Dependabot security updates, where the repository has them on, are not delayed. tss-lib is excluded: it is pinned by commit through `replace`, and is updated by hand.
 - `.github/CODEOWNERS` names the owners of `go.mod`, `go.sum`, `go.work`, `vendor/`, this page and its check script, so a change to them asks for their review.
 - The `Go modules` workflow runs on every pull request to any branch, on every push to `master` and `release/*`, and every Monday. It checks the checksum database settings, that there is no `go.work` or vendor directory, `go.sum` against the checksum database, `go mod download` and `go mod verify`, `go mod tidy -diff`, a read-only build and vet, the module list and the Linked column against this page, the tss-lib commit, and `govulncheck` for linux, windows and darwin.
+- On a pull request, every module version new to `go.sum` must have been published at least 7 days earlier (the time the module proxy records), the same wait Dependabot applies, so an update made by hand cannot pull in a release from today. A version that has to go in sooner, such as a security fix, is listed in `.github/go-module-age-exceptions` with its reason, and that line is reviewed with the pull request. `scripts/check-module-age.sh` does the check.
 - A reviewer reads the `go.mod` and `go.sum` diff: new modules (each needs a row here, with a reason), new `replace` directives, and version jumps that skip a major release.
 - To add a module: `go get <module>@<version>`, `go mod tidy`, add a row above, then `scripts/check-go-modules.sh`.
 
@@ -176,9 +177,9 @@ At that date govulncheck finds no vulnerability in code the tool calls. It lists
 
 The workflow and CODEOWNERS only report. A pull request can still be merged while the check fails, or without a review from the code owners, until a repository admin turns that on in a branch protection rule or ruleset for `master` (and `release/*` if those branches are used):
 
-- require status checks to pass, with the check `Verify Go modules` (the job name in `.github/workflows/go-modules.yml`);
+- require status checks to pass, with the check `Run govulncheck` (the job name in `.github/workflows/go-modules.yml`);
 - require a pull request review from code owners.
 
-The old `Go Vulnerability Check` workflow (check `Run govulncheck`) has been removed, since the same scan now runs in `Verify Go modules`. If a rule lists `Run govulncheck` as required, replace it with `Verify Go modules`, or pull requests will wait for a check that never reports.
+The old `Go Vulnerability Check` workflow has been removed, since the same scan now runs in the `Go modules` workflow. Its job keeps the old check name, `Run govulncheck`, because master already requires a check with that name. To give it a clearer name, rename the job and switch the required check in the same change.
 
 A scheduled workflow in a public repository stops after 60 days without activity in the repository. GitHub shows a banner on the Actions page when that happens, and the run can be turned back on there.

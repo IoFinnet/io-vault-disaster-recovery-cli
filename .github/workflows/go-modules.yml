@@ -26,7 +26,10 @@ permissions:
 
 jobs:
   go-modules:
-    name: Verify Go modules
+    # The job keeps the name of the check master already requires ("Run govulncheck", from the
+    # workflow this one replaces), so pull requests are not left waiting for a check that never
+    # reports. Rename it once the required check is switched (docs/dependencies-go.md).
+    name: Run govulncheck
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -87,6 +90,18 @@ jobs:
       # is built.
       - name: Every module is documented and tss-lib is the recorded commit
         run: scripts/check-go-modules.sh
+
+      # A module version new to go.sum must be at least 7 days old, as Dependabot's cooldown
+      # requires for its own updates, unless .github/go-module-age-exceptions lists it.
+      - name: New module versions are at least 7 days old
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --depth=1 --no-tags origin "$BASE_REF"
+          base_sum="$(mktemp)"
+          git show FETCH_HEAD:go.sum > "$base_sum"
+          scripts/check-module-age.sh "$base_sum"
 
       - name: Download and verify modules
         run: |
