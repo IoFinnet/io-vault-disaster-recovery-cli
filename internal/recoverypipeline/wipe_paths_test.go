@@ -357,3 +357,21 @@ func TestInflateSharesForCurve_WipesEarlierEdDSASharesOnError(t *testing.T) {
 	require.Error(t, err)
 	require.True(t, containsValue(*wiped, big.NewInt(4242)), "the decoded EdDSA share was not wiped")
 }
+
+// A V2 share whose base64 breaks after valid data is refused, and the part decoded before the bad
+// character is cleared.
+func TestInflateSharesForCurve_ClearsPartialBase64(t *testing.T) {
+	compressed := []byte("compressed-share-bytes-424242424242")
+	calls := recordWipedBuffers(t)
+	_, err := inflateSharesForCurve[ecdsa_keygen.LocalPartySaveData](
+		[]string{v2MagicPrefix + "1_" + base64.StdEncoding.EncodeToString(compressed) + "!!!!"}, true, "test shares")
+	require.ErrorContains(t, err, "base64")
+	found := false
+	for _, c := range *calls {
+		if bytes.Contains(c[0], compressed[:len(compressed)-3]) {
+			found = true
+			require.Equal(t, make([]byte, len(c[1])), c[1], "the partly decoded share is not zero")
+		}
+	}
+	require.True(t, found, "the partly decoded share was not wiped")
+}

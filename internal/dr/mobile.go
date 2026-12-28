@@ -107,6 +107,8 @@ func ParseMobileSharePayload(plaintext []byte) (_ *MobileParsed, err error) {
 		position := fmt.Sprintf("share %d of %d", i+1, len(payload.Shares))
 		raw, err := base64.StdEncoding.DecodeString(sh.Data)
 		if err != nil {
+			// DecodeString returns what it decoded before the bad character: share JSON.
+			wipe(raw[:cap(raw)])
 			return nil, fmt.Errorf("invalid base64 in mobile share data (%s/%s, %s): %w", sh.Algorithm, sh.Curve, position, err)
 		}
 		var shareVaultId string

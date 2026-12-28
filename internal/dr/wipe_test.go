@@ -120,3 +120,25 @@ func TestParseMobileSharePayload_WipesDecodedShares(t *testing.T) {
 	require.True(t, wipedContent(*calls, eddsa), "decoded EdDSA share JSON was not wiped")
 	requireAllZero(t, *calls)
 }
+
+// A share whose base64 breaks after valid data is refused, and the part decoded before the bad
+// character is cleared.
+func TestParseMobileSharePayload_WipesPartialDecode(t *testing.T) {
+	share := []byte(`{"Data":[{"Xi":424242424242,"ShareID":2}],"VaultId":"vault-1","Threshold":2}`)
+	payload, err := json.Marshal(MobileSharePayload{Threshold: 2, Shares: []MobileShare{
+		{Algorithm: "ECDSA", Curve: "secp256k1", Data: base64.StdEncoding.EncodeToString(share) + "!!!!"},
+	}})
+	require.NoError(t, err)
+
+	calls := recordWipes(t)
+	_, err = ParseMobileSharePayload(payload)
+	require.ErrorContains(t, err, "invalid base64")
+	found := false
+	for _, c := range *calls {
+		if bytes.Contains(c.before, share[:len(share)-3]) {
+			found = true
+			require.Equal(t, make([]byte, len(c.buf)), c.buf, "the partly decoded share is not zero")
+		}
+	}
+	require.True(t, found, "the partly decoded share was not wiped")
+}

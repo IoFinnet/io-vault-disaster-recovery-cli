@@ -883,6 +883,8 @@ func inflateSharesForCurve[T SaveData](shares []string, justListingVaults bool, 
 			}
 			deflated, err := base64.StdEncoding.DecodeString(b64Part)
 			if err != nil {
+				// DecodeString returns what it decoded before the bad character.
+				wipe(deflated[:cap(deflated)])
 				err2 := errors2.Wrapf(err, "failed to decode base64 part of V2 save data")
 				return nil, err2
 			}
