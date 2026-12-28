@@ -211,6 +211,13 @@ func start(console windows.Handle, line, dir string) (*windows.ProcessInformatio
 
 	si := windows.StartupInfoEx{ProcThreadAttributeList: attrs.List()}
 	si.Cb = uint32(unsafe.Sizeof(si))
+	// Without this the child inherits this process's standard handles when they are redirected
+	// (run-binary.py captures them), writes there instead of the pseudo console, and the prompt
+	// never shows up on it. Invalid handles make it use the pseudo console's.
+	si.Flags = windows.STARTF_USESTDHANDLES
+	si.StdInput = windows.InvalidHandle
+	si.StdOutput = windows.InvalidHandle
+	si.StdErr = windows.InvalidHandle
 	cmdline, err := syscall.UTF16PtrFromString(line)
 	if err != nil {
 		return nil, err
