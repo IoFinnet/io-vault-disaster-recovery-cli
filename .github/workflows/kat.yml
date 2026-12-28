@@ -33,6 +33,7 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
+          cache: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -70,6 +71,7 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
+          cache: false
 
       - name: Build the release targets
         run: make build-linux-amd64 build-linux-arm64 build-mac build-win
@@ -91,8 +93,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Linux and macOS type the phrases into a pseudo-terminal; Windows has none, so the
-          # cases that need a phrase are skipped there and covered by the other two.
+          # Linux and macOS type the phrases into a pseudo-terminal. Windows types them into a
+          # pseudo console through the testdata/kat/conpty helper, built in the job.
           - os: ubuntu-latest
             binary: recovery-tool-linux-amd64
             flags: ""
@@ -101,7 +103,7 @@ jobs:
             flags: ""
           - os: windows-latest
             binary: recovery-tool.exe
-            flags: --no-pty
+            flags: --conpty kat-conpty.exe
           - os: ubuntu-24.04-arm
             binary: recovery-tool-linux-arm64
             flags: ""
@@ -123,6 +125,15 @@ jobs:
         with:
           name: kat-binaries
           path: bin
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        if: runner.os == 'Windows'
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the ConPTY helper
+        if: runner.os == 'Windows'
+        run: go build -o kat-conpty.exe ./testdata/kat/conpty
 
       - name: Known-answer check of the built binary
         shell: bash

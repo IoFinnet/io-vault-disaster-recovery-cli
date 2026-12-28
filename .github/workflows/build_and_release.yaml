@@ -10,7 +10,8 @@ on:
 #   build    builds every release target once and keeps bin/ as an artifact;
 #   kat      runs the macOS, Windows and Linux ARM64 binaries from that artifact on their own OS;
 #   release  takes the same artifact, and publishes only when build and every kat run passed.
-# The FreeBSD binaries are built and published but never executed: GitHub has no FreeBSD runner.
+# Only binaries that a hosted runner can run are published. FreeBSD is not: GitHub has no FreeBSD
+# runner, so it is built from source (make build-freebsd), as the README says.
 jobs:
   build:
     name: Build
@@ -31,8 +32,8 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Build all binaries
-        run: make build
+      - name: Build the release binaries
+        run: make build-release
 
       # The linux-amd64 binary runs here, on the machine that built it. Standard library Python only.
       - name: Known-answer check of the linux-amd64 release binary
@@ -57,15 +58,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Only an Apple Silicon macOS binary is built, so only macOS arm64 runs. Windows has no
-          # pseudo-terminal: the cases that need a typed phrase are skipped there (see
-          # testdata/kat/README.md) and covered by the macOS and Linux runs.
+          # Only an Apple Silicon macOS binary is built, so only macOS arm64 runs. On Windows the
+          # phrases are typed into a pseudo console by the testdata/kat/conpty helper.
           - os: macos-latest
             binary: recovery-tool-mac
             flags: ""
           - os: windows-latest
             binary: recovery-tool.exe
-            flags: --no-pty
+            flags: --conpty kat-conpty.exe
           - os: ubuntu-24.04-arm
             binary: recovery-tool-linux-arm64
             flags: ""
@@ -87,6 +87,16 @@ jobs:
         with:
           name: release-binaries
           path: bin
+
+      # Test tooling, built here and never part of the release artifact.
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        if: runner.os == 'Windows'
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the ConPTY helper
+        if: runner.os == 'Windows'
+        run: go build -o kat-conpty.exe ./testdata/kat/conpty
 
       - name: Known-answer check of the release binary
         shell: bash
@@ -122,16 +132,12 @@ jobs:
           # Calculate SHA256 of the original binaries
           sha256sum ./bin/recovery-tool-linux-amd64 | cut -d' ' -f1 > ./bin/recovery-tool-linux-amd64.sha256
           sha256sum ./bin/recovery-tool-linux-arm64 | cut -d' ' -f1 > ./bin/recovery-tool-linux-arm64.sha256
-          sha256sum ./bin/recovery-tool-freebsd-amd64 | cut -d' ' -f1 > ./bin/recovery-tool-freebsd-amd64.sha256
-          sha256sum ./bin/recovery-tool-freebsd-arm64 | cut -d' ' -f1 > ./bin/recovery-tool-freebsd-arm64.sha256
           sha256sum ./bin/recovery-tool-mac | cut -d' ' -f1 > ./bin/recovery-tool-mac.sha256
           sha256sum ./bin/recovery-tool.exe | cut -d' ' -f1 > ./bin/recovery-tool.exe.sha256
           
           # Set executable permissions on all binaries (except Windows .exe)
           chmod +x ./bin/recovery-tool-linux-amd64
           chmod +x ./bin/recovery-tool-linux-arm64
-          chmod +x ./bin/recovery-tool-freebsd-amd64
-          chmod +x ./bin/recovery-tool-freebsd-arm64
           chmod +x ./bin/recovery-tool-mac
 
       - name: Release
@@ -152,8 +158,6 @@ jobs:
           # Compress the binaries with version in filename using maximum compression (level 9)
           tar -I 'gzip -9' -cf "./bin/recovery-tool-linux-amd64-${VERSION}.tar.gz" -C ./bin recovery-tool-linux-amd64
           tar -I 'gzip -9' -cf "./bin/recovery-tool-linux-arm64-${VERSION}.tar.gz" -C ./bin recovery-tool-linux-arm64
-          tar -I 'gzip -9' -cf "./bin/recovery-tool-freebsd-amd64-${VERSION}.tar.gz" -C ./bin recovery-tool-freebsd-amd64
-          tar -I 'gzip -9' -cf "./bin/recovery-tool-freebsd-arm64-${VERSION}.tar.gz" -C ./bin recovery-tool-freebsd-arm64
           tar -I 'gzip -9' -cf "./bin/recovery-tool-mac-${VERSION}.tar.gz" -C ./bin recovery-tool-mac
           tar -I 'gzip -9' -cf "./bin/recovery-tool-windows-${VERSION}.tar.gz" -C ./bin recovery-tool.exe
 
@@ -167,8 +171,6 @@ jobs:
           # Upload files with version in filename
           gh release upload ${{ fromJSON(steps.release.outputs.release).tag_name }} "./bin/recovery-tool-linux-amd64-${VERSION}.tar.gz"
           gh release upload ${{ fromJSON(steps.release.outputs.release).tag_name }} "./bin/recovery-tool-linux-arm64-${VERSION}.tar.gz"
-          gh release upload ${{ fromJSON(steps.release.outputs.release).tag_name }} "./bin/recovery-tool-freebsd-amd64-${VERSION}.tar.gz"
-          gh release upload ${{ fromJSON(steps.release.outputs.release).tag_name }} "./bin/recovery-tool-freebsd-arm64-${VERSION}.tar.gz"
           gh release upload ${{ fromJSON(steps.release.outputs.release).tag_name }} "./bin/recovery-tool-mac-${VERSION}.tar.gz"
           gh release upload ${{ fromJSON(steps.release.outputs.release).tag_name }} "./bin/recovery-tool-windows-${VERSION}.tar.gz"
         env:
@@ -190,12 +192,6 @@ jobs:
           recovery-tool-linux-arm64 - Linux build (ARM64)
           sha256sum: $(cat ./bin/recovery-tool-linux-arm64.sha256)
 
-          recovery-tool-freebsd-amd64 - FreeBSD build (x86-64)
-          sha256sum: $(cat ./bin/recovery-tool-freebsd-amd64.sha256)
-
-          recovery-tool-freebsd-arm64 - FreeBSD build (ARM64)
-          sha256sum: $(cat ./bin/recovery-tool-freebsd-arm64.sha256)
-
           recovery-tool.exe - Windows build (x86-64)
           sha256sum: $(cat ./bin/recovery-tool.exe.sha256)"
         env:
@@ -211,8 +207,6 @@ jobs:
           subject-path: |
             ./bin/recovery-tool-linux-amd64
             ./bin/recovery-tool-linux-arm64
-            ./bin/recovery-tool-freebsd-amd64
-            ./bin/recovery-tool-freebsd-arm64
             ./bin/recovery-tool-mac
             ./bin/recovery-tool.exe
             ./bin/recovery-tool-*.tar.gz

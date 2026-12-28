@@ -11,8 +11,10 @@ the printed keys and addresses, the HD output CSV and the exported V3 keystore a
 exactly with expected.json. Negative cases must exit 1 with their error and print no key.
 
 The phrase prompt reads from a terminal, so on Linux and macOS phrases are typed into a
-pseudo-terminal. Where there is none (Windows) the cases that need a phrase are skipped and
-reported; pass --no-pty to do the same elsewhere. Standard library only.
+pseudo-terminal. Windows has none Python can drive: pass --conpty with the helper built from
+testdata/kat/conpty, which runs the binary in a Windows pseudo console and types the phrases.
+Without it, the cases that need a phrase are skipped and reported; pass --no-pty to skip them
+anywhere. Standard library only.
 """
 
 import argparse
@@ -148,6 +150,22 @@ def run_pty(cmd, cwd, phrases):
     return proc.returncode, b"".join(stdout_chunks).decode("utf-8", "replace"), screen.decode("utf-8", "replace")
 
 
+def run_conpty(helper: Path, cmd, cwd, phrases):
+    """Runs cmd in a Windows pseudo console through the conpty helper, which types each phrase
+    when its prompt appears. Like run_pty, stdout is kept apart from the terminal output."""
+    cwd = Path(cwd)
+    phrases_file, out, screen = cwd / "conpty-phrases.json", cwd / "conpty-stdout.txt", cwd / "conpty-screen.txt"
+    phrases_file.write_text(json.dumps([list(p) for p in phrases]))
+    p = subprocess.run([str(helper), "-phrases", str(phrases_file), "-stdout", str(out), "-screen", str(screen),
+                        "-dir", str(cwd), "-timeout", f"{TIMEOUT}s", "--", *cmd],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       timeout=TIMEOUT + 60)
+    if p.returncode in (124, 125):
+        raise RuntimeError(p.stdout.decode("utf-8", "replace").strip() or f"conpty exited {p.returncode}")
+    read = lambda f: f.read_bytes().decode("utf-8", "replace") if f.exists() else ""
+    return p.returncode, read(out), read(screen)
+
+
 def read_hd_csv(path: Path) -> list:
     import csv
     with open(path, newline="") as f:
@@ -159,7 +177,7 @@ def read_hd_csv(path: Path) -> list:
              "publicKey": r[6], "privateKey": r[7], "wif": r[8]} for r in rows[1:]]
 
 
-def run_case(binary: Path, case: dict, expected: dict, use_pty: bool) -> list:
+def run_case(binary: Path, case: dict, expected: dict, use_pty: bool, conpty: Path | None = None) -> list:
     """Returns the list of problems (empty when the case passed)."""
     problems = []
     with tempfile.TemporaryDirectory(prefix="kat-") as tmp:
@@ -185,7 +203,9 @@ def run_case(binary: Path, case: dict, expected: dict, use_pty: bool) -> list:
             if inp.get("mnemonic"):
                 phrases.append((path.name, inp["mnemonic"]))
 
-        if phrases:
+        if phrases and conpty:
+            code, out, screen = run_conpty(conpty, cmd, tmp, phrases)
+        elif phrases:
             code, out, screen = run_pty(cmd, tmp, phrases)
         else:
             code, out, screen = run_plain(cmd, tmp)
@@ -238,6 +258,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--binary", required=True, type=Path, help="recovery-tool binary to check")
     ap.add_argument("--no-pty", action="store_true", help="skip cases that need a typed phrase")
+    ap.add_argument("--conpty", type=Path, help="Windows: the testdata/kat/conpty helper, to type phrases")
     ap.add_argument("--case", action="append", help="run only this case (repeatable)")
     args = ap.parse_args()
 
@@ -245,7 +266,16 @@ def main() -> int:
     if not binary.is_file():
         print(f"no binary at {binary}", file=sys.stderr)
         return 2
-    use_pty = not args.no_pty and os.name == "posix"
+    conpty = None
+    if args.conpty and not args.no_pty:
+        if os.name != "nt":
+            print("--conpty is for Windows", file=sys.stderr)
+            return 2
+        conpty = args.conpty.resolve()
+        if not conpty.is_file():
+            print(f"no conpty helper at {conpty}", file=sys.stderr)
+            return 2
+    use_pty = not args.no_pty and (os.name == "posix" or conpty is not None)
     cases = json.loads((KAT_DIR / "cases.json").read_text())["cases"]
     expected = json.loads((KAT_DIR / "expected.json").read_text())
 
@@ -259,7 +289,7 @@ def main() -> int:
             skipped += 1
             continue
         try:
-            problems = run_case(binary, case, expected, use_pty)
+            problems = run_case(binary, case, expected, use_pty, conpty)
         except Exception as e:  # a hang or a crash fails the case, not the run
             problems = [f"{type(e).__name__}: {e}"]
         if problems:

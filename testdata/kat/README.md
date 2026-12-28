@@ -138,18 +138,26 @@ make build-linux-amd64
 python3 testdata/kat/run-binary.py --binary bin/recovery-tool-linux-amd64
 ```
 
-On Linux and macOS the phrases are typed into a pseudo-terminal. On Windows, or with
-`--no-pty`, the cases that need a phrase are skipped and listed. The CLI reads a phrase only from
-its interactive prompt, which needs a terminal; it has no flag or stdin path for phrases, and the
-Python standard library cannot drive a Windows console. The prompt and the decryption behind it
-are the same Go code on every OS, and the Linux and macOS runs cover those cases.
-`--case <name>` runs one case.
+On Linux and macOS the phrases are typed into a pseudo-terminal. The CLI reads a phrase only from
+its interactive prompt, which needs a terminal, and the Python standard library cannot drive a
+Windows console, so on Windows `--conpty` names a small Go helper that does:
+
+```bash
+go build -o kat-conpty.exe ./testdata/kat/conpty
+python testdata/kat/run-binary.py --binary bin/recovery-tool.exe --conpty kat-conpty.exe
+```
+
+The helper runs the binary in a Windows pseudo console (ConPTY), with stdin and stderr on the
+console and stdout in a file, as on the other systems, and types each phrase when its prompt
+appears. Without `--conpty` on Windows, or with `--no-pty` anywhere, the cases that need a phrase
+are skipped and listed. `--case <name>` runs one case.
 
 CI: the `Known-answer tests` workflow regenerates everything and fails on any difference, then
 builds the Linux (amd64 and arm64), macOS and Windows release targets and runs each on its own OS.
-The release workflow builds every target once, runs `run-binary.py` on the linux-amd64 binary
+The release workflow builds every release target once, runs `run-binary.py` on the linux-amd64 binary
 in the build job and on the macOS, Windows and linux-arm64 binaries on their own runners, and
-publishes those same files only after every run passed. The FreeBSD binaries are not executed.
+publishes those same files only after every run passed, phrase cases included on every OS. It
+publishes no FreeBSD binary: GitHub has no FreeBSD runner to run one on.
 
 ## Regenerating
 
