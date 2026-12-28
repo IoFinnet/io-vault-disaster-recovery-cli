@@ -66,25 +66,31 @@ func (c katCase) needsMnemonic() bool {
 }
 
 type katExpected struct {
-	Vaults map[string]struct {
-		ECDSA struct {
-			PrivateKey      string `json:"privateKey"`
-			EthereumAddress string `json:"ethereumAddress"`
-			BitcoinWIF      struct {
-				Mainnet string `json:"mainnet"`
-				Testnet string `json:"testnet"`
-			} `json:"bitcoinWIF"`
-		} `json:"ecdsa"`
-		EdDSA *struct {
-			PrivateKey    string `json:"privateKey"`
-			PublicKey     string `json:"publicKey"`
-			XRPLAddress   string `json:"xrplAddress"`
-			SolanaAddress string `json:"solanaAddress"`
-		} `json:"eddsa"`
-	} `json:"vaults"`
-	HD map[string]struct {
+	Vaults map[string]katVault `json:"vaults"`
+	// NegativeVaults are vaults whose keys the tool reconstructs in a negative case and must
+	// refuse; only their keys are used, to check that no output contains them.
+	NegativeVaults map[string]katVault `json:"negativeVaults"`
+	HD             map[string]struct {
 		Rows []katHDRow `json:"rows"`
 	} `json:"hd"`
+}
+
+// katVault is the reference's expected output for one vault.
+type katVault struct {
+	ECDSA struct {
+		PrivateKey      string `json:"privateKey"`
+		EthereumAddress string `json:"ethereumAddress"`
+		BitcoinWIF      struct {
+			Mainnet string `json:"mainnet"`
+			Testnet string `json:"testnet"`
+		} `json:"bitcoinWIF"`
+	} `json:"ecdsa"`
+	EdDSA *struct {
+		PrivateKey    string `json:"privateKey"`
+		PublicKey     string `json:"publicKey"`
+		XRPLAddress   string `json:"xrplAddress"`
+		SolanaAddress string `json:"solanaAddress"`
+	} `json:"eddsa"`
 }
 
 // katHDRow is one HD addresses CSV row as the tool writes it back with the derived keys.
@@ -159,7 +165,14 @@ func (e katExpected) want(t *testing.T, c katCase) katOutput {
 // secrets lists every key expected.json holds, for checking that a failed run printed none.
 func (e katExpected) secrets() []string {
 	var s []string
+	all := make([]katVault, 0, len(e.Vaults)+len(e.NegativeVaults))
 	for _, v := range e.Vaults {
+		all = append(all, v)
+	}
+	for _, v := range e.NegativeVaults {
+		all = append(all, v)
+	}
+	for _, v := range all {
 		s = append(s, v.ECDSA.PrivateKey, v.ECDSA.BitcoinWIF.Mainnet, v.ECDSA.BitcoinWIF.Testnet)
 		if v.EdDSA != nil {
 			s = append(s, v.EdDSA.PrivateKey)
@@ -562,12 +575,14 @@ func TestKAT_Coverage(t *testing.T) {
 	for id := range expected.Vaults {
 		require.True(t, vaults[id], "no case recovers vault %s", id)
 	}
+	require.NotEmpty(t, expected.NegativeVaults, "expected.json lists no negative vault keys to check outputs against")
 	for id := range expected.HD {
 		require.True(t, hdSets[id], "no case derives HD set %s", id)
 	}
 	for _, n := range []string{
 		"neg-below-threshold", "neg-wrong-mnemonic", "neg-wrong-mlkem-key", "neg-truncated-dr",
 		"neg-tampered-dr", "neg-unsupported-version", "neg-pubkey-mismatch-ecdsa", "neg-pubkey-mismatch-eddsa",
+		"neg-pubkey-mismatch-mobile", "neg-vs-bundle-ambiguous",
 	} {
 		require.True(t, names[n], "missing negative case %s", n)
 	}

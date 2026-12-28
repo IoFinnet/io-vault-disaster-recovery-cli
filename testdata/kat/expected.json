@@ -109,6 +109,62 @@
       "vault": "kat-dr-loose"
     }
   },
+  "negativeVaults": {
+    "kat-neg-pubkey-ecdsa": {
+      "ecdsa": {
+        "bitcoinWIF": {
+          "mainnet": "KyhMzEBRXi4JgB1gE5FXWXn6ZkwLCDcTZvA1HZgiJsZSue2LRG16",
+          "testnet": "cQ4MT9BGxmkZqcUwcV4esrHABzEjrfi9dxJUPz9DozDTAP8sQqUL"
+        },
+        "ethereumAddress": "0x6475b6E0D7Ac2a39825FeaDFBA7a2dD694C826dA",
+        "privateKey": "49e660b7fb4dacf3521da7f1ff4e4284a6d0fd3f95d6ec208da90aedbaa44d22",
+        "publicKeyCompressed": "0213174ec49cc9c8b072ecc7cb5df88bc3008222665593c2135456a16ce891adcd",
+        "publicKeyUncompressed": "0413174ec49cc9c8b072ecc7cb5df88bc3008222665593c2135456a16ce891adcddd8471cd3f17dc92deeaab861b0d8e6183108afa7f68f8177270bf7e9de421e2"
+      },
+      "eddsa": {
+        "privateKey": "0cc2c2945427d171d0f729c59b49f091fbaeeacb5910e52011925d3249233006",
+        "publicKey": "d3bc7c32cddc36f7258cf5ec3e612e8d8d27a585291e20e6bd706089ed20eb4e",
+        "solanaAddress": "FFXiqxYifPcwAbHWTM5uJuc7aZ7NHzosfR7gvmzxkN5j",
+        "xrplAddress": "rLnWrHrXCjrDVufwV4LzCFfni3ssWDhfPf"
+      }
+    },
+    "kat-neg-pubkey-eddsa": {
+      "ecdsa": {
+        "bitcoinWIF": {
+          "mainnet": "L5h8J3SWTcNy2hthMc5CAvq5qWHNuBpB9eUJjyESD4VSnH7f9XGA",
+          "testnet": "cW47kxSMtg5EC9Mxk1tKYFL9TjanZdusDgcmrPgwiB9T32Bmffs1"
+        },
+        "ethereumAddress": "0x4E956509a91A992099fff677F4912A8D9deF0AB8",
+        "privateKey": "fccd8716c94938a421e58eb716d26eeab5d131211648b014c9d18ac5ada55b15",
+        "publicKeyCompressed": "039b55a2f2de9d4e8d8ac3d9d05c09d0612c69f16926b1243985b52680b49d1c0b",
+        "publicKeyUncompressed": "049b55a2f2de9d4e8d8ac3d9d05c09d0612c69f16926b1243985b52680b49d1c0bba7d09267c01a1e4d97873f3d8681a6a6e4c71835d5e1f3f580b20e518b8bac3"
+      },
+      "eddsa": {
+        "privateKey": "0cb374cbfbe80ce5d592f9224421dedf59caf2f6996c9ee1925c91861e4b2388",
+        "publicKey": "35e33362f481f640159a91b7285d9d539f5f6992e64ef406d4744e2a4aecc2ef",
+        "solanaAddress": "4dMYdvKKXaVsxtz271gbfJaUxxQEWDhv2xvBaYhAdbHQ",
+        "xrplAddress": "rsvKY7hi5A9BZMKxygfKMphUEgzLgcAmLE"
+      }
+    },
+    "kat-neg-pubkey-mobile": {
+      "ecdsa": {
+        "bitcoinWIF": {
+          "mainnet": "L2xtCtFLv7ss2Fh8fnFFkyxoBH53irghbTwHEtBEVk5z53YEQ5uo",
+          "testnet": "cTKsfoFCMBa8BhAQ4C4P8JTroWNTPJnPfW5kMJdjzrjzKnafJMo9"
+        },
+        "ethereumAddress": "0x5Be322F3388F188e25DB03413483D828c555cf6D",
+        "privateKey": "ab658dd10779c86a026685e65e1587fb3ea15c488b1e9d5496515b26d29d2cae",
+        "publicKeyCompressed": "027792653fc1167784fe7f6c43ce05aa5a899b972c5e8055540e8586c13b5ce3a8",
+        "publicKeyUncompressed": "047792653fc1167784fe7f6c43ce05aa5a899b972c5e8055540e8586c13b5ce3a820eb0d02d60713b578baab9823d21432650241d5dfae995e1ac7f54f1b012c18"
+      },
+      "eddsa": {
+        "privateKey": "024c5169a3ceb5bd771ef4fa3aa3255994efd630f525fff5cc15132562a28a4e",
+        "publicKey": "c9c88cddcc4bc679ca5139fac2d6e4aeb0004e446f9add8bc19fcb572a87351f",
+        "solanaAddress": "EagKGNuN3xK8ztdmkn5yYhmCugsBaqoNUWnXNvpp4N3p",
+        "xrplAddress": "rMndDqyoV6UPH9xkD5Zpe6UARDz3RekdZq"
+      }
+    }
+  },
   "producedBy": {
     "fields": {
       "ecdsa.bitcoinWIF": "base58 b58encode_check, version 0x80 mainnet / 0xef testnet, compressed flag 0x01",

@@ -58,6 +58,26 @@
       "eddsa": { "label": "kat-leading-zero/eddsa", "counter": 39, "properties": ["short-private-key"] }
     }
   ],
+  "negativeVaults": [
+    {
+      "id": "kat-neg-pubkey-ecdsa",
+      "name": "KAT negative, ECDSA public key mismatch",
+      "ecdsa": { "label": "kat-neg-pubkey-ecdsa/ecdsa", "counter": 0 },
+      "eddsa": { "label": "kat-neg-pubkey-ecdsa/eddsa", "counter": 0 }
+    },
+    {
+      "id": "kat-neg-pubkey-eddsa",
+      "name": "KAT negative, EdDSA public key mismatch",
+      "ecdsa": { "label": "kat-neg-pubkey-eddsa/ecdsa", "counter": 0 },
+      "eddsa": { "label": "kat-neg-pubkey-eddsa/eddsa", "counter": 0 }
+    },
+    {
+      "id": "kat-neg-pubkey-mobile",
+      "name": "KAT negative, mobile ECDSA public key mismatch",
+      "ecdsa": { "label": "kat-neg-pubkey-mobile/ecdsa", "counter": 0 },
+      "eddsa": { "label": "kat-neg-pubkey-mobile/eddsa", "counter": 0 }
+    }
+  ],
   "hd": [
     {
       "id": "kat-hd",

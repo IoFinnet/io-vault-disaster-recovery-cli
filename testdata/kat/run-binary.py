@@ -78,7 +78,7 @@ def printed_fields(text: str) -> dict:
 
 def all_secrets(expected: dict) -> list:
     s = []
-    for v in expected["vaults"].values():
+    for v in [*expected["vaults"].values(), *expected.get("negativeVaults", {}).values()]:
         s += [v["ecdsa"]["privateKey"], v["ecdsa"]["bitcoinWIF"]["mainnet"], v["ecdsa"]["bitcoinWIF"]["testnet"]]
         if v.get("eddsa"):
             s.append(v["eddsa"]["privateKey"])

@@ -103,24 +103,20 @@ Negative cases must fail with the error in `cases.json` and print no key:
 | `neg-unsupported-version` | `.dr` envelope declaring format version 2 |
 | `neg-pubkey-mismatch-ecdsa`, `neg-pubkey-mismatch-eddsa` | shares that reconstruct a key other than the public key they carry: the tool must check the recovered key before it prints anything |
 | `neg-pubkey-mismatch-mobile` | the same for ECDSA shares from mobile v5 exports |
+| `neg-vs-bundle-ambiguous` | the `vs-bundle` inputs without `-request-id`: two unlinked rounds that both have quorum, which the unsigned manifest must not choose between |
 
 The errors are matched as substrings, so a reworded message still passes as long as it keeps the
 matched part (for the public key mismatch, the prefix `recovered <algo> public key`).
 
 A failed case must also print none of the lines the CLI prints on success (`Recovered ECDSA
-private key`, the two WIF lines, `Recovered EdDSA private key`).
+private key`, the two WIF lines, `Recovered EdDSA private key`), and none of the keys in
+`expected.json`. That includes `negativeVaults`: the vaults of the public key mismatch cases,
+whose shares do reconstruct a key that the tool must refuse. They are listed in `spec.json` under
+`negativeVaults` so the reference computes their keys too.
 
 Mobile exports carry no format version: v4 and v5 differ by the shape of the decrypted payload, so
 there is no unsupported version case for them. An unsupported bundle manifest version is not an
 error (see `vs-bundle-manifest-unsupported` above).
-
-## Pending
-
-- `neg-vs-bundle-ambiguous`: the `vs-bundle` inputs without `-request-id` must fail with the
-  ambiguous root request error and print no key. The manifest is not signed, so it should not
-  choose between two unlinked rounds that both have quorum. Add this case once #97 is merged: on
-  the current master the manifest's `currentRequestId` still picks a round, which is why
-  `vs-bundle` names its round explicitly.
 
 ## Running
 

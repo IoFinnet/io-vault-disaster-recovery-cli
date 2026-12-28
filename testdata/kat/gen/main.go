@@ -71,7 +71,11 @@ type spec struct {
 	FormatVersion int         `json:"formatVersion"`
 	Domain        string      `json:"domain"`
 	Vaults        []specVault `json:"vaults"`
-	HD            []specHD    `json:"hd"`
+	// NegativeVaults are the vaults of negative cases whose shares do reconstruct a key (one
+	// that must then be refused). The reference computes their keys so both runners can check
+	// that no output contains them.
+	NegativeVaults []specVault `json:"negativeVaults"`
+	HD             []specHD    `json:"hd"`
 }
 
 // --- wire format, version 1 ---------------------------------------------------------------------
@@ -633,7 +637,7 @@ func main() {
 	}
 
 	vaults := map[string]vaultKeys{}
-	for _, v := range sp.Vaults {
+	for _, v := range append(append([]specVault{}, sp.Vaults...), sp.NegativeVaults...) {
 		k := vaultKeys{ID: v.ID, Name: v.Name, ECDSA: scalar(v.ECDSA.Label, v.ECDSA.Counter, order(secp))}
 		if v.EdDSA != nil {
 			k.EdDSA = scalar(v.EdDSA.Label, v.EdDSA.Counter, order(edwards))
@@ -763,6 +767,12 @@ func main() {
 	cases = append(cases, testCase{
 		Name: "vs-bundle", Description: "Virtual Signer backup bundles (manifest format 4) holding two unlinked rounds; -request-id picks the current one",
 		Inputs: files(vbRels), Keys: []string{k1.Rel}, VaultID: vb.ID, RequestID: vbCur.RequestID, Expect: expect{Vault: vb.ID}, API: true,
+	})
+	// The same bundles without -request-id. The manifest is not signed, so it must not choose
+	// between two unlinked rounds that both have quorum: the tool refuses and prints no key.
+	cases = append(cases, testCase{
+		Name: "neg-vs-bundle-ambiguous", Description: "the vs-bundle inputs without -request-id: two unlinked rounds with quorum, which the unsigned manifest must not choose between",
+		Inputs: files(vbRels), Keys: []string{k1.Rel}, VaultID: vb.ID, Expect: expect{Error: "ambiguous root request id"}, API: true,
 	})
 
 	// A bundle whose manifest declares a format version the tool does not read. The tool ignores
@@ -909,11 +919,7 @@ func main() {
 	}
 	otherPubs := newRound(other, "other", 2, 2)
 	for _, tc := range []struct{ name, algo string }{{"ecdsa", "ECDSA"}, {"eddsa", "EdDSA"}} {
-		v := vaultKeys{
-			ID:    "kat-neg-pubkey-" + tc.name,
-			ECDSA: scalar("kat-neg-pubkey-"+tc.name+"/ecdsa", 0, order(secp)),
-			EdDSA: scalar("kat-neg-pubkey-"+tc.name+"/eddsa", 0, order(edwards)),
-		}
+		v := vault("kat-neg-pubkey-" + tc.name)
 		r := newRound(v, v.ID+"-keygen", 2, 2)
 		if tc.name == "ecdsa" {
 			r.ECDSAPub = otherPubs.ECDSAPub
@@ -933,11 +939,7 @@ func main() {
 
 	// The same check for shares that come from a mobile export: a v5 export whose ECDSA shares
 	// carry another key's public key.
-	mp := vaultKeys{
-		ID:    "kat-neg-pubkey-mobile",
-		ECDSA: scalar("kat-neg-pubkey-mobile/ecdsa", 0, order(secp)),
-		EdDSA: scalar("kat-neg-pubkey-mobile/eddsa", 0, order(edwards)),
-	}
+	mp := vault("kat-neg-pubkey-mobile")
 	mpRound := newRound(mp, mp.ID+"-keygen", 2, 2)
 	mpRound.ECDSAPub = otherPubs.ECDSAPub
 	var mpFiles []input

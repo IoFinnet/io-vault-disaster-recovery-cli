@@ -227,6 +227,15 @@ def main() -> int:
             "eddsa": eddsa_outputs(vid, domain, v["eddsa"]) if v.get("eddsa") else None,
         }
 
+    # Vaults of negative cases: the tool reconstructs their keys and must refuse them. Their keys
+    # are listed so the runners can check that no output contains them.
+    out_negative = {}
+    for v in spec.get("negativeVaults", []):
+        out_negative[v["id"]] = {
+            "ecdsa": ecdsa_outputs(v["id"], domain, v["ecdsa"]),
+            "eddsa": eddsa_outputs(v["id"], domain, v["eddsa"]) if v.get("eddsa") else None,
+        }
+
     out_hd = {}
     for h in spec["hd"]:
         out_hd[h["id"]] = hd_outputs(domain, h, vaults)
@@ -241,6 +250,7 @@ def main() -> int:
             "fields": FIELD_SOURCES,
         },
         "vaults": out_vaults,
+        "negativeVaults": out_negative,
         "hd": out_hd,
     }
     (KAT_DIR / "expected.json").write_text(json.dumps(expected, indent=2, sort_keys=True) + "\n")

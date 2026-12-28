@@ -197,6 +197,26 @@
       "api": true
     },
     {
+      "name": "neg-vs-bundle-ambiguous",
+      "description": "the vs-bundle inputs without -request-id: two unlinked rounds with quorum, which the unsigned manifest must not choose between",
+      "inputs": [
+        {
+          "path": "fixtures/vs-bundle/signer-1-backup.zip"
+        },
+        {
+          "path": "fixtures/vs-bundle/signer-2-backup.zip"
+        }
+      ],
+      "keys": [
+        "fixtures/keys/signer-key-1.pem"
+      ],
+      "vaultId": "kat-vs-bundle",
+      "expect": {
+        "error": "ambiguous root request id"
+      },
+      "api": true
+    },
+    {
       "name": "vs-bundle-manifest-unsupported",
       "description": "Virtual Signer bundles whose manifest declares format version 99: the manifest is ignored with manifest.ignored and the .dr files are read from their envelopes",
       "inputs": [
