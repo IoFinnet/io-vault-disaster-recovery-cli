@@ -72,7 +72,7 @@ func TestRunTool_VSBundleWarnings(t *testing.T) {
 	})
 
 	t.Run("unsupported manifest is reported with the error", func(t *testing.T) {
-		s := vsbundletest.NewScenario(t, 5)
+		s := vsbundletest.NewUnlinkedScenario(t, 5)
 		res := recoverScenario(t, s)
 		require.False(t, res.Success)
 		require.True(t, hasWarning(res.Warnings, "[manifest.ignored] backup-signer1.zip: ignoring manifest.json"), "%v", res.Warnings)
@@ -84,7 +84,7 @@ func TestRunTool_VSBundleWarnings(t *testing.T) {
 		m := &s.Manifests[0]
 		m.Vaults[0].Integrity = "corrupt_share"
 		m.Vaults[0].Files[1].ArchiveData = s.Current.ShareFile(t, s.Key.EncapsulationKey(), 0, s.VaultID, m.SignerID,
-			vsbundletest.CurrentRequestID, "").Data
+			vsbundletest.CurrentRequestID, s.CurrentPrevious).Data
 
 		res := recoverScenario(t, s)
 		require.True(t, res.Success, res.ErrorMessage)

@@ -55,7 +55,9 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 		case errors.Is(err, recoverypipeline.ErrPrivateKeyRequired):
 			welp = fmt.Errorf("%s; supply the ML-KEM-768 private key PEM to decrypt it", err)
 		case errors.Is(err, recoverypipeline.ErrAmbiguousRootRequestID):
-			welp = fmt.Errorf("%s; specify a request ID to disambiguate", err)
+			// The page has no request ID field, so the choice is made with the command-line tool.
+			welp = fmt.Errorf("%s; the browser page cannot choose between them, so run the command-line tool "+
+				"with -request-id set to the reshare to recover", err)
 		case errors.Is(err, recoverypipeline.ErrRequestIDMismatch):
 			welp = fmt.Errorf("%s; specify a request ID and threshold to disambiguate", err)
 		default:
@@ -107,18 +109,14 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 	vssSharesECDSA := make(vss.Shares, len(vaultAllSharesECDSA[vaultID]))
 	vssSharesEDDSA := make(vss.Shares, len(vaultAllSharesEDDSA[vaultID]))
 	if len(vaultAllSharesECDSA[vaultID]) < tPlus1 {
-		welp = fmt.Errorf("⚠ not enough shares to recover the key for vault %s (need %d, have %d)", vaultID, tPlus1, len(vaultAllSharesECDSA[vaultID]))
+		welp = fmt.Errorf("⚠ not enough shares to recover the key for vault %s: need %d distinct shares, have %d", vaultID, tPlus1, len(vaultAllSharesECDSA[vaultID]))
 		return
 	}
-	var share0ECDSAPubKey, share0EDDSAPubKey *crypto.ECPoint
 	for i, el := range vaultAllSharesECDSA[vaultID] {
 		vssSharesECDSA[i] = &vss.Share{
 			Threshold: tPlus1 - 1,
 			ID:        el.ShareID,
 			Share:     el.Xi,
-		}
-		if i == 0 {
-			share0ECDSAPubKey = el.ECDSAPub
 		}
 	}
 	if vaultHasEDDSA[vaultID] {
@@ -127,9 +125,6 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 				Threshold: tPlus1 - 1,
 				ID:        el.ShareID,
 				Share:     el.Xi,
-			}
-			if i == 0 {
-				share0EDDSAPubKey = el.EDDSAPub
 			}
 		}
 	}
@@ -149,32 +144,34 @@ func runTool(vaultsDataFile []ui.VaultsDataFile, vaultID string, nonceOverride i
 	ecdsaSK = leftPadTo32Bytes(ecdsaSKI)
 	ecdsaSKI.SetInt64(0)
 
-	// ensure the ECDSA PK matches our expected share 0 PK
+	// The public keys derived from the recovered secrets must match the one in every share used.
 	scl := secp256k1.ModNScalar{}
 	scl.SetByteSlice(ecdsaSK)
 	privKey := secp256k1.NewPrivateKey(&scl)
 	pk := privKey.PubKey()
-	if !pk.ToECDSA().Equal(share0ECDSAPubKey.ToBtcecPubKey().ToECDSA()) {
-		welp = fmt.Errorf("⚠ recovered ECDSA public key did not match the expected share 0 public key! did you input the right threshold?")
+	ecPKPt, err := crypto.NewECPoint(tss.S256(), pk.X(), pk.Y())
+	if err != nil {
+		welp = err
 		return
 	}
-
-	// if applicable, ensure the EDDSA PK matches our expected share 0 PK
+	var edPKPt *crypto.ECPoint
 	if vaultHasEDDSA[vaultID] {
 		_, edPK, err := edwards.PrivKeyFromScalar(eddsaSK)
 		if err != nil {
 			welp = err
 			return
 		}
-		edPKPt, err := crypto.NewECPoint(tss.Edwards(), edPK.X, edPK.Y)
-		if err != nil {
+		if edPKPt, err = crypto.NewECPoint(tss.Edwards(), edPK.X, edPK.Y); err != nil {
 			welp = err
 			return
 		}
-		if !edPKPt.Equals(share0EDDSAPubKey) {
-			welp = fmt.Errorf("⚠ recovered EdDSA public key did not match the expected share 0 public key! did you input the right threshold?")
-			return
-		}
+	}
+	if welp = res.VerifyRecoveredKeys(vaultID, ecPKPt, edPKPt); welp != nil {
+		// A key that fails the check is not the vault's: never hand it back.
+		clear(ecdsaSK)
+		clear(eddsaSK)
+		ecdsaSK, eddsaSK = nil, nil
+		return
 	}
 
 	// encode Ethereum address for human sanity check

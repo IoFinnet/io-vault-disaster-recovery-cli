@@ -11,11 +11,9 @@ import (
 	"fmt"
 	"path"
 	"strings"
-)
 
-// maxManifestBytes caps how much of a bundle's manifest.json is read — the
-// manifest has no declared size of its own.
-const maxManifestBytes = 16 * 1024 * 1024
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
+)
 
 // Manifest format versions written by the Virtual Signer's `signerctl share backup` that this
 // tool reads. Every one of them carries the per-file hashes and the per-vault current request id
@@ -111,6 +109,9 @@ type manifestWire struct {
 // errUnsupportedManifestVersion when the version is outside what this tool reads, and
 // errMalformedManifest otherwise.
 func parseBundleManifest(raw []byte) (*bundleManifest, error) {
+	if err := limits.CheckJSONDepth(raw, "manifest"); err != nil {
+		return nil, fmt.Errorf("%w: %w", errMalformedManifest, err)
+	}
 	var probe struct {
 		FormatVersion *int `json:"formatVersion"`
 	}

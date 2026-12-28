@@ -7,9 +7,11 @@ package recoverypipeline
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"math"
 	"os"
 	"path/filepath"
@@ -338,6 +340,34 @@ func TestExpandBundle(t *testing.T) {
 		}
 	})
 
+	t.Run("ignores nested archives", func(t *testing.T) {
+		man := manifestV2(t, "s", map[string]map[string][]byte{"v": {drPath: payload}})
+		inner := buildZip(t, []zipEntry{{name: "inner.dr", data: payload}})
+		innerData, err := os.ReadFile(inner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		zipPath := buildZip(t, []zipEntry{
+			{name: "manifest.json", data: man},
+			{name: "more/backup.zip", data: innerData},
+			{name: drPath, data: payload},
+		})
+		artifacts, _, warnings, err := expandBundle(zipPath, t.TempDir(), ErrorPresentation{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(artifacts) != 1 {
+			t.Fatalf("artifacts: got %d, want 1", len(artifacts))
+		}
+		found := false
+		for _, w := range warnings {
+			found = found || (w.Code == WarningBundleEntryIgnored && strings.Contains(w.Message, "nested archive"))
+		}
+		if !found {
+			t.Fatalf("want a nested-archive warning, got %v", warnings)
+		}
+	})
+
 	t.Run("collisions first wins", func(t *testing.T) {
 		man := manifestV2(t, "s", map[string]map[string][]byte{"v": {drPath: []byte("first")}})
 		zipPath := buildZip(t, []zipEntry{
@@ -478,53 +508,62 @@ func TestDiscoverArtifacts(t *testing.T) {
 	})
 }
 
-// A hostile archive can hold many entries that each blow their per-entry extraction cap.
-// The bytes are decompressed and thrown away, so the walk must still charge them and end.
-// Scale is forced by entryCapFloorBytes: the cap has to bind before the bundle budget does.
-func TestProcessBundleEntry_ChargesFailedExtractions(t *testing.T) {
+// Entries over the .dr size cap are skipped from the archive directory alone, so an archive of
+// many oversized entries costs nothing to walk. A directory that understates a size is caught by
+// archive/zip itself, which refuses to read past the size the directory states.
+func TestProcessBundleEntry_RefusesOversizedFromDirectory(t *testing.T) {
 	if testing.Short() {
-		t.Skip("decompresses ~64 MiB to make the per-entry cap bind")
+		t.Skip("compresses ~65 MiB")
 	}
-
 	payload := bytes.Repeat([]byte("a"), int(entryCapFloorBytes+miB))
-	zipPath := buildZip(t, []zipEntry{
-		{name: "a.dr", data: payload},
-		{name: "b.dr", data: payload},
-	})
+	zipPath := buildZip(t, []zipEntry{{name: "a.dr", data: payload}, {name: "b.dr", data: payload}})
 	r, err := zip.OpenReader(zipPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer r.Close()
 
-	// Declared with a tiny claimed size, so entryCap is the 64 MiB floor and binds first.
-	declared := map[string]declaredFile{}
-	for _, name := range []string{"a.dr", "b.dr"} {
-		declared[name] = declaredFile{vaultID: "v", manifestFile: manifestFile{Path: name, Bytes: 1}}
+	st := &expandState{tempDir: t.TempDir(), sourceID: "bundle.zip", declared: map[string]declaredFile{},
+		bundleCap: 1 * giB, extractedByKey: map[string]string{}}
+	for _, f := range r.File {
+		art, warnings, stop := processBundleEntry(f, st)
+		if art != nil || stop || !hasCode(warnings, WarningBundleEntryIgnored) {
+			t.Fatalf("%s: want the entry ignored, got art=%v stop=%v warnings=%v", f.Name, art, stop, warnings)
+		}
 	}
-	st := &expandState{
-		tempDir:        t.TempDir(),
-		sourceID:       "bundle.zip",
-		declared:       declared,
-		hasManifest:    true,
-		bundleCap:      entryCapFloorBytes + 8*miB,
-		extractedByKey: map[string]string{},
+	if st.readTotal != 0 {
+		t.Fatalf("readTotal=%d, want nothing decompressed", st.readTotal)
 	}
 
+	// A directory entry that understates the size fails while extracting, not by writing past it.
+	r.File[0].UncompressedSize64 = 1
+	if _, _, err := extractEntry(r.File[0], filepath.Join(t.TempDir(), "lie.dr"), entryCapFloorBytes); err == nil {
+		t.Fatal("want an error for an entry larger than its directory entry says")
+	}
+}
+
+// A ZIP bomb entry whose directory entry admits its size is skipped from the directory alone:
+// nothing is decompressed.
+func TestProcessBundleEntry_RefusesHighRatioFromDirectory(t *testing.T) {
+	payload := bytes.Repeat([]byte{0}, int(32*miB))
+	zipPath := buildZip(t, []zipEntry{{name: "bomb.dr", data: payload}})
+	r, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if ratio := r.File[0].UncompressedSize64 / max(r.File[0].CompressedSize64, 1); ratio <= limits.MaxCompressionRatio {
+		t.Fatalf("fixture ratio %d is not over the limit", ratio)
+	}
+
+	st := &expandState{tempDir: t.TempDir(), sourceID: "bundle.zip", declared: map[string]declaredFile{},
+		bundleCap: 1 * giB, extractedByKey: map[string]string{}}
 	art, warnings, stop := processBundleEntry(r.File[0], st)
-	if art != nil || stop {
-		t.Fatalf("first entry: art=%v stop=%v, want nil/false", art, stop)
+	if art != nil || stop || !hasCode(warnings, WarningBundleEntryIgnored) {
+		t.Fatalf("want the entry ignored, got art=%v stop=%v warnings=%v", art, stop, warnings)
 	}
-	if !hasCode(warnings, WarningBundleEntryIgnored) {
-		t.Fatalf("first entry: want entry-ignored, got %v", warnings)
-	}
-	if st.readTotal < entryCapFloorBytes {
-		t.Fatalf("readTotal=%d, want the failed extract charged >=%d", st.readTotal, entryCapFloorBytes)
-	}
-
-	// Charging leaves too little budget for the next entry, so the walk stops.
-	if _, _, stop = processBundleEntry(r.File[1], st); !stop {
-		t.Fatal("want stop once failed extracts have spent the budget")
+	if st.readTotal != 0 {
+		t.Fatalf("readTotal=%d, want nothing decompressed", st.readTotal)
 	}
 }
 
@@ -538,7 +577,7 @@ func TestComputeBundleCap_ClampsByOnDiskSize(t *testing.T) {
 	if err := os.Truncate(zipPath, zipSize); err != nil {
 		t.Fatal(err)
 	}
-	ratioClamp := maxCompressionRatio * zipSize
+	ratioClamp := limits.MaxCompressionRatio * zipSize
 
 	t.Run("manifest claiming more than the archive can hold", func(t *testing.T) {
 		got := computeBundleCap(&bundleManifest{}, 100*giB, nil, zipPath)
@@ -556,6 +595,77 @@ func TestComputeBundleCap_ClampsByOnDiskSize(t *testing.T) {
 	t.Run("overflowing claim falls back to the floor", func(t *testing.T) {
 		if got := computeBundleCap(&bundleManifest{}, math.MaxInt64, nil, zipPath); got != bundleCapFloorBytes {
 			t.Fatalf("cap=%d, want floor %d", got, bundleCapFloorBytes)
+		}
+	})
+}
+
+// The manifest is held to the limits of any other entry. One over the compression ratio or the
+// size limit is ignored (manifest.ignored), and the bundle's .dr files are still read.
+func TestExpandBundle_ManifestOverEntryLimits(t *testing.T) {
+	const drPath = "dr/v/s/r.ecdsa.secp256k1.dr"
+	payload := []byte("ciphertext")
+	valid := manifestV2(t, "signer-1", map[string]map[string][]byte{"v": {drPath: payload}})
+
+	// Padding before the closing brace keeps the manifest valid JSON.
+	padded := func(pad []byte) []byte {
+		return append(append(append([]byte(nil), valid[:len(valid)-1]...), pad...), '}')
+	}
+	random := make([]byte, limits.MaxManifestBytes/2+1)
+	if _, err := rand.Read(random); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, reason string
+		man          []byte
+	}{
+		// 8 MiB of spaces deflates just past 1000 to 1 (checked below), under the size limit. Any
+		// JSON around it would bring the ratio under 1000, but the reason shows that the ratio,
+		// not the parse, refused it.
+		{name: "compression ratio", reason: "compression ratio", man: bytes.Repeat([]byte(" "), int(8*miB))},
+		// Hex of random bytes barely compresses, so only the size limit applies.
+		{name: "size", reason: "16 MiB manifest size limit", man: padded([]byte(`,"pad":"` + hex.EncodeToString(random) + `"`))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			zipPath := buildZip(t, []zipEntry{{name: "manifest.json", data: tc.man}, {name: drPath, data: payload}})
+			artifacts, info, warnings, err := expandBundle(zipPath, t.TempDir(), ErrorPresentation{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info != nil || len(artifacts) != 1 || !hasCode(warnings, WarningManifestIgnored) {
+				t.Fatalf("info=%v artifacts=%d warnings=%v", info, len(artifacts), warnings)
+			}
+			for _, w := range warnings {
+				if w.Code == WarningManifestIgnored && !strings.Contains(w.Message, tc.reason) {
+					t.Fatalf("manifest.ignored does not name %q: %s", tc.reason, w.Message)
+				}
+			}
+
+			// Refused from the archive directory: nothing was decompressed.
+			r, err := zip.OpenReader(zipPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			if f := r.File[0]; tc.reason == "compression ratio" && f.UncompressedSize64 <= uint64(limits.EntryReadLimit(f.CompressedSize64)) {
+				t.Fatalf("fixture ratio %d is not over the limit", f.UncompressedSize64/max(f.CompressedSize64, 1))
+			}
+			if _, _, read := readBundleManifest(&r.Reader, "bundle.zip"); read != 0 {
+				t.Fatalf("read=%d bytes of an over-limit manifest, want 0", read)
+			}
+		})
+	}
+
+	t.Run("bytes read are reported for the archive budget", func(t *testing.T) {
+		zipPath := buildZip(t, []zipEntry{{name: "manifest.json", data: valid}, {name: drPath, data: payload}})
+		r, err := zip.OpenReader(zipPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		m, warnings, read := readBundleManifest(&r.Reader, "bundle.zip")
+		if m == nil || len(warnings) != 0 || read != int64(len(valid)) {
+			t.Fatalf("manifest=%v warnings=%v read=%d, want %d", m, warnings, read, len(valid))
 		}
 	})
 }

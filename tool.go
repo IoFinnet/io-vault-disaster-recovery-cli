@@ -121,19 +121,15 @@ func runTool(inputs *recoverypipeline.InputSet, vaultID string, nonceOverride in
 	vssSharesECDSA := make(vss.Shares, len(vaultAllSharesECDSA[vaultID]))
 	vssSharesEDDSA := make(vss.Shares, len(vaultAllSharesEDDSA[vaultID]))
 	if len(vaultAllSharesECDSA[vaultID]) < tPlus1 {
-		welp = fmt.Errorf("⚠ not enough shares. are you using the newest files? (need %d, have %d)",
-			tPlus1, len(vaultAllSharesECDSA[vaultID]))
+		welp = fmt.Errorf("⚠ not enough shares for vault %s: need %d distinct shares, have %d. Are you using the newest files?",
+			vaultID, tPlus1, len(vaultAllSharesECDSA[vaultID]))
 		return
 	}
-	var share0ECDSAPubKey, share0EDDSAPubKey *crypto.ECPoint
 	for i, el := range vaultAllSharesECDSA[vaultID] {
 		vssSharesECDSA[i] = &vss.Share{
 			Threshold: tPlus1 - 1,
 			ID:        el.ShareID,
 			Share:     el.Xi,
-		}
-		if i == 0 {
-			share0ECDSAPubKey = el.ECDSAPub
 		}
 	}
 	if vaultHasEDDSA[vaultID] {
@@ -142,9 +138,6 @@ func runTool(inputs *recoverypipeline.InputSet, vaultID string, nonceOverride in
 				Threshold: tPlus1 - 1,
 				ID:        el.ShareID,
 				Share:     el.Xi,
-			}
-			if i == 0 {
-				share0EDDSAPubKey = el.EDDSAPub
 			}
 		}
 	}
@@ -164,32 +157,34 @@ func runTool(inputs *recoverypipeline.InputSet, vaultID string, nonceOverride in
 	ecdsaSK = leftPadTo32Bytes(ecdsaSKI)
 	ecdsaSKI.SetInt64(0)
 
-	// ensure the ECDSA PK matches our expected share 0 PK
+	// The public keys derived from the recovered secrets must match the one in every share used.
 	scl := secp256k1.ModNScalar{}
 	scl.SetByteSlice(ecdsaSK)
 	privKey := secp256k1.NewPrivateKey(&scl)
 	pk := privKey.PubKey()
-	if !pk.ToECDSA().Equal(share0ECDSAPubKey.ToBtcecPubKey().ToECDSA()) {
-		welp = fmt.Errorf("⚠ recovered ECDSA public key did not match the expected share 0 public key! did you input the right threshold?")
+	ecPKPt, err := crypto.NewECPoint(tss.S256(), pk.X(), pk.Y())
+	if err != nil {
+		welp = err
 		return
 	}
-
-	// if applicable, ensure the EDDSA PK matches our expected share 0 PK
+	var edPKPt *crypto.ECPoint
 	if vaultHasEDDSA[vaultID] {
 		_, edPK, err := edwards.PrivKeyFromScalar(eddsaSK)
 		if err != nil {
 			welp = err
 			return
 		}
-		edPKPt, err := crypto.NewECPoint(tss.Edwards(), edPK.X, edPK.Y)
-		if err != nil {
+		if edPKPt, err = crypto.NewECPoint(tss.Edwards(), edPK.X, edPK.Y); err != nil {
 			welp = err
 			return
 		}
-		if !edPKPt.Equals(share0EDDSAPubKey) {
-			welp = fmt.Errorf("⚠ recovered EdDSA public key did not match the expected share 0 public key! did you input the right threshold?")
-			return
-		}
+	}
+	if welp = res.VerifyRecoveredKeys(vaultID, ecPKPt, edPKPt); welp != nil {
+		// A key that fails the check is not the vault's: never hand it back.
+		clear(ecdsaSK)
+		clear(eddsaSK)
+		ecdsaSK, eddsaSK = nil, nil
+		return
 	}
 
 	// encode Ethereum address for human sanity check

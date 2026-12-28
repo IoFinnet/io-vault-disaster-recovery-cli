@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 )
 
 // InputColumns defines the expected input CSV column names
@@ -31,9 +33,11 @@ func ParseCSV(filePath string) ([]AddressRecord, error) {
 	return ParseCSVReader(file)
 }
 
-// ParseCSVReader reads input CSV content from r and returns address records
+// ParseCSVReader reads input CSV content from r and returns address records. It reads at most
+// limits.MaxCSVBytes and limits.MaxCSVRows address rows, refusing the file beyond either.
 func ParseCSVReader(r io.Reader) ([]AddressRecord, error) {
-	reader := csv.NewReader(r)
+	counted := &limitedReader{r: r, remaining: limits.MaxCSVBytes}
+	reader := csv.NewReader(counted)
 
 	// Read header row
 	header, err := reader.Read()
@@ -54,10 +58,26 @@ func ParseCSVReader(r io.Reader) ([]AddressRecord, error) {
 		}
 	}
 
-	// Read all records
-	rows, err := reader.ReadAll()
-	if err != nil {
-		return nil, fmt.Errorf("failed to read CSV: %w", err)
+	// Read the records one by one, so the row limit stops a huge file before it is all in memory.
+	var rows [][]string
+	for {
+		row, err := reader.Read()
+		if err == io.EOF {
+			break
+		}
+		if counted.exceeded {
+			return nil, limits.Exceeded("the HD addresses CSV", limits.MaxCSVBytes, "")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to read CSV: %w", err)
+		}
+		if len(rows) == limits.MaxCSVRows {
+			return nil, limits.Exceeded("the number of rows in the HD addresses CSV", limits.MaxCSVRows, "rows")
+		}
+		rows = append(rows, row)
+	}
+	if counted.exceeded {
+		return nil, limits.Exceeded("the HD addresses CSV", limits.MaxCSVBytes, "")
 	}
 
 	records := make([]AddressRecord, 0, len(rows))
@@ -106,6 +126,30 @@ func ParseCSVReader(r io.Reader) ([]AddressRecord, error) {
 	}
 
 	return records, nil
+}
+
+// limitedReader reads at most remaining bytes from r and then reports EOF, recording that the
+// input was longer, so the caller can tell a truncated file from a complete one.
+type limitedReader struct {
+	r         io.Reader
+	remaining int64
+	exceeded  bool
+}
+
+func (l *limitedReader) Read(p []byte) (int, error) {
+	if l.remaining <= 0 {
+		var probe [1]byte
+		if n, _ := l.r.Read(probe[:]); n > 0 {
+			l.exceeded = true
+		}
+		return 0, io.EOF
+	}
+	if int64(len(p)) > l.remaining {
+		p = p[:l.remaining]
+	}
+	n, err := l.r.Read(p)
+	l.remaining -= int64(n)
+	return n, err
 }
 
 // WriteCSV writes derived records to the output CSV file.
