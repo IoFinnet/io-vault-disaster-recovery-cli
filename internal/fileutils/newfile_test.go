@@ -1,0 +1,131 @@
+// Copyright (C) 2026 io finnet group, inc.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Full license text available in LICENSE file in repository root.
+
+package fileutils
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// onlyEntries returns the names in dir, to check that no temporary file was left behind.
+func onlyEntries(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func TestWriteToNewFileWritesOwnerOnly(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "wallet.json")
+	require.NoError(t, WriteToNewFile(p, []byte("key material"), PermissionOwnerRW))
+	got, err := os.ReadFile(p)
+	require.NoError(t, err)
+	require.Equal(t, "key material", string(got))
+	require.Equal(t, []string{"wallet.json"}, onlyEntries(t, dir))
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(p)
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	}
+}
+
+func TestWriteToNewFileHasNoGroupOrOtherBits(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no Unix modes on Windows; see the ACL test")
+	}
+	p := filepath.Join(t.TempDir(), "out.csv")
+	require.NoError(t, WriteToNewFile(p, []byte("x"), 0o600))
+	fi, err := os.Stat(p)
+	require.NoError(t, err)
+	require.Zero(t, fi.Mode().Perm()&0o077, "group or other can access the export")
+}
+
+func TestWriteToNewFileRefusesWhatExists(t *testing.T) {
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "existing.json")
+	require.NoError(t, os.WriteFile(existing, []byte("keep me"), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "adir"), 0o700))
+
+	targets := map[string]string{"file": existing, "directory": filepath.Join(dir, "adir")}
+	if runtime.GOOS != "windows" {
+		dangling := filepath.Join(dir, "dangling")
+		require.NoError(t, os.Symlink(filepath.Join(dir, "nowhere"), dangling))
+		toFile := filepath.Join(dir, "tofile")
+		require.NoError(t, os.Symlink(existing, toFile))
+		targets["dangling link"] = dangling
+		targets["link to a file"] = toFile
+	}
+	before := onlyEntries(t, dir)
+	for name, p := range targets {
+		err := WriteToNewFile(p, []byte("new"), PermissionOwnerRW)
+		require.ErrorIs(t, err, ErrExists, name)
+	}
+	got, err := os.ReadFile(existing)
+	require.NoError(t, err)
+	require.Equal(t, "keep me", string(got))
+	require.Equal(t, before, onlyEntries(t, dir), "a temporary file was left behind")
+	if runtime.GOOS != "windows" {
+		_, err := os.Lstat(filepath.Join(dir, "nowhere"))
+		require.ErrorIs(t, err, os.ErrNotExist, "the write followed the dangling link")
+	}
+}
+
+func TestWriteToNewFileRefusesWiderModes(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "x")
+	require.Error(t, WriteToNewFile(p, []byte("x"), 0o644))
+	_, err := os.Lstat(p)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestWriteToNewFileLeavesNothingWhenTheWriteFails(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "wallet.json")
+	writeHook = func(*os.File) error { return errors.New("disk full") }
+	t.Cleanup(func() { writeHook = nil })
+	require.ErrorContains(t, WriteToNewFile(p, []byte("key material"), PermissionOwnerRW), "disk full")
+	require.Empty(t, onlyEntries(t, dir), "a partial or temporary file was left behind")
+}
+
+// Something created at the target while the data is being written is neither overwritten nor
+// followed.
+func TestWriteToNewFileLosesARaceSafely(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "wallet.json")
+	planted := filepath.Join(dir, "planted")
+	require.NoError(t, os.WriteFile(planted, []byte("attacker"), 0o600))
+	cases := map[string]func() error{
+		"file": func() error { return os.WriteFile(p, []byte("attacker"), 0o600) },
+	}
+	if runtime.GOOS != "windows" {
+		cases["link"] = func() error { return os.Symlink(planted, p) }
+	}
+	for name, plant := range cases {
+		t.Run(name, func(t *testing.T) {
+			_ = os.Remove(p)
+			writeHook = func(*os.File) error { return plant() }
+			t.Cleanup(func() { writeHook = nil })
+			require.ErrorIs(t, WriteToNewFile(p, []byte("key material"), PermissionOwnerRW), ErrExists)
+			got, err := os.ReadFile(p)
+			require.NoError(t, err)
+			require.Equal(t, "attacker", string(got))
+			got, err = os.ReadFile(planted)
+			require.NoError(t, err)
+			require.Equal(t, "attacker", string(got), "the planted file was written through")
+			for _, n := range onlyEntries(t, dir) {
+				require.NotContains(t, n, ".tmp", "a temporary file was left behind")
+			}
+		})
+	}
+}
