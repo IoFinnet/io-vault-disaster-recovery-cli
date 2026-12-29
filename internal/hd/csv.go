@@ -5,6 +5,7 @@
 package hd
 
 import (
+	"bytes"
 	"encoding/csv"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 )
 
@@ -152,37 +154,28 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// WriteCSV writes derived records to the output CSV file.
-// The file contains private keys, so it is created 0600 (owner read/write only)
-// rather than via os.Create, whose 0666-before-umask default can leave it
-// group/world-readable. An existing file is never overwritten.
-func WriteCSV(filePath string, records []DerivedRecord) (err error) {
-	file, err := os.OpenFile(filePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return fmt.Errorf("failed to create output CSV: %w", err)
-	}
-	defer func() {
-		if closeErr := file.Close(); err == nil && closeErr != nil {
-			err = fmt.Errorf("failed to close output CSV: %w", closeErr)
-		}
-		if err != nil {
-			os.Remove(filePath)
-		}
-	}()
+// WriteCSV writes derived records to the output CSV file. The file holds private keys, so it is
+// written through fileutils.WriteToNewFile: owner-only, never over an existing file or link, and
+// with no partial file left if writing fails. The CSV text is built in memory first and that
+// buffer is overwritten afterwards.
+//
+// The columns copied from the input CSV (address, xpub, path) are made safe to open in a
+// spreadsheet: a cell starting with a formula character gets a leading apostrophe (see
+// spreadsheetSafe). Derived keys and addresses never start with one, so they are written as they
+// are.
+func WriteCSV(filePath string, records []DerivedRecord) error {
+	var buf bytes.Buffer
+	defer func() { clear(buf.Bytes()[:buf.Cap()]) }()
+	writer := csv.NewWriter(&buf)
 
-	writer := csv.NewWriter(file)
-
-	// Write header
 	if err := writer.Write(OutputColumns); err != nil {
 		return fmt.Errorf("failed to write CSV header: %w", err)
 	}
-
-	// Write records
 	for _, rec := range records {
 		row := []string{
-			rec.Address,
-			rec.Xpub,
-			rec.Path,
+			spreadsheetSafe(rec.Address),
+			spreadsheetSafe(rec.Xpub),
+			spreadsheetSafe(rec.Path),
 			string(rec.Algorithm),
 			string(rec.Curve),
 			strconv.Itoa(rec.Flags),
@@ -194,13 +187,24 @@ func WriteCSV(filePath string, records []DerivedRecord) (err error) {
 			return fmt.Errorf("failed to write CSV row: %w", err)
 		}
 	}
-
 	writer.Flush()
 	if err := writer.Error(); err != nil {
-		return fmt.Errorf("failed to flush output CSV: %w", err)
+		return fmt.Errorf("failed to build output CSV: %w", err)
 	}
-
+	if err := fileutils.WriteToNewFile(filePath, buf.Bytes(), fileutils.PermissionOwnerRW); err != nil {
+		return fmt.Errorf("failed to write output CSV: %w", err)
+	}
 	return nil
+}
+
+// spreadsheetSafe prefixes a cell that a spreadsheet would read as a formula (it starts with =,
+// +, -, @, a tab or a carriage return) with an apostrophe, which spreadsheets show as text. The
+// cells this applies to come from the input CSV, which may not be trusted.
+func spreadsheetSafe(cell string) string {
+	if cell != "" && strings.ContainsRune("=+-@\t\r", rune(cell[0])) {
+		return "'" + cell
+	}
+	return cell
 }
 
 // DeriveOutputPath generates the output file path from input path

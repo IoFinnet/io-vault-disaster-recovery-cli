@@ -5,11 +5,15 @@
 package hd
 
 import (
+	"bytes"
+	"encoding/csv"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -279,4 +283,53 @@ func TestParseCSVReader_Valid(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, records, 1)
 	assert.Equal(t, "addr1", records[0].Address)
+}
+
+func TestSpreadsheetSafe(t *testing.T) {
+	for in, want := range map[string]string{
+		"=HYPERLINK(\"http://x\")": "'=HYPERLINK(\"http://x\")",
+		"+1":                       "'+1",
+		"-1+2":                     "'-1+2",
+		"@SUM(A1)":                 "'@SUM(A1)",
+		"\tx":                      "'\tx",
+		"\rx":                      "'\rx",
+		"":                         "",
+		"0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf": "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
+		"bc1qexample":    "bc1qexample",
+		"m/44'/60'/0'/0": "m/44'/60'/0'/0",
+		"xpub6CUGRUon":   "xpub6CUGRUon",
+	} {
+		require.Equal(t, want, spreadsheetSafe(in), in)
+	}
+}
+
+// Untrusted cells copied from the input CSV are defused; derived keys are written as they are; an
+// existing output file is never replaced.
+func TestWriteCSVSafeAndNew(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "addresses_recovered.csv")
+	rec := DerivedRecord{
+		AddressRecord: AddressRecord{Address: "=cmd|' /C calc'!A0", Xpub: "xpub-test", Path: "m/0", Algorithm: "ECDSA", Curve: "secp256k1"},
+		PublicKey:     "02" + strings.Repeat("ab", 32),
+		PrivateKey:    strings.Repeat("cd", 32),
+		WIF:           "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn",
+	}
+	require.NoError(t, WriteCSV(out, []DerivedRecord{rec}))
+	raw, err := os.ReadFile(out)
+	require.NoError(t, err)
+	rows, err := csv.NewReader(bytes.NewReader(raw)).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Equal(t, "'=cmd|' /C calc'!A0", rows[1][0])
+	require.Equal(t, []string{rec.PublicKey, rec.PrivateKey, rec.WIF}, rows[1][6:9])
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(out)
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	}
+
+	require.ErrorIs(t, WriteCSV(out, []DerivedRecord{rec}), fileutils.ErrExists)
+	again, err := os.ReadFile(out)
+	require.NoError(t, err)
+	require.Equal(t, raw, again)
 }
