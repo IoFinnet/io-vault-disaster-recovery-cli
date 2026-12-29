@@ -172,9 +172,8 @@ func run() int {
 		return 0
 	}
 
-	// A signal outside a prompt would end the process without the deferred cleanup: remove a
-	// half-written export and the temporary directory first. A signal during a prompt stops the
-	// prompt with an error, so the run ends there. (Browser UI mode has its own handler above.)
+	// A signal would end the process without the deferred cleanup: remove a half-written export
+	// and the temporary directory first. (Browser UI mode has its own handler above.)
 	stopSignals = cleanupOnSignal()
 
 	// Validate files for CLI mode
@@ -403,12 +402,11 @@ A bundle zip must have manifest.json at its root; see the README.
 Flags:
 `
 
-// cleanupOnSignal handles SIGINT, SIGTERM and SIGHUP. Every signal is recorded with ui.Interrupt,
-// which stops a running prompt (restoring the terminal; the run then ends through its error path
-// and cleanup) and keeps later prompts from starting. With no prompt running, it removes any export
-// being written (no new one can start after that) and this run's temporary directory, then exits
-// with 128 plus the signal number, as the default handling would. It returns a function that
-// stops listening.
+// cleanupOnSignal handles SIGINT, SIGTERM and SIGHUP at any point of a CLI run: it records the
+// signal with ui.Interrupt (which restores the terminal if a prompt is running, and keeps every
+// prompt from starting or returning an answer afterwards), removes any export being written (no new
+// one can start after that) and this run's temporary directory, then exits with 128 plus the signal
+// number, as the default handling would. It returns a function that stops listening.
 func cleanupOnSignal() func() {
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -418,9 +416,9 @@ func cleanupOnSignal() func() {
 			select {
 			case sig := <-ch:
 				num := signalNumber(sig)
-				if ui.Interrupt(num) {
-					continue
-				}
+				// Records the signal; if a prompt is running, puts the terminal back and keeps
+				// the prompt from ever returning.
+				ui.Interrupt(num)
 				fileutils.RemovePartials()
 				// The main goroutine may still be writing into the directory; try again briefly.
 				for i := 0; i < 3 && tempdir.Cleanup() != nil; i++ {

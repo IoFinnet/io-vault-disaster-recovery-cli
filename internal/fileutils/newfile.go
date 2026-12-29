@@ -146,7 +146,7 @@ func canPublish(dir string, perm os.FileMode, publish func(tmp, final string) er
 	}
 	_ = probe.Close()
 	target := strings.TrimSuffix(probePath, PartialSuffix) + "-probe" + PartialSuffix
-	if track(target) != nil {
+	if trackName(target) != nil {
 		_ = os.Remove(probePath)
 		partials.Delete(probePath)
 		return true // the real write then reports ErrStopped
@@ -180,18 +180,17 @@ func writeAll(f *os.File, data []byte) error {
 // writeDirect creates filename exclusively and writes data into it, removing it again if
 // anything fails. Used only where the filesystem cannot publish a file atomically.
 func writeDirect(filename string, data []byte, perm os.FileMode) error {
-	// Registered before the file exists, so a signal right after it is created still removes it.
-	if err := track(filename); err != nil {
-		return err
-	}
-	defer partials.Delete(filename)
-	f, err := openOwnerOnly(filename, perm)
+	f, err := openTracked(filename, perm)
 	if err != nil {
+		if errors.Is(err, ErrStopped) {
+			return err
+		}
 		if errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("%w: %s", ErrExists, filename)
 		}
 		return fmt.Errorf("failed creating %s: %w", filename, errnoOnly(err))
 	}
+	defer partials.Delete(filename)
 	cleanup := func(err error) error {
 		if rmErr := os.Remove(filename); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 			return fmt.Errorf("%w (and the partial file %s could not be removed: delete it)", err, filename)
@@ -213,8 +212,8 @@ func writeDirect(filename string, data []byte, perm os.FileMode) error {
 // process exits on a signal, which skips deferred functions.
 func RemovePartials() {
 	partialsMu.Lock()
+	defer partialsMu.Unlock()
 	stopped = true
-	partialsMu.Unlock()
 	partials.Range(func(k, _ any) bool {
 		_ = os.Remove(k.(string))
 		return true
@@ -224,15 +223,37 @@ func RemovePartials() {
 var (
 	partialsMu sync.Mutex
 	stopped    bool
+	// openHook runs while a file is being created; tests use it.
+	openHook func()
 )
 
 // ErrStopped is returned for a write that would start after RemovePartials: the process is
 // ending on a signal.
 var ErrStopped = errors.New("not writing: the program is stopping")
 
-// track registers path for RemovePartials before it is created, or refuses once RemovePartials
-// has run, so no file it should remove can appear after it.
-func track(path string) error {
+// openTracked creates path owner-only and registers it for RemovePartials, both under partialsMu,
+// or refuses once RemovePartials has run. RemovePartials takes the same lock, so a file is either
+// created before it (and removed by it) or not at all.
+func openTracked(path string, perm os.FileMode) (*os.File, error) {
+	partialsMu.Lock()
+	defer partialsMu.Unlock()
+	if stopped {
+		return nil, ErrStopped
+	}
+	if openHook != nil {
+		openHook()
+	}
+	f, err := openOwnerOnly(path, perm)
+	if err != nil {
+		return nil, err
+	}
+	partials.Store(path, struct{}{})
+	return f, nil
+}
+
+// trackName registers a path that publish may create (the probe's target) for RemovePartials,
+// or refuses once RemovePartials has run.
+func trackName(path string) error {
 	partialsMu.Lock()
 	defer partialsMu.Unlock()
 	if stopped {
@@ -260,13 +281,8 @@ func createTemp(dir string, perm os.FileMode) (*os.File, string, error) {
 			return nil, "", err
 		}
 		p := filepath.Join(dir, "dr-export-"+hex.EncodeToString(b[:])+PartialSuffix)
-		// Registered before the file exists, so a signal right after it is created removes it.
-		if err := track(p); err != nil {
-			return nil, "", err
-		}
-		f, err := openOwnerOnly(p, perm)
+		f, err := openTracked(p, perm)
 		if err != nil {
-			partials.Delete(p)
 			if errors.Is(err, os.ErrExist) {
 				continue
 			}

@@ -5,11 +5,12 @@
 package ui
 
 import (
-	"context"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
-	"time"
+
+	"github.com/charmbracelet/x/term"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/huh"
@@ -21,53 +22,52 @@ import (
 // terminal and the phrase must stay out of the redirected output. Calling WithProgramOptions on the
 // result drops both, so set any further options with WithInput, WithOutput and the like.
 func newForm(groups ...*huh.Group) *huh.Form {
-	return huh.NewForm(groups...).WithProgramOptions(tea.WithFilter(runesAsText), tea.WithOutput(os.Stderr))
+	return huh.NewForm(groups...).WithProgramOptions(tea.WithFilter(runesAsText), tea.WithOutput(os.Stderr),
+		tea.WithoutSignalHandler())
 }
 
 // Prompt state, shared with the signal handler. Everything is under promptMu, so a signal and a
-// prompt starting or ending are always seen in one order: a signal either finds the prompt running
-// (and stops it), or comes before it (and the prompt never starts), or after it (and the handler
-// ends the process).
+// prompt starting or ending are always seen in one order: a signal either finds a prompt running
+// (the handler restores the terminal and ends the process while the prompt still waits), or comes
+// before it (the prompt never starts), or after it (the prompt's caller gets ErrInterrupted, or the
+// handler ends the process).
+//
+// Prompts ignore signals themselves (tea.WithoutSignalHandler) and are never stopped from outside:
+// in Bubble Tea v1.1.1 both its own signal handling and cancelling its context can hang the
+// program with the terminal left raw.
 var (
 	promptMu      sync.Mutex
 	promptsActive int
 	interrupted   int
-	// promptCtx is cancelled by the first signal; every prompt runs with it.
-	promptCtx, cancelPrompts = context.WithCancel(context.Background())
+	// savedTerm is the terminal state before the running prompt put it in raw mode.
+	savedTerm *term.State
 )
 
-// ErrInterrupted is returned by a prompt that was running, or about to start, when SIGINT, SIGTERM
-// or SIGHUP arrived. Without it the prompt library would treat SIGINT and SIGTERM as a normal quit
-// and hand back whatever was selected.
+// ErrInterrupted is returned by a prompt that was about to start, or was submitted, when SIGINT,
+// SIGTERM or SIGHUP arrived.
 var ErrInterrupted = errors.New("interrupted")
 
-// Interrupt records that signal sig arrived, stops any running prompt (it restores the terminal
-// and returns ErrInterrupted) and keeps any later prompt from starting. It reports whether a
-// prompt was running: if so, the run ends through its normal error path and cleanup, and the
-// caller must not exit; if not, the caller handles the signal itself.
+// Interrupt records that signal sig arrived and keeps any later prompt from starting or returning
+// an answer. If a prompt is running, it puts the terminal back as it was before the prompt; the
+// caller must then end the process without returning to the prompt. It reports whether a prompt
+// was running. Interrupt keeps promptMu locked when a prompt was running, so that prompt can never
+// return; the caller is about to exit.
 func Interrupt(sig int) (promptRunning bool) {
 	promptMu.Lock()
-	defer promptMu.Unlock()
 	if interrupted == 0 {
 		interrupted = sig
 	}
-	if sig == sigINT || sig == sigTERM {
-		// Bubble Tea quits by itself on these. Cancelling its context at the same moment can hang
-		// it (v1.1.1 sends its quit message without watching the context, and its shutdown waits
-		// for that send), so cancel only if it has not quit a second later: the prompt may have
-		// started too late to see the signal.
-		time.AfterFunc(time.Second, cancelPrompts)
-	} else {
-		cancelPrompts()
+	if promptsActive == 0 {
+		promptMu.Unlock()
+		return false
 	}
-	return promptsActive > 0
+	if savedTerm != nil {
+		_ = term.Restore(os.Stdin.Fd(), savedTerm)
+	}
+	// Show the cursor and turn off focus reporting and bracketed paste, which the prompt enabled.
+	fmt.Fprint(os.Stderr, "\x1b[?25h\x1b[?1004l\x1b[?2004l\r\n")
+	return true
 }
-
-// The signals Bubble Tea handles itself, by number.
-const (
-	sigINT  = 2
-	sigTERM = 15
-)
 
 // InterruptSignal returns the signal number Interrupt recorded first, or 0.
 func InterruptSignal() int {
@@ -76,8 +76,8 @@ func InterruptSignal() int {
 	return interrupted
 }
 
-// runPrompt runs a form unless a signal has arrived. If one arrives while it runs, it returns
-// ErrInterrupted whatever the form returned.
+// runPrompt runs a form unless a signal has arrived. If one arrives while it runs and the process
+// has not ended yet, it returns ErrInterrupted instead of the answer.
 func runPrompt(f *huh.Form) error {
 	promptMu.Lock()
 	if interrupted != 0 {
@@ -85,9 +85,12 @@ func runPrompt(f *huh.Form) error {
 		return ErrInterrupted
 	}
 	promptsActive++
+	if term.IsTerminal(os.Stdin.Fd()) {
+		savedTerm, _ = term.GetState(os.Stdin.Fd())
+	}
 	promptMu.Unlock()
 
-	err := f.RunWithContext(promptCtx)
+	err := f.Run()
 
 	promptMu.Lock()
 	promptsActive--

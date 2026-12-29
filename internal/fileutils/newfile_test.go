@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -259,4 +261,33 @@ func TestNoWritesAfterRemovePartials(t *testing.T) {
 	t.Cleanup(func() { publishHook = nil })
 	require.ErrorIs(t, WriteToNewFile(filepath.Join(dir, "wallet.json"), []byte("x"), PermissionOwnerRW), ErrStopped)
 	require.Empty(t, onlyEntries(t, dir))
+}
+
+// RemovePartials waits for a file being created, so it never misses one: no partial file is left
+// whichever of the two wins.
+func TestRemovePartialsWaitsForACreate(t *testing.T) {
+	allowWrites(t)
+	dir := t.TempDir()
+	removed := make(chan struct{})
+	var once sync.Once
+	openHook = func() {
+		once.Do(func() {
+			go func() { RemovePartials(); close(removed) }()
+			select {
+			case <-removed:
+				t.Error("RemovePartials ran while a file was being created")
+			case <-time.After(100 * time.Millisecond):
+			}
+		})
+	}
+	t.Cleanup(func() { openHook = nil })
+	err := WriteToNewFile(filepath.Join(dir, "wallet.json"), []byte("key material"), PermissionOwnerRW)
+	<-removed
+	// Either the write lost (failed, nothing left) or it finished publishing before RemovePartials
+	// got the lock (a complete export, nothing partial).
+	if err != nil {
+		require.Empty(t, onlyEntries(t, dir))
+	} else {
+		require.Equal(t, []string{"wallet.json"}, onlyEntries(t, dir))
+	}
 }

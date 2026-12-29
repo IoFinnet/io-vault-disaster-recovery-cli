@@ -5,10 +5,8 @@
 package ui
 
 import (
-	"context"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -138,10 +136,9 @@ func TestNewForm_RendersToStderr(t *testing.T) {
 // resetInterrupt restores the prompt state after a test that interrupted it.
 func resetInterrupt(t *testing.T) {
 	t.Cleanup(func() {
-		promptMu.Lock()
-		defer promptMu.Unlock()
+		promptMu.TryLock()
 		interrupted = 0
-		promptCtx, cancelPrompts = context.WithCancel(context.Background())
+		promptMu.Unlock()
 	})
 }
 
@@ -150,19 +147,11 @@ func vaultPicker(choice *string, in io.Reader) *huh.Form {
 		WithAccessible(false).WithInput(in).WithOutput(io.Discard)
 }
 
-// A signal while a prompt waits for input stops it with ErrInterrupted, without the selected
-// answer, even for a signal the prompt library ignores (SIGHUP).
-func TestRunPromptStopsOnASignal(t *testing.T) {
-	for _, sig := range []int{1, 15} {
-		t.Run(strconv.Itoa(sig), func(t *testing.T) { testRunPromptStopsOn(t, sig) })
-	}
-}
-
-// For SIGTERM the prompt library would quit by itself on the real signal; this sends none, so the
-// delayed cancel must stop the prompt.
-func testRunPromptStopsOn(t *testing.T, sig int) {
+// A signal during a prompt: the prompt is never allowed to return its answer, even when it is
+// submitted right after (the signal handler is ending the process meanwhile).
+func TestInterruptDuringAPrompt(t *testing.T) {
 	resetInterrupt(t)
-	in, w := io.Pipe() // never written: the prompt waits for input until it is stopped
+	in, w := io.Pipe()
 	t.Cleanup(func() { w.Close() })
 	choice := ""
 	done := make(chan error, 1)
@@ -173,14 +162,17 @@ func testRunPromptStopsOn(t *testing.T, sig int) {
 		defer promptMu.Unlock()
 		return promptsActive == 1
 	}, 5*time.Second, 10*time.Millisecond, "the prompt counts as running")
-	require.True(t, Interrupt(sig))
+	require.True(t, Interrupt(15))
+	_, _ = w.Write([]byte("\r")) // the user submits at the same moment
 	select {
 	case err := <-done:
-		require.ErrorIs(t, err, ErrInterrupted)
-	case <-time.After(5 * time.Second):
-		t.Fatal("the prompt kept running after the signal")
+		t.Fatalf("the prompt returned (%v) after the signal", err)
+	case <-time.After(300 * time.Millisecond):
 	}
-	require.Equal(t, sig, InterruptSignal())
+	promptMu.Unlock() // what the process exit would have ended; now the prompt may return
+	require.ErrorIs(t, <-done, ErrInterrupted)
+	promptMu.Lock()
+	require.Equal(t, 15, interrupted)
 }
 
 // After a signal no prompt starts, and the first signal is the one kept.
