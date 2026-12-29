@@ -5,10 +5,13 @@
 package ui
 
 import (
+	"context"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/huh"
 	"github.com/stretchr/testify/assert"
@@ -132,22 +135,72 @@ func TestNewForm_RendersToStderr(t *testing.T) {
 	assert.Empty(t, <-gotStdout)
 }
 
-// A signal that arrived while a prompt ran turns the prompt's answer into ErrInterrupted: the
-// prompt library quits on SIGTERM as if the user had submitted, with whatever was selected.
-func TestRunPromptReportsAnInterruption(t *testing.T) {
-	t.Cleanup(func() { interrupted.Store(0) })
-	choice := ""
-	form := newForm(huh.NewGroup(huh.NewSelect[string]().Options(huh.NewOption("vault-a", "a")).Value(&choice))).
-		WithAccessible(false).WithInput(strings.NewReader("\r")).WithOutput(io.Discard)
-
-	require.NoError(t, runPrompt(form), "a normal submit")
-	require.False(t, PromptActive())
-
-	MarkInterrupted(15)
-	form2 := newForm(huh.NewGroup(huh.NewSelect[string]().Options(huh.NewOption("vault-a", "a")).Value(&choice))).
-		WithAccessible(false).WithInput(strings.NewReader("\r")).WithOutput(io.Discard)
-	require.ErrorIs(t, runPrompt(form2), ErrInterrupted)
-	require.Equal(t, 15, InterruptSignal())
-	MarkInterrupted(2)
-	require.Equal(t, 15, InterruptSignal(), "the first signal is kept")
+// resetInterrupt restores the prompt state after a test that interrupted it.
+func resetInterrupt(t *testing.T) {
+	t.Cleanup(func() {
+		promptMu.Lock()
+		defer promptMu.Unlock()
+		interrupted = 0
+		promptCtx, cancelPrompts = context.WithCancel(context.Background())
+	})
 }
+
+func vaultPicker(choice *string, in io.Reader) *huh.Form {
+	return newForm(huh.NewGroup(huh.NewSelect[string]().Options(huh.NewOption("vault-a", "a")).Value(choice))).
+		WithAccessible(false).WithInput(in).WithOutput(io.Discard)
+}
+
+// A signal while a prompt waits for input stops it with ErrInterrupted, without the selected
+// answer, even for a signal the prompt library ignores (SIGHUP).
+func TestRunPromptStopsOnASignal(t *testing.T) {
+	for _, sig := range []int{1, 15} {
+		t.Run(strconv.Itoa(sig), func(t *testing.T) { testRunPromptStopsOn(t, sig) })
+	}
+}
+
+// For SIGTERM the prompt library would quit by itself on the real signal; this sends none, so the
+// delayed cancel must stop the prompt.
+func testRunPromptStopsOn(t *testing.T, sig int) {
+	resetInterrupt(t)
+	in, w := io.Pipe() // never written: the prompt waits for input until it is stopped
+	t.Cleanup(func() { w.Close() })
+	choice := ""
+	done := make(chan error, 1)
+	go func() { done <- runPrompt(vaultPicker(&choice, in)) }()
+
+	require.Eventually(t, func() bool {
+		promptMu.Lock()
+		defer promptMu.Unlock()
+		return promptsActive == 1
+	}, 5*time.Second, 10*time.Millisecond, "the prompt counts as running")
+	require.True(t, Interrupt(sig))
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, ErrInterrupted)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the prompt kept running after the signal")
+	}
+	require.Equal(t, sig, InterruptSignal())
+}
+
+// After a signal no prompt starts, and the first signal is the one kept.
+func TestRunPromptAfterASignal(t *testing.T) {
+	resetInterrupt(t)
+	choice := ""
+	require.NoError(t, runPrompt(vaultPicker(&choice, strings.NewReader("\r"))), "a normal submit")
+	require.Equal(t, "a", choice)
+
+	require.False(t, Interrupt(15), "no prompt was running")
+	in := &countingReader{r: strings.NewReader("\r")}
+	require.ErrorIs(t, runPrompt(vaultPicker(&choice, in)), ErrInterrupted)
+	require.Zero(t, in.reads, "the prompt must not run")
+	Interrupt(2)
+	require.Equal(t, 15, InterruptSignal())
+}
+
+type countingReader struct {
+	r     io.Reader
+	reads int
+}
+
+func (c *countingReader) Read(p []byte) (int, error) { c.reads++; return c.r.Read(p) }

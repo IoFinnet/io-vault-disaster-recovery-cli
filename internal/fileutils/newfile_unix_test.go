@@ -26,6 +26,7 @@ func TestPublishFallbacks(t *testing.T) {
 		"sandbox blocks rename (EPERM)":           {rename: syscall.EPERM},
 		"no rename, no links (FAT)":               {rename: syscall.EINVAL, link: syscall.EPERM},
 		"no rename, links unsupported":            {rename: syscall.ENOTSUP, link: syscall.EOPNOTSUPP},
+		"no no-replace rename at all (FreeBSD)":   {rename: errNoRenameNoReplace},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -66,4 +67,26 @@ func TestPublishReportsOtherErrors(t *testing.T) {
 	err := WriteToNewFile(filepath.Join(dir, "wallet.json"), []byte("x"), PermissionOwnerRW)
 	require.ErrorIs(t, err, syscall.EIO)
 	require.Empty(t, onlyEntries(t, dir))
+}
+
+// NFS may report EEXIST for a link that worked; the export is then published, not refused.
+func TestPublishLinkEEXISTAfterSuccess(t *testing.T) {
+	origRename, origLink := renameFn, linkFn
+	renameFn = func(tmp, final string) error {
+		return &os.LinkError{Op: "rename", Old: tmp, New: final, Err: syscall.EINVAL}
+	}
+	linkFn = func(tmp, final string) error {
+		if err := os.Link(tmp, final); err != nil {
+			return err
+		}
+		return &os.LinkError{Op: "link", Old: tmp, New: final, Err: syscall.EEXIST}
+	}
+	t.Cleanup(func() { renameFn, linkFn = origRename, origLink })
+	dir := t.TempDir()
+	p := filepath.Join(dir, "wallet.json")
+	require.NoError(t, WriteToNewFile(p, []byte("key material"), PermissionOwnerRW))
+	got, err := os.ReadFile(p)
+	require.NoError(t, err)
+	require.Equal(t, "key material", string(got))
+	require.Equal(t, []string{"wallet.json"}, onlyEntries(t, dir))
 }

@@ -378,9 +378,12 @@ ZIP files and Virtual Signer bundles are extracted into one temporary directory 
 `io-dr-<process id>-<random>` in the system temporary directory, readable by you only. What goes
 there is still encrypted (backup JSON and `.dr` files); decrypted shares and keys stay in memory.
 The directory is removed when the run ends, also on Ctrl-C, SIGTERM and when the terminal is closed (SIGHUP). A signal during a prompt stops the run there: nothing more is recovered or written. If the tool crashes or is killed, the
-next run removes the directory it left (it checks that the process that made it is gone), and
-removes directories that versions before this one left (`vault-recovery-*`) once they are a day
-old. It only touches your own directories.
+next run removes the directory it left (it checks that the process that made it is gone, or that
+the directory has not been touched for a day), and removes directories that versions before this
+one left (`vault-recovery-*`) once they are a day old. It only touches your own directories. The
+process check only sees processes on the same machine and in the same container: if several
+containers or machines share one temporary directory under the same user, give each run its own
+`TMPDIR`.
 
 ## Browser UI
 

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -54,8 +55,8 @@ const PartialSuffix = ".partial"
 //
 // perm is the Unix mode for the new file; anything beyond owner read/write is refused.
 func WriteToNewFile(filename string, data []byte, perm os.FileMode) error {
-	if perm&^PermissionOwnerRW != 0 {
-		return fmt.Errorf("refusing mode %v for %s: exports are owner read/write only", perm, filepath.Base(filename))
+	if perm != PermissionOwnerRW {
+		return fmt.Errorf("refusing mode %v for %s: exports are owner read/write only (0600)", perm, filepath.Base(filename))
 	}
 	if _, err := os.Lstat(filename); err == nil {
 		return fmt.Errorf("%w: %s", ErrExists, filename)
@@ -71,14 +72,13 @@ func WriteToNewFile(filename string, data []byte, perm os.FileMode) error {
 	// Find out first whether this filesystem can publish atomically, with an empty file, so the
 	// key is never written to a temporary file that then has to be thrown away (on FAT and
 	// network drives its freed blocks would keep a copy).
-	if !canPublish(dir, perm, publish) {
+	if needProbe && !canPublish(dir, perm, publish) {
 		return writeDirect(filename, data, perm)
 	}
 	tmp, tmpPath, err := createTemp(dir, perm)
 	if err != nil {
-		return fmt.Errorf("failed creating file in %s: %w", dir, StripPathFromError(err))
+		return fmt.Errorf("failed creating a file in %s: %w", dir, errnoOnly(err))
 	}
-	partials.Store(tmpPath, struct{}{})
 	published := false
 	var leftover error
 	defer func() {
@@ -145,10 +145,19 @@ func canPublish(dir string, perm os.FileMode, publish func(tmp, final string) er
 		return true
 	}
 	_ = probe.Close()
-	defer os.Remove(probePath)
-	target := probePath + ".probe"
+	target := strings.TrimSuffix(probePath, PartialSuffix) + "-probe" + PartialSuffix
+	if track(target) != nil {
+		_ = os.Remove(probePath)
+		partials.Delete(probePath)
+		return true // the real write then reports ErrStopped
+	}
+	defer func() {
+		_ = os.Remove(probePath)
+		_ = os.Remove(target)
+		partials.Delete(probePath)
+		partials.Delete(target)
+	}()
 	err = publish(probePath, target)
-	_ = os.Remove(target)
 	return !errors.Is(err, errNoAtomicPublish)
 }
 
@@ -171,15 +180,18 @@ func writeAll(f *os.File, data []byte) error {
 // writeDirect creates filename exclusively and writes data into it, removing it again if
 // anything fails. Used only where the filesystem cannot publish a file atomically.
 func writeDirect(filename string, data []byte, perm os.FileMode) error {
+	// Registered before the file exists, so a signal right after it is created still removes it.
+	if err := track(filename); err != nil {
+		return err
+	}
+	defer partials.Delete(filename)
 	f, err := openOwnerOnly(filename, perm)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("%w: %s", ErrExists, filename)
 		}
-		return fmt.Errorf("failed creating %s: %w", filename, StripPathFromError(err))
+		return fmt.Errorf("failed creating %s: %w", filename, errnoOnly(err))
 	}
-	partials.Store(filename, struct{}{})
-	defer partials.Delete(filename)
 	cleanup := func(err error) error {
 		if rmErr := os.Remove(filename); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 			return fmt.Errorf("%w (and the partial file %s could not be removed: delete it)", err, filename)
@@ -200,10 +212,43 @@ func writeDirect(filename string, data []byte, perm os.FileMode) error {
 // RemovePartials deletes the files WriteToNewFile is writing right now. Call it before the
 // process exits on a signal, which skips deferred functions.
 func RemovePartials() {
+	partialsMu.Lock()
+	stopped = true
+	partialsMu.Unlock()
 	partials.Range(func(k, _ any) bool {
 		_ = os.Remove(k.(string))
 		return true
 	})
+}
+
+var (
+	partialsMu sync.Mutex
+	stopped    bool
+)
+
+// ErrStopped is returned for a write that would start after RemovePartials: the process is
+// ending on a signal.
+var ErrStopped = errors.New("not writing: the program is stopping")
+
+// track registers path for RemovePartials before it is created, or refuses once RemovePartials
+// has run, so no file it should remove can appear after it.
+func track(path string) error {
+	partialsMu.Lock()
+	defer partialsMu.Unlock()
+	if stopped {
+		return ErrStopped
+	}
+	partials.Store(path, struct{}{})
+	return nil
+}
+
+// errnoOnly drops the path from a path error: the caller names the file the user asked for.
+func errnoOnly(err error) error {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	return StripPathFromError(err)
 }
 
 // createTemp creates an owner-only file with a random name in dir. The name is short, so a long
@@ -215,11 +260,16 @@ func createTemp(dir string, perm os.FileMode) (*os.File, string, error) {
 			return nil, "", err
 		}
 		p := filepath.Join(dir, "dr-export-"+hex.EncodeToString(b[:])+PartialSuffix)
-		f, err := openOwnerOnly(p, perm)
-		if errors.Is(err, os.ErrExist) {
-			continue
+		// Registered before the file exists, so a signal right after it is created removes it.
+		if err := track(p); err != nil {
+			return nil, "", err
 		}
+		f, err := openOwnerOnly(p, perm)
 		if err != nil {
+			partials.Delete(p)
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
 			return nil, "", err
 		}
 		return f, p, nil

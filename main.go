@@ -135,14 +135,13 @@ func run() int {
 	for _, err := range sweepErrs {
 		fmt.Println(ui.PlainTextf("⚠ could not remove a temporary directory left by an earlier run: %v", err))
 	}
-	// Stop listening for signals first, then remove the directory, so there is no moment
-	// without one or the other.
+	// Remove the directory while still listening for signals: a signal meanwhile removes it too.
 	stopSignals := func() {}
 	defer func() {
-		stopSignals()
 		if err := tempdir.Cleanup(); err != nil {
 			fmt.Println(ui.PlainTextf("⚠ failed to remove the temporary directory: %v", err))
 		}
+		stopSignals()
 	}()
 
 	// If no files provided, check if we should launch web mode
@@ -173,9 +172,9 @@ func run() int {
 		return 0
 	}
 
-	// Ctrl-C or SIGTERM outside a prompt would end the process without the deferred cleanup:
-	// remove a half-written export and the temporary directory first. Inside a prompt the prompt
-	// handles the signal and the run ends normally. (Browser UI mode has its own handler above.)
+	// A signal outside a prompt would end the process without the deferred cleanup: remove a
+	// half-written export and the temporary directory first. A signal during a prompt stops the
+	// prompt with an error, so the run ends there. (Browser UI mode has its own handler above.)
 	stopSignals = cleanupOnSignal()
 
 	// Validate files for CLI mode
@@ -404,11 +403,12 @@ A bundle zip must have manifest.json at its root; see the README.
 Flags:
 `
 
-// cleanupOnSignal handles SIGINT, SIGTERM and SIGHUP. Outside a prompt it removes any export
-// being written and this run's temporary directory, then exits with 128 plus the signal number,
-// as the default handling would. While a prompt runs it lets the prompt stop and restore the
-// terminal, and marks the run interrupted, so the prompt returns an error instead of its answer
-// and nothing further is recovered or written. It returns a function that stops listening.
+// cleanupOnSignal handles SIGINT, SIGTERM and SIGHUP. Every signal is recorded with ui.Interrupt,
+// which stops a running prompt (restoring the terminal; the run then ends through its error path
+// and cleanup) and keeps later prompts from starting. With no prompt running, it removes any export
+// being written (no new one can start after that) and this run's temporary directory, then exits
+// with 128 plus the signal number, as the default handling would. It returns a function that
+// stops listening.
 func cleanupOnSignal() func() {
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -417,17 +417,8 @@ func cleanupOnSignal() func() {
 		for {
 			select {
 			case sig := <-ch:
-				num := 2
-				switch sig {
-				case syscall.SIGTERM:
-					num = 15
-				case syscall.SIGHUP:
-					num = 1
-				}
-				if ui.PromptActive() {
-					// The prompt stops by itself; make it report the interruption rather than
-					// its answer, and let the run end through the deferred cleanup.
-					ui.MarkInterrupted(num)
+				num := signalNumber(sig)
+				if ui.Interrupt(num) {
 					continue
 				}
 				fileutils.RemovePartials()
@@ -447,6 +438,17 @@ func cleanupOnSignal() func() {
 	}
 }
 
+// signalNumber gives the conventional number of a signal this tool handles.
+func signalNumber(sig os.Signal) int {
+	switch sig {
+	case syscall.SIGTERM:
+		return 15
+	case syscall.SIGHUP:
+		return 1
+	}
+	return 2
+}
+
 // launchWebInterface starts the http server and optionally opens the browser
 func launchWebInterface(port int, noBrowser bool) {
 	fmt.Println("Starting browser UI mode...")
@@ -460,7 +462,7 @@ func launchWebInterface(port int, noBrowser bool) {
 
 	// Set up a clean shutdown
 	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 
 	// Start the server
 	url, err := server.Start()
@@ -484,10 +486,13 @@ func launchWebInterface(port int, noBrowser bool) {
 	fmt.Println("Browser interface is running. Press Ctrl+C to stop.")
 
 	// Wait for interrupt signal
-	<-sigChan
+	sig := <-sigChan
+	// Exit with 128 plus the signal number once the deferred cleanup has run.
+	ui.Interrupt(signalNumber(sig))
 
 	fmt.Println("\nShutting down browser UI...")
-	// A wallet export a request is still writing would be cut off: remove its partial file.
+	// A wallet export a request is still writing would be cut off: remove its partial file. No
+	// new export can start after this.
 	fileutils.RemovePartials()
 	if err := server.Stop(); err != nil {
 		fmt.Println(ui.PlainTextf("Error shutting down server: %v", err))

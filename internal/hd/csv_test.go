@@ -367,3 +367,33 @@ func TestWriteCSVSemicolonLocale(t *testing.T) {
 		}
 	}
 }
+
+// Formulas behind leading whitespace or in fullwidth form are defused too; valid values are not.
+func TestSpreadsheetSafeWhitespaceAndFullwidth(t *testing.T) {
+	for in, want := range map[string]string{
+		" =1+1":        "' =1+1",
+		"\u00a0=1+1":   "'\u00a0=1+1",
+		"\u3000+1":     "'\u3000+1",
+		"＝1+1":         "'＝1+1",
+		"＋1":           "'＋1",
+		"－1":           "'－1",
+		"＠SUM(A1)":     "'＠SUM(A1)",
+		" plain":       "' plain",
+		"0xAbC":        "0xAbC",
+		"rPEPPER7kfTD": "rPEPPER7kfTD",
+	} {
+		require.Equal(t, want, spreadsheetSafe(in), "%q", in)
+	}
+}
+
+// The CSV buffer is sized so it never reallocates (a reallocation would leave an unwiped copy
+// of the keys behind).
+func TestBuildCSVDoesNotReallocate(t *testing.T) {
+	recs := []DerivedRecord{{
+		AddressRecord: AddressRecord{Address: `a"b,c;d`, Xpub: "x", Path: "m/0", Algorithm: "ECDSA", Curve: "secp256k1", Flags: -1},
+		PublicKey:     strings.Repeat("ab", 33), PrivateKey: strings.Repeat("cd", 32), WIF: strings.Repeat("K", 52),
+	}}
+	buf, size := buildCSV(recs)
+	require.Equal(t, size, cap(buf))
+	require.LessOrEqual(t, len(buf), size)
+}

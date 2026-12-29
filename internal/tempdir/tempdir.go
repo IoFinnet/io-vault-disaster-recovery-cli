@@ -148,12 +148,12 @@ func SweepStale() (removed []string, errs []error) {
 	return removed, errs
 }
 
-// keepFresh updates the directory's modification time every hour while the run lasts, so another
-// run's SweepStale never takes a long-lived session (a browser UI left open) for a day-old one.
-// It stops once the directory is gone.
+// keepFresh updates the directory's modification time every 10 minutes while the run lasts, so
+// another run's SweepStale never takes a long-lived session (a browser UI left open) for a day-old
+// one. It stops once the directory is gone, and never creates it.
 func keepFresh(dir string) {
 	for {
-		time.Sleep(time.Hour)
+		time.Sleep(10 * time.Minute)
 		now := time.Now()
 		if err := os.Chtimes(dir, now, now); err != nil {
 			return

@@ -86,6 +86,8 @@ func TestWriteToNewFileRefusesWhatExists(t *testing.T) {
 func TestWriteToNewFileRefusesWiderModes(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "x")
 	require.Error(t, WriteToNewFile(p, []byte("x"), 0o644))
+	require.Error(t, WriteToNewFile(p, []byte("x"), 0))
+	require.Error(t, WriteToNewFile(p, []byte("x"), 0o400))
 	_, err := os.Lstat(p)
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
@@ -156,7 +158,17 @@ func TestWriteToNewFileWithoutAtomicPublish(t *testing.T) {
 }
 
 // A process told to stop halfway removes the file it was writing, while it is still open.
+// allowWrites undoes RemovePartials' stop for the next test.
+func allowWrites(t *testing.T) {
+	t.Cleanup(func() {
+		partialsMu.Lock()
+		stopped = false
+		partialsMu.Unlock()
+	})
+}
+
 func TestRemovePartialsDuringAWrite(t *testing.T) {
+	allowWrites(t)
 	dir := t.TempDir()
 	p := filepath.Join(dir, "wallet.json")
 	var before, after []string
@@ -165,10 +177,11 @@ func TestRemovePartialsDuringAWrite(t *testing.T) {
 		RemovePartials()
 		if runtime.GOOS != "windows" {
 			after = onlyEntries(t, dir)
-		} else if _, err := os.Stat(f.Name()); err == nil {
-			// Windows deletes an open file once its last handle closes; the name must be
-			// delete-pending, so opening it again fails.
-			after = []string{filepath.Base(f.Name()) + " (pending)"}
+		} else if g, err := os.Open(f.Name()); err == nil {
+			// Windows deletes an open file once its last handle closes; until then the name is
+			// delete-pending and cannot be opened.
+			g.Close()
+			after = []string{filepath.Base(f.Name()) + " can still be opened"}
 		}
 		return errors.New("stopped")
 	}
@@ -176,9 +189,26 @@ func TestRemovePartialsDuringAWrite(t *testing.T) {
 	require.Error(t, WriteToNewFile(p, []byte("key material"), PermissionOwnerRW))
 	require.Len(t, before, 1)
 	require.True(t, strings.HasSuffix(before[0], PartialSuffix), "the file being written is named %s", before[0])
-	if runtime.GOOS != "windows" {
-		require.Empty(t, after, "RemovePartials left the file being written")
+	require.Empty(t, after, "RemovePartials left the file being written")
+	require.Empty(t, onlyEntries(t, dir))
+}
+
+// In direct mode too (FAT, some network drives), the file being written is removed on a signal.
+func TestRemovePartialsInDirectMode(t *testing.T) {
+	allowWrites(t)
+	dir := t.TempDir()
+	publishHook = func(string, string) error { return errNoAtomicPublish }
+	var after []string
+	writeHook = func(*os.File) error {
+		RemovePartials()
+		if runtime.GOOS != "windows" {
+			after = onlyEntries(t, dir)
+		}
+		return errors.New("stopped")
 	}
+	t.Cleanup(func() { publishHook, writeHook = nil, nil })
+	require.Error(t, WriteToNewFile(filepath.Join(dir, "wallet.json"), []byte("key material"), PermissionOwnerRW))
+	require.Empty(t, after, "RemovePartials left the file being written in direct mode")
 	require.Empty(t, onlyEntries(t, dir))
 }
 
@@ -206,7 +236,7 @@ func TestWriteToNewFileDirectModeFailure(t *testing.T) {
 	require.Empty(t, onlyEntries(t, dir))
 }
 
-// Error texts name files, not the directories they are in.
+// Error texts name the file the user asked for, never the temporary file or another path.
 func TestWriteToNewFileErrorsNameTheFileOnly(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "secret-folder-name")
 	require.NoError(t, os.Mkdir(dir, 0o700))
@@ -217,4 +247,16 @@ func TestWriteToNewFileErrorsNameTheFileOnly(t *testing.T) {
 	err := WriteToNewFile(filepath.Join(dir, "wallet.json"), []byte("x"), PermissionOwnerRW)
 	require.Error(t, err)
 	require.NotContains(t, strings.ReplaceAll(err.Error(), filepath.Join(dir, "wallet.json"), ""), "secret-folder-name")
+}
+
+// After RemovePartials (the process is ending on a signal) no new export starts.
+func TestNoWritesAfterRemovePartials(t *testing.T) {
+	allowWrites(t)
+	RemovePartials()
+	dir := t.TempDir()
+	require.ErrorIs(t, WriteToNewFile(filepath.Join(dir, "wallet.json"), []byte("x"), PermissionOwnerRW), ErrStopped)
+	publishHook = func(string, string) error { return errNoAtomicPublish }
+	t.Cleanup(func() { publishHook = nil })
+	require.ErrorIs(t, WriteToNewFile(filepath.Join(dir, "wallet.json"), []byte("x"), PermissionOwnerRW), ErrStopped)
+	require.Empty(t, onlyEntries(t, dir))
 }

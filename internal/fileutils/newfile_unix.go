@@ -41,10 +41,24 @@ func publishNoReplace(tmp, final string) error {
 			// FAT and exFAT refuse hard links with EPERM.
 			return errNoAtomicPublish
 		}
+		// On NFS a retried link request can report EEXIST although it worked: if final is the
+		// file we wrote, it was published.
+		if errors.Is(err, syscall.EEXIST) && sameFile(tmp, final) {
+			return nil
+		}
 		return err
 	}
 	// The caller removes the temporary name, now a second link to the published file.
 	return nil
+}
+
+// needProbe: Unix filesystems differ in what they support, so WriteToNewFile probes first.
+const needProbe = true
+
+func sameFile(a, b string) bool {
+	fa, errA := os.Lstat(a)
+	fb, errB := os.Lstat(b)
+	return errA == nil && errB == nil && os.SameFile(fa, fb)
 }
 
 // renameFn and linkFn are the system calls publishNoReplace uses; tests replace them.

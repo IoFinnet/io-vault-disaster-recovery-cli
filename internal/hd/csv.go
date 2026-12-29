@@ -165,11 +165,20 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 // spreadsheet; see spreadsheetSafe. Derived keys, addresses and WIFs are hex or base58 and are
 // written as they are.
 func WriteCSV(filePath string, records []DerivedRecord) error {
-	size := 0
+	buf, _ := buildCSV(records)
+	defer func() { clear(buf[:cap(buf)]) }()
+	if err := fileutils.WriteToNewFile(filePath, buf, fileutils.PermissionOwnerRW); err != nil {
+		return fmt.Errorf("failed to write output CSV: %w", err)
+	}
+	return nil
+}
+
+// buildCSV returns the CSV text in a buffer allocated once, and the size it was allocated with.
+func buildCSV(records []DerivedRecord) ([]byte, int) {
 	rows := make([][]string, 0, len(records)+1)
 	rows = append(rows, OutputColumns)
 	for _, rec := range records {
-		row := []string{
+		rows = append(rows, []string{
 			spreadsheetSafe(rec.Address),
 			spreadsheetSafe(rec.Xpub),
 			spreadsheetSafe(rec.Path),
@@ -179,9 +188,9 @@ func WriteCSV(filePath string, records []DerivedRecord) error {
 			rec.PublicKey,
 			rec.PrivateKey,
 			rec.WIF,
-		}
-		rows = append(rows, row)
+		})
 	}
+	size := 0
 	for _, row := range rows {
 		for _, cell := range row {
 			size += 2*len(cell) + 3 // worst case: every character a quote, plus quotes and a comma
@@ -189,14 +198,10 @@ func WriteCSV(filePath string, records []DerivedRecord) error {
 		size += 2
 	}
 	buf := make([]byte, 0, size)
-	defer func() { clear(buf[:cap(buf)]) }()
 	for _, row := range rows {
 		buf = appendCSVRow(buf, row)
 	}
-	if err := fileutils.WriteToNewFile(filePath, buf, fileutils.PermissionOwnerRW); err != nil {
-		return fmt.Errorf("failed to write output CSV: %w", err)
-	}
-	return nil
+	return buf, size
 }
 
 // appendCSVRow appends one CSV record, quoting fields as encoding/csv does (RFC 4180, LF line

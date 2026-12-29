@@ -5,9 +5,11 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"os"
-	"sync/atomic"
+	"sync"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/huh"
@@ -22,35 +24,76 @@ func newForm(groups ...*huh.Group) *huh.Form {
 	return huh.NewForm(groups...).WithProgramOptions(tea.WithFilter(runesAsText), tea.WithOutput(os.Stderr))
 }
 
-// promptsActive counts the interactive prompts running now; interrupted holds the signal number
-// that arrived while one was running, or 0.
+// Prompt state, shared with the signal handler. Everything is under promptMu, so a signal and a
+// prompt starting or ending are always seen in one order: a signal either finds the prompt running
+// (and stops it), or comes before it (and the prompt never starts), or after it (and the handler
+// ends the process).
 var (
-	promptsActive atomic.Int32
-	interrupted   atomic.Int32
+	promptMu      sync.Mutex
+	promptsActive int
+	interrupted   int
+	// promptCtx is cancelled by the first signal; every prompt runs with it.
+	promptCtx, cancelPrompts = context.WithCancel(context.Background())
 )
 
-// ErrInterrupted is returned by a prompt that was running when SIGINT, SIGTERM or SIGHUP arrived.
-// The prompt library treats those as a normal quit and would hand back whatever was selected.
+// ErrInterrupted is returned by a prompt that was running, or about to start, when SIGINT, SIGTERM
+// or SIGHUP arrived. Without it the prompt library would treat SIGINT and SIGTERM as a normal quit
+// and hand back whatever was selected.
 var ErrInterrupted = errors.New("interrupted")
 
-// PromptActive reports whether an interactive prompt is running. A prompt stops on Ctrl-C and
-// SIGTERM by itself and restores the terminal; see MarkInterrupted.
-func PromptActive() bool { return promptsActive.Load() > 0 }
+// Interrupt records that signal sig arrived, stops any running prompt (it restores the terminal
+// and returns ErrInterrupted) and keeps any later prompt from starting. It reports whether a
+// prompt was running: if so, the run ends through its normal error path and cleanup, and the
+// caller must not exit; if not, the caller handles the signal itself.
+func Interrupt(sig int) (promptRunning bool) {
+	promptMu.Lock()
+	defer promptMu.Unlock()
+	if interrupted == 0 {
+		interrupted = sig
+	}
+	if sig == sigINT || sig == sigTERM {
+		// Bubble Tea quits by itself on these. Cancelling its context at the same moment can hang
+		// it (v1.1.1 sends its quit message without watching the context, and its shutdown waits
+		// for that send), so cancel only if it has not quit a second later: the prompt may have
+		// started too late to see the signal.
+		time.AfterFunc(time.Second, cancelPrompts)
+	} else {
+		cancelPrompts()
+	}
+	return promptsActive > 0
+}
 
-// MarkInterrupted records that signal sig arrived while a prompt was running, so the prompt
-// returns ErrInterrupted instead of its answer.
-func MarkInterrupted(sig int) { interrupted.CompareAndSwap(0, int32(sig)) }
+// The signals Bubble Tea handles itself, by number.
+const (
+	sigINT  = 2
+	sigTERM = 15
+)
 
-// InterruptSignal returns the signal number MarkInterrupted recorded, or 0.
-func InterruptSignal() int { return int(interrupted.Load()) }
+// InterruptSignal returns the signal number Interrupt recorded first, or 0.
+func InterruptSignal() int {
+	promptMu.Lock()
+	defer promptMu.Unlock()
+	return interrupted
+}
 
-// runPrompt runs a form, counted in PromptActive. If a signal arrived while it ran, it returns
+// runPrompt runs a form unless a signal has arrived. If one arrives while it runs, it returns
 // ErrInterrupted whatever the form returned.
 func runPrompt(f *huh.Form) error {
-	promptsActive.Add(1)
-	err := f.Run()
-	promptsActive.Add(-1)
-	if InterruptSignal() != 0 {
+	promptMu.Lock()
+	if interrupted != 0 {
+		promptMu.Unlock()
+		return ErrInterrupted
+	}
+	promptsActive++
+	promptMu.Unlock()
+
+	err := f.RunWithContext(promptCtx)
+
+	promptMu.Lock()
+	promptsActive--
+	sig := interrupted
+	promptMu.Unlock()
+	if sig != 0 {
 		return ErrInterrupted
 	}
 	return err

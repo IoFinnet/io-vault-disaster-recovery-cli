@@ -39,6 +39,10 @@ func useBase(t *testing.T) string {
 // deadPID returns the id of a process that has already exited.
 func deadPID(t *testing.T) int {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		// Windows reuses process ids quickly, but they are always multiples of 4.
+		return 1<<30 + 1
+	}
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
 	require.NoError(t, cmd.Run())
 	return cmd.ProcessState.Pid()
