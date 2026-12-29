@@ -64,43 +64,92 @@ func WriteToNewFile(filename string, data []byte, perm os.FileMode) error {
 	}
 
 	dir := filepath.Dir(filename)
+	publish := publishNoReplace
+	if publishHook != nil {
+		publish = publishHook
+	}
+	// Find out first whether this filesystem can publish atomically, with an empty file, so the
+	// key is never written to a temporary file that then has to be thrown away (on FAT and
+	// network drives its freed blocks would keep a copy).
+	if !canPublish(dir, perm, publish) {
+		return writeDirect(filename, data, perm)
+	}
 	tmp, tmpPath, err := createTemp(dir, perm)
 	if err != nil {
 		return fmt.Errorf("failed creating file in %s: %w", dir, StripPathFromError(err))
 	}
 	partials.Store(tmpPath, struct{}{})
 	published := false
+	var leftover error
 	defer func() {
 		if !published {
 			_ = tmp.Close()
-			_ = os.Remove(tmpPath)
+			if err := os.Remove(tmpPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				leftover = err
+			}
 		}
 		partials.Delete(tmpPath)
 	}()
+	fail := func(err error) error {
+		// Removing the temporary file happens in the deferred function; say so if it fails.
+		return &partialError{err: err, path: tmpPath, leftover: &leftover}
+	}
 
 	if err := writeAll(tmp, data); err != nil {
-		return fmt.Errorf("failed writing %s: %w", filepath.Base(filename), err)
+		return fail(fmt.Errorf("failed writing %s: %w", filepath.Base(filename), err))
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("failed closing %s: %w", filepath.Base(filename), StripPathFromError(err))
-	}
-	publish := publishNoReplace
-	if publishHook != nil {
-		publish = publishHook
+		return fail(fmt.Errorf("failed closing %s: %w", filepath.Base(filename), StripPathFromError(err)))
 	}
 	switch err := publish(tmpPath, filename); {
 	case err == nil:
 		published = true
 		syncDir(dir)
+		if _, statErr := os.Lstat(tmpPath); statErr == nil {
+			// Published through a hard link, and the temporary name could not be removed.
+			if rmErr := os.Remove(tmpPath); rmErr != nil {
+				return fmt.Errorf("wrote %s, but could not remove the temporary file %s, which holds the same data: delete it", filename, filepath.Base(tmpPath))
+			}
+		}
 		return nil
 	case errors.Is(err, os.ErrExist):
-		return fmt.Errorf("%w: %s", ErrExists, filename)
-	case errors.Is(err, errNoAtomicPublish):
-		_ = os.Remove(tmpPath)
-		return writeDirect(filename, data, perm)
+		return fail(fmt.Errorf("%w: %s", ErrExists, filename))
 	default:
-		return fmt.Errorf("failed creating %s: %w", filename, StripPathFromError(err))
+		return fail(fmt.Errorf("failed creating %s: %w", filename, StripPathFromError(err)))
 	}
+}
+
+// partialError adds to an error that the temporary file could not be removed, once the deferred
+// removal has run.
+type partialError struct {
+	err      error
+	path     string
+	leftover *error
+}
+
+func (e *partialError) Error() string {
+	if *e.leftover != nil {
+		return fmt.Sprintf("%v (and the partial file %s could not be removed: delete it)", e.err, filepath.Base(e.path))
+	}
+	return e.err.Error()
+}
+
+func (e *partialError) Unwrap() error { return e.err }
+
+// canPublish reports whether files can be published atomically in dir, by trying it with an
+// empty probe file. Anything other than a clear "not supported here" counts as yes: the real
+// publish then reports the problem.
+func canPublish(dir string, perm os.FileMode, publish func(tmp, final string) error) bool {
+	probe, probePath, err := createTemp(dir, perm)
+	if err != nil {
+		return true
+	}
+	_ = probe.Close()
+	defer os.Remove(probePath)
+	target := probePath + ".probe"
+	err = publish(probePath, target)
+	_ = os.Remove(target)
+	return !errors.Is(err, errNoAtomicPublish)
 }
 
 // writeAll writes, runs the test hook and flushes to disk.
@@ -131,15 +180,20 @@ func writeDirect(filename string, data []byte, perm os.FileMode) error {
 	}
 	partials.Store(filename, struct{}{})
 	defer partials.Delete(filename)
+	cleanup := func(err error) error {
+		if rmErr := os.Remove(filename); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return fmt.Errorf("%w (and the partial file %s could not be removed: delete it)", err, filename)
+		}
+		return err
+	}
 	if err := writeAll(f, data); err != nil {
 		_ = f.Close()
-		_ = os.Remove(filename)
-		return fmt.Errorf("failed writing %s: %w", filepath.Base(filename), err)
+		return cleanup(fmt.Errorf("failed writing %s: %w", filepath.Base(filename), err))
 	}
 	if err := f.Close(); err != nil {
-		_ = os.Remove(filename)
-		return fmt.Errorf("failed closing %s: %w", filepath.Base(filename), StripPathFromError(err))
+		return cleanup(fmt.Errorf("failed closing %s: %w", filepath.Base(filename), StripPathFromError(err)))
 	}
+	syncDir(filepath.Dir(filename))
 	return nil
 }
 

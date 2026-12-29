@@ -5,6 +5,7 @@
 package ui
 
 import (
+	"errors"
 	"os"
 	"sync/atomic"
 
@@ -21,18 +22,38 @@ func newForm(groups ...*huh.Group) *huh.Form {
 	return huh.NewForm(groups...).WithProgramOptions(tea.WithFilter(runesAsText), tea.WithOutput(os.Stderr))
 }
 
-// promptsActive counts the interactive prompts running now.
-var promptsActive atomic.Int32
+// promptsActive counts the interactive prompts running now; interrupted holds the signal number
+// that arrived while one was running, or 0.
+var (
+	promptsActive atomic.Int32
+	interrupted   atomic.Int32
+)
 
-// PromptActive reports whether an interactive prompt is running. A prompt handles Ctrl-C and
-// SIGTERM itself: it stops and restores the terminal, and the run then ends normally.
+// ErrInterrupted is returned by a prompt that was running when SIGINT, SIGTERM or SIGHUP arrived.
+// The prompt library treats those as a normal quit and would hand back whatever was selected.
+var ErrInterrupted = errors.New("interrupted")
+
+// PromptActive reports whether an interactive prompt is running. A prompt stops on Ctrl-C and
+// SIGTERM by itself and restores the terminal; see MarkInterrupted.
 func PromptActive() bool { return promptsActive.Load() > 0 }
 
-// runPrompt runs a form, counted in PromptActive.
+// MarkInterrupted records that signal sig arrived while a prompt was running, so the prompt
+// returns ErrInterrupted instead of its answer.
+func MarkInterrupted(sig int) { interrupted.CompareAndSwap(0, int32(sig)) }
+
+// InterruptSignal returns the signal number MarkInterrupted recorded, or 0.
+func InterruptSignal() int { return int(interrupted.Load()) }
+
+// runPrompt runs a form, counted in PromptActive. If a signal arrived while it ran, it returns
+// ErrInterrupted whatever the form returned.
 func runPrompt(f *huh.Form) error {
 	promptsActive.Add(1)
-	defer promptsActive.Add(-1)
-	return f.Run()
+	err := f.Run()
+	promptsActive.Add(-1)
+	if InterruptSignal() != 0 {
+		return ErrInterrupted
+	}
+	return err
 }
 
 // runesAsText marks multi-rune key events as pastes. Without bracketed paste, Bubble Tea on Unix

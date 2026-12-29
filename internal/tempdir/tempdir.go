@@ -70,6 +70,7 @@ func Root() (string, error) {
 		return "", fmt.Errorf("cannot create the temporary directory: %w", err)
 	}
 	roots[b] = dir
+	go keepFresh(dir)
 	return dir, nil
 }
 
@@ -145,6 +146,19 @@ func SweepStale() (removed []string, errs []error) {
 		removed = append(removed, name)
 	}
 	return removed, errs
+}
+
+// keepFresh updates the directory's modification time every hour while the run lasts, so another
+// run's SweepStale never takes a long-lived session (a browser UI left open) for a day-old one.
+// It stops once the directory is gone.
+func keepFresh(dir string) {
+	for {
+		time.Sleep(time.Hour)
+		now := time.Now()
+		if err := os.Chtimes(dir, now, now); err != nil {
+			return
+		}
+	}
 }
 
 // sessionPID reads the process id from a session directory's name.

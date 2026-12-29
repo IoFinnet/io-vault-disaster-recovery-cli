@@ -341,6 +341,7 @@ func TestWriteCSVSafeAndNew(t *testing.T) {
 func TestAppendCSVRowMatchesEncodingCSV(t *testing.T) {
 	rows := [][]string{
 		{"a", "b,c", `d"e`, " lead", "\ttab", "", `\.`, "line\nbreak", "plain"},
+		{"\vv", "\ff", "\u00a0nbsp", "\u0085nel", "\u3000ideo", "\u2028ls", "x\u00a0"},
 		{"0x" + strings.Repeat("ab", 20), "m/0/1", "ECDSA", "secp256k1", "-1", "02ff", "cd", "Kx"},
 	}
 	var want bytes.Buffer

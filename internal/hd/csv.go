@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
@@ -225,16 +227,17 @@ func needsQuotes(f string) bool {
 	if f == "" {
 		return false
 	}
-	if f == `\.` || f[0] == ' ' || f[0] == '\t' {
+	if f == `\.` || strings.ContainsAny(f, ",\"\r\n") {
 		return true
 	}
-	return strings.ContainsAny(f, ",\"\r\n")
+	r, _ := utf8.DecodeRuneInString(f)
+	return unicode.IsSpace(r)
 }
 
 // spreadsheetSafe defuses a cell copied from the input CSV, which may not be trusted, so a
 // spreadsheet shows it as text:
-//   - a cell starting with a formula character (=, +, -, @, tab, carriage return) gets a leading
-//     apostrophe;
+//   - a cell starting with a formula character (=, +, -, @, tab, carriage return, or a fullwidth
+//     ＝ ＋ － ＠), or with any whitespace, gets a leading apostrophe;
 //   - a semicolon, tab or line break inside the cell becomes a space, with the apostrophe too:
 //     Excel in a locale whose list separator is ";" splits an unquoted line there, so a later part
 //     of the cell would start a new cell, possibly a formula.
@@ -244,7 +247,10 @@ func spreadsheetSafe(cell string) string {
 	if cell == "" {
 		return cell
 	}
-	risky := strings.ContainsRune("=+-@\t\r", rune(cell[0]))
+	// Spreadsheets that trim leading spaces on import would still see a formula behind them, and
+	// some read the fullwidth forms as the ASCII characters.
+	first, _ := utf8.DecodeRuneInString(strings.TrimLeftFunc(cell, unicode.IsSpace))
+	risky := unicode.IsSpace([]rune(cell)[0]) || strings.ContainsRune("=+-@\t\r＝＋－＠", first)
 	if strings.ContainsAny(cell, ";\t\r\n") {
 		risky = true
 		cell = strings.Map(func(r rune) rune {

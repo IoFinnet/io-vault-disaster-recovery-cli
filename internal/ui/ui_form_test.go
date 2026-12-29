@@ -131,3 +131,23 @@ func TestNewForm_RendersToStderr(t *testing.T) {
 	assert.NotEmpty(t, <-gotStderr)
 	assert.Empty(t, <-gotStdout)
 }
+
+// A signal that arrived while a prompt ran turns the prompt's answer into ErrInterrupted: the
+// prompt library quits on SIGTERM as if the user had submitted, with whatever was selected.
+func TestRunPromptReportsAnInterruption(t *testing.T) {
+	t.Cleanup(func() { interrupted.Store(0) })
+	choice := ""
+	form := newForm(huh.NewGroup(huh.NewSelect[string]().Options(huh.NewOption("vault-a", "a")).Value(&choice))).
+		WithAccessible(false).WithInput(strings.NewReader("\r")).WithOutput(io.Discard)
+
+	require.NoError(t, runPrompt(form), "a normal submit")
+	require.False(t, PromptActive())
+
+	MarkInterrupted(15)
+	form2 := newForm(huh.NewGroup(huh.NewSelect[string]().Options(huh.NewOption("vault-a", "a")).Value(&choice))).
+		WithAccessible(false).WithInput(strings.NewReader("\r")).WithOutput(io.Discard)
+	require.ErrorIs(t, runPrompt(form2), ErrInterrupted)
+	require.Equal(t, 15, InterruptSignal())
+	MarkInterrupted(2)
+	require.Equal(t, 15, InterruptSignal(), "the first signal is kept")
+}

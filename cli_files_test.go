@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/tempdir"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/wif"
 	"github.com/stretchr/testify/require"
@@ -106,7 +107,7 @@ func TestCLI_LeavesNoSecretOnDisk(t *testing.T) {
 		require.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
 	}
 	for _, e := range mustReadDir(t, work) {
-		require.False(t, strings.HasSuffix(e, ".tmp"), "a temporary export file was left behind: %s", e)
+		require.False(t, strings.HasSuffix(e, fileutils.PartialSuffix), "a partial export file was left behind: %s", e)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/config"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
@@ -31,7 +32,13 @@ import (
 )
 
 func main() {
-	os.Exit(run())
+	code := run()
+	// A signal during a prompt ends the run through the normal path (so the deferred cleanup ran);
+	// exit as the signal would have.
+	if sig := ui.InterruptSignal(); sig != 0 {
+		code = 128 + sig
+	}
+	os.Exit(code)
 }
 
 // keyPathsFlag collects private key PEM paths from repeated flags and from comma-separated values.
@@ -397,28 +404,38 @@ A bundle zip must have manifest.json at its root; see the README.
 Flags:
 `
 
-// cleanupOnSignal handles SIGINT and SIGTERM outside a prompt: it removes any export being
-// written and this run's temporary directory, then exits with 128 plus the signal number, as the
-// default handling would. While a prompt runs it leaves the signal to the prompt, which restores
-// the terminal and lets the run end normally. It returns a function that stops listening.
+// cleanupOnSignal handles SIGINT, SIGTERM and SIGHUP. Outside a prompt it removes any export
+// being written and this run's temporary directory, then exits with 128 plus the signal number,
+// as the default handling would. While a prompt runs it lets the prompt stop and restore the
+// terminal, and marks the run interrupted, so the prompt returns an error instead of its answer
+// and nothing further is recovered or written. It returns a function that stops listening.
 func cleanupOnSignal() func() {
 	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(ch, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	done := make(chan struct{})
 	go func() {
 		for {
 			select {
 			case sig := <-ch:
+				num := 2
+				switch sig {
+				case syscall.SIGTERM:
+					num = 15
+				case syscall.SIGHUP:
+					num = 1
+				}
 				if ui.PromptActive() {
+					// The prompt stops by itself; make it report the interruption rather than
+					// its answer, and let the run end through the deferred cleanup.
+					ui.MarkInterrupted(num)
 					continue
 				}
 				fileutils.RemovePartials()
-				_ = tempdir.Cleanup()
-				code := 130
-				if sig == syscall.SIGTERM {
-					code = 143
+				// The main goroutine may still be writing into the directory; try again briefly.
+				for i := 0; i < 3 && tempdir.Cleanup() != nil; i++ {
+					time.Sleep(50 * time.Millisecond)
 				}
-				os.Exit(code)
+				os.Exit(128 + num)
 			case <-done:
 				return
 			}
@@ -470,6 +487,8 @@ func launchWebInterface(port int, noBrowser bool) {
 	<-sigChan
 
 	fmt.Println("\nShutting down browser UI...")
+	// A wallet export a request is still writing would be cut off: remove its partial file.
+	fileutils.RemovePartials()
 	if err := server.Stop(); err != nil {
 		fmt.Println(ui.PlainTextf("Error shutting down server: %v", err))
 	}

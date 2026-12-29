@@ -31,21 +31,27 @@ func openOwnerOnly(path string, perm os.FileMode) (*os.File, error) {
 // a no-replace rename where the system has one, else a hard link. It returns errNoAtomicPublish
 // when the filesystem supports neither.
 func publishNoReplace(tmp, final string) error {
-	err := renameNoReplace(tmp, final)
-	if err == nil || !unsupported(err) {
+	err := renameFn(tmp, final)
+	// EPERM: a sandbox (seccomp, container profile) may block renameat2 while link still works.
+	if err == nil || !(unsupported(err) || errors.Is(err, syscall.EPERM)) {
 		return err
 	}
-	if err := os.Link(tmp, final); err != nil {
+	if err := linkFn(tmp, final); err != nil {
 		if unsupported(err) || errors.Is(err, syscall.EPERM) {
 			// FAT and exFAT refuse hard links with EPERM.
 			return errNoAtomicPublish
 		}
 		return err
 	}
-	// The file is published; removing the temporary name is best effort.
-	_ = os.Remove(tmp)
+	// The caller removes the temporary name, now a second link to the published file.
 	return nil
 }
+
+// renameFn and linkFn are the system calls publishNoReplace uses; tests replace them.
+var (
+	renameFn = renameNoReplace
+	linkFn   = os.Link
+)
 
 // unsupported reports whether err means the operation is not available here.
 func unsupported(err error) bool {

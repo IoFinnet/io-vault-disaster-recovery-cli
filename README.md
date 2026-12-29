@@ -377,7 +377,7 @@ in every share used.
 ZIP files and Virtual Signer bundles are extracted into one temporary directory per run,
 `io-dr-<process id>-<random>` in the system temporary directory, readable by you only. What goes
 there is still encrypted (backup JSON and `.dr` files); decrypted shares and keys stay in memory.
-The directory is removed when the run ends, also on Ctrl-C. If the tool crashes or is killed, the
+The directory is removed when the run ends, also on Ctrl-C, SIGTERM and when the terminal is closed (SIGHUP). A signal during a prompt stops the run there: nothing more is recovered or written. If the tool crashes or is killed, the
 next run removes the directory it left (it checks that the process that made it is gone), and
 removes directories that versions before this one left (`vault-recovery-*`) once they are a day
 old. It only touches your own directories.
@@ -405,7 +405,7 @@ The browser UI provides:
 
 The tool is able to export a wallet v3 JSON file for import into MetaMask. Set the `-password` flag on the command line to export the `wallet.json`, and make sure it's saved somewhere safe.
 
-The file is created new, readable by you only (mode 600, or an access list for your account alone on Windows). The tool never writes over an existing file or a link at that path, and if writing fails it leaves no partial file. While it writes, the data is in `dr-export-<random>.partial` in the same folder, which is then renamed; if the tool is killed at that moment, that file may remain and may hold the key: delete it. On a FAT or exFAT drive, where that rename is not available, the file is written directly instead, still new and removed again if writing fails.
+The file is created new, readable by you only (mode 600, or an access list for your account alone on Windows). The tool never writes over an existing file or a link at that path, and if writing fails it leaves no partial file. While it writes, the data is in `dr-export-<random>.partial` in the same folder, which is then renamed; if the tool is killed at that moment, that file may remain and may hold the key: delete it. Where the drive cannot rename without replacing (some network and FUSE drives, FAT on FreeBSD), the file is written directly instead, still new and removed again if writing fails. FAT and exFAT drives, including most USB sticks, have no owner permissions at all: on them anyone who can read the drive can read the file.
 
 To import it, open your MetaMask and add an account, then choose the import from file option.
 
@@ -514,7 +514,7 @@ The tool generates a `*_recovered.csv` file containing all original columns plus
 
 The browser UI shows the same values in its HD table, and "Copy All HD Addresses" includes the `wif` column.
 
-The file holds private keys in plain text. Like the wallet v3 file, it is created new and readable by you only, and the tool says so when it writes it, with an extra warning when the folder looks like a downloads folder or a cloud-synced one (OneDrive, Dropbox, iCloud Drive, Google Drive and others; recognised by folder name only, so check where it is yourself). Keep it on the recovery machine and delete it once the funds are moved. Cells copied from your input CSV (`address`, `xpub`, `path`) that start with `=`, `+`, `-`, `@` or a tab get a leading apostrophe, so a spreadsheet shows them as text instead of running them as formulas; derived keys and addresses are written unchanged.
+The file holds private keys in plain text. Like the wallet v3 file, it is created new and readable by you only, and the tool says so when it writes it, with an extra warning when the folder looks like a downloads folder or a cloud-synced one (OneDrive, Dropbox, iCloud Drive, Google Drive and others; recognised by folder name only, so check where it is yourself). Keep it on the recovery machine and delete it once the funds are moved. Cells copied from your input CSV (`address`, `xpub`, `path`) that could run as a spreadsheet formula get a leading apostrophe, so a spreadsheet shows them as text: a cell that starts with `=`, `+`, `-`, `@` (or their fullwidth forms), a tab, a carriage return or other whitespace, and a cell that holds a semicolon, tab or line break, which also become spaces (spreadsheets in some languages split cells at semicolons). No real address, xpub or path looks like that; derived keys and addresses are written unchanged.
 
 Using the derived keys:
 - **EVM**: import `privatekey` into MetaMask, as described in [Ethereum & Ethereum-Like Recovery](#ethereum--ethereum-like-recovery).

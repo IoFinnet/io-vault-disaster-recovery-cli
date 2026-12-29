@@ -1,0 +1,69 @@
+// Copyright (C) 2026 io finnet group, inc.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Full license text available in LICENSE file in repository root.
+
+//go:build !windows
+
+package fileutils
+
+import (
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// A rename that is unsupported or blocked falls back to a hard link; a refused link falls back to
+// a direct write. Every path ends with the data at the target and nothing else in the folder.
+func TestPublishFallbacks(t *testing.T) {
+	cases := map[string]struct {
+		rename, link error
+	}{
+		"rename unsupported (EINVAL), link works": {rename: syscall.EINVAL},
+		"old kernel (ENOSYS), link works":         {rename: syscall.ENOSYS},
+		"sandbox blocks rename (EPERM)":           {rename: syscall.EPERM},
+		"no rename, no links (FAT)":               {rename: syscall.EINVAL, link: syscall.EPERM},
+		"no rename, links unsupported":            {rename: syscall.ENOTSUP, link: syscall.EOPNOTSUPP},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			origRename, origLink := renameFn, linkFn
+			renameFn = func(tmp, final string) error {
+				return &os.LinkError{Op: "rename", Old: tmp, New: final, Err: c.rename}
+			}
+			if c.link != nil {
+				linkFn = func(tmp, final string) error {
+					return &os.LinkError{Op: "link", Old: tmp, New: final, Err: c.link}
+				}
+			}
+			t.Cleanup(func() { renameFn, linkFn = origRename, origLink })
+
+			dir := t.TempDir()
+			p := filepath.Join(dir, "wallet.json")
+			require.NoError(t, WriteToNewFile(p, []byte("key material"), PermissionOwnerRW))
+			got, err := os.ReadFile(p)
+			require.NoError(t, err)
+			require.Equal(t, "key material", string(got))
+			require.Equal(t, []string{"wallet.json"}, onlyEntries(t, dir))
+			fi, err := os.Stat(p)
+			require.NoError(t, err)
+			require.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+			require.ErrorIs(t, WriteToNewFile(p, []byte("x"), PermissionOwnerRW), ErrExists)
+		})
+	}
+}
+
+// A real error from the rename (not "unsupported") is reported, not retried another way.
+func TestPublishReportsOtherErrors(t *testing.T) {
+	origRename := renameFn
+	renameFn = func(tmp, final string) error {
+		return &os.LinkError{Op: "rename", Old: tmp, New: final, Err: syscall.EIO}
+	}
+	t.Cleanup(func() { renameFn = origRename })
+	dir := t.TempDir()
+	err := WriteToNewFile(filepath.Join(dir, "wallet.json"), []byte("x"), PermissionOwnerRW)
+	require.ErrorIs(t, err, syscall.EIO)
+	require.Empty(t, onlyEntries(t, dir))
+}

@@ -155,20 +155,54 @@ func TestWriteToNewFileWithoutAtomicPublish(t *testing.T) {
 	require.Equal(t, "key material", string(got))
 }
 
-// A process told to stop halfway removes the file it was writing.
+// A process told to stop halfway removes the file it was writing, while it is still open.
 func TestRemovePartialsDuringAWrite(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "wallet.json")
-	var seen []string
-	writeHook = func(*os.File) error {
-		seen = onlyEntries(t, dir)
+	var before, after []string
+	writeHook = func(f *os.File) error {
+		before = onlyEntries(t, dir)
 		RemovePartials()
+		if runtime.GOOS != "windows" {
+			after = onlyEntries(t, dir)
+		} else if _, err := os.Stat(f.Name()); err == nil {
+			// Windows deletes an open file once its last handle closes; the name must be
+			// delete-pending, so opening it again fails.
+			after = []string{filepath.Base(f.Name()) + " (pending)"}
+		}
 		return errors.New("stopped")
 	}
 	t.Cleanup(func() { writeHook = nil })
 	require.Error(t, WriteToNewFile(p, []byte("key material"), PermissionOwnerRW))
-	require.Len(t, seen, 1)
-	require.True(t, strings.HasSuffix(seen[0], PartialSuffix), "the file being written is named %s", seen[0])
+	require.Len(t, before, 1)
+	require.True(t, strings.HasSuffix(before[0], PartialSuffix), "the file being written is named %s", before[0])
+	if runtime.GOOS != "windows" {
+		require.Empty(t, after, "RemovePartials left the file being written")
+	}
+	require.Empty(t, onlyEntries(t, dir))
+}
+
+// With the key never written twice: when the filesystem cannot publish atomically, nothing is
+// written to a temporary file first.
+func TestWriteToNewFileWithoutAtomicPublishWritesOnce(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "wallet.json")
+	publishHook = func(string, string) error { return errNoAtomicPublish }
+	writes := 0
+	writeHook = func(*os.File) error { writes++; return nil }
+	t.Cleanup(func() { publishHook, writeHook = nil, nil })
+	require.NoError(t, WriteToNewFile(p, []byte("key material"), PermissionOwnerRW))
+	require.Equal(t, 1, writes)
+}
+
+// In direct mode a failed write removes the file it created.
+func TestWriteToNewFileDirectModeFailure(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "wallet.json")
+	publishHook = func(string, string) error { return errNoAtomicPublish }
+	writeHook = func(*os.File) error { return errors.New("disk full") }
+	t.Cleanup(func() { publishHook, writeHook = nil, nil })
+	require.ErrorContains(t, WriteToNewFile(p, []byte("key material"), PermissionOwnerRW), "disk full")
 	require.Empty(t, onlyEntries(t, dir))
 }
 
