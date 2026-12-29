@@ -64,6 +64,11 @@ func ScopeExportPathForWeb(filename string, baseDir string) (string, error) {
 	if sanitized != justFileName {
 		return "", errors2.Errorf("export filename cannot include directory components: %s", filename)
 	}
+	// Already implied by the check above; stated as well because it is the check static analysis
+	// (CodeQL go/path-injection) recognises for a path built from request data.
+	if strings.Contains(justFileName, "..") {
+		return "", errors2.Errorf("export filename cannot contain '..': %s", filename)
+	}
 
 	uniqueSubfolder, err := os.MkdirTemp(baseDir, "req-")
 	if err != nil {

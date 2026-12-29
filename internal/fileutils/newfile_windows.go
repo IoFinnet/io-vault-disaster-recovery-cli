@@ -85,7 +85,7 @@ func publishNoReplace(tmp, final string) error {
 func syncDir(string) {}
 
 // needProbe: MoveFileEx works on every Windows filesystem, so there is nothing to probe.
-const needProbe = false
+var needProbe = false
 
 // longPath gives an absolute path the \\?\ prefix, as the os package does, so paths longer than
 // MAX_PATH work without the system-wide long path setting.

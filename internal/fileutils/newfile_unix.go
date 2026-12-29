@@ -53,7 +53,7 @@ func publishNoReplace(tmp, final string) error {
 }
 
 // needProbe: Unix filesystems differ in what they support, so WriteToNewFile probes first.
-const needProbe = true
+var needProbe = true
 
 func sameFile(a, b string) bool {
 	fa, errA := os.Lstat(a)

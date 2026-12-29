@@ -140,8 +140,7 @@ func TestWriteToNewFileLosesARaceSafely(t *testing.T) {
 func TestWriteToNewFileWithoutAtomicPublish(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "wallet.json")
-	publishHook = func(string, string) error { return errNoAtomicPublish }
-	t.Cleanup(func() { publishHook = nil })
+	forceNoAtomicPublish(t)
 
 	require.NoError(t, WriteToNewFile(p, []byte("key material"), PermissionOwnerRW))
 	got, err := os.ReadFile(p)
@@ -199,7 +198,7 @@ func TestRemovePartialsDuringAWrite(t *testing.T) {
 func TestRemovePartialsInDirectMode(t *testing.T) {
 	allowWrites(t)
 	dir := t.TempDir()
-	publishHook = func(string, string) error { return errNoAtomicPublish }
+	forceNoAtomicPublish(t)
 	var after []string
 	writeHook = func(*os.File) error {
 		RemovePartials()
@@ -208,7 +207,7 @@ func TestRemovePartialsInDirectMode(t *testing.T) {
 		}
 		return errors.New("stopped")
 	}
-	t.Cleanup(func() { publishHook, writeHook = nil, nil })
+	t.Cleanup(func() { writeHook = nil })
 	require.Error(t, WriteToNewFile(filepath.Join(dir, "wallet.json"), []byte("key material"), PermissionOwnerRW))
 	require.Empty(t, after, "RemovePartials left the file being written in direct mode")
 	require.Empty(t, onlyEntries(t, dir))
@@ -219,10 +218,10 @@ func TestRemovePartialsInDirectMode(t *testing.T) {
 func TestWriteToNewFileWithoutAtomicPublishWritesOnce(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "wallet.json")
-	publishHook = func(string, string) error { return errNoAtomicPublish }
+	forceNoAtomicPublish(t)
 	writes := 0
 	writeHook = func(*os.File) error { writes++; return nil }
-	t.Cleanup(func() { publishHook, writeHook = nil, nil })
+	t.Cleanup(func() { writeHook = nil })
 	require.NoError(t, WriteToNewFile(p, []byte("key material"), PermissionOwnerRW))
 	require.Equal(t, 1, writes)
 }
@@ -231,9 +230,9 @@ func TestWriteToNewFileWithoutAtomicPublishWritesOnce(t *testing.T) {
 func TestWriteToNewFileDirectModeFailure(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "wallet.json")
-	publishHook = func(string, string) error { return errNoAtomicPublish }
+	forceNoAtomicPublish(t)
 	writeHook = func(*os.File) error { return errors.New("disk full") }
-	t.Cleanup(func() { publishHook, writeHook = nil, nil })
+	t.Cleanup(func() { writeHook = nil })
 	require.ErrorContains(t, WriteToNewFile(p, []byte("key material"), PermissionOwnerRW), "disk full")
 	require.Empty(t, onlyEntries(t, dir))
 }
@@ -257,8 +256,7 @@ func TestNoWritesAfterRemovePartials(t *testing.T) {
 	RemovePartials()
 	dir := t.TempDir()
 	require.ErrorIs(t, WriteToNewFile(filepath.Join(dir, "wallet.json"), []byte("x"), PermissionOwnerRW), ErrStopped)
-	publishHook = func(string, string) error { return errNoAtomicPublish }
-	t.Cleanup(func() { publishHook = nil })
+	forceNoAtomicPublish(t)
 	require.ErrorIs(t, WriteToNewFile(filepath.Join(dir, "wallet.json"), []byte("x"), PermissionOwnerRW), ErrStopped)
 	require.Empty(t, onlyEntries(t, dir))
 }
@@ -290,4 +288,13 @@ func TestRemovePartialsWaitsForACreate(t *testing.T) {
 	} else {
 		require.Equal(t, []string{"wallet.json"}, onlyEntries(t, dir))
 	}
+}
+
+// forceNoAtomicPublish makes the filesystem look like one without an atomic publish (FAT on
+// FreeBSD, some network drives), on every OS.
+func forceNoAtomicPublish(t *testing.T) {
+	publishHook = func(string, string) error { return errNoAtomicPublish }
+	prev := needProbe
+	needProbe = true
+	t.Cleanup(func() { publishHook, needProbe = nil, prev })
 }
