@@ -39,7 +39,9 @@ var (
 	promptMu      sync.Mutex
 	promptsActive int
 	interrupted   int
-	// savedTerm is the terminal state before the running prompt put it in raw mode.
+	// promptTTY is the terminal the running prompt reads (stdin, or the terminal Bubble Tea opens
+	// when stdin is redirected), and savedTerm its state before the prompt made it raw.
+	promptTTY *os.File
 	savedTerm *term.State
 )
 
@@ -48,25 +50,52 @@ var (
 var ErrInterrupted = errors.New("interrupted")
 
 // Interrupt records that signal sig arrived and keeps any later prompt from starting or returning
-// an answer. If a prompt is running, it puts the terminal back as it was before the prompt; the
-// caller must then end the process without returning to the prompt. It reports whether a prompt
-// was running. Interrupt keeps promptMu locked when a prompt was running, so that prompt can never
-// return; the caller is about to exit.
-func Interrupt(sig int) (promptRunning bool) {
+// an answer. If a prompt is running, it puts the terminal back as it was before the prompt and
+// returns a function that does so again; the caller must then end the process without returning
+// to the prompt, and call that function right before exiting (the prompt may still have been
+// setting the terminal up). In that case Interrupt keeps promptMu locked, so the prompt can never
+// return. With no prompt running it returns nil.
+func Interrupt(sig int) (restoreTerminal func()) {
 	promptMu.Lock()
 	if interrupted == 0 {
 		interrupted = sig
 	}
 	if promptsActive == 0 {
 		promptMu.Unlock()
-		return false
+		return nil
 	}
-	if savedTerm != nil {
-		_ = term.Restore(os.Stdin.Fd(), savedTerm)
+	restorePromptTerminal()
+	return restorePromptTerminal
+}
+
+// restorePromptTerminal puts the prompt's terminal back as it was before the prompt. Callers hold
+// promptMu.
+func restorePromptTerminal() {
+	if promptTTY != nil && savedTerm != nil {
+		_ = term.Restore(promptTTY.Fd(), savedTerm)
 	}
 	// Show the cursor and turn off focus reporting and bracketed paste, which the prompt enabled.
 	fmt.Fprint(os.Stderr, "\x1b[?25h\x1b[?1004l\x1b[?2004l\r\n")
-	return true
+}
+
+// terminalState returns the terminal a prompt will read, the way Bubble Tea picks it (stdin, or
+// inputTTYName when stdin is redirected), and its current state; nil if there is none.
+func terminalState() (*os.File, *term.State) {
+	f := os.Stdin
+	if !term.IsTerminal(f.Fd()) {
+		var err error
+		if f, err = os.OpenFile(inputTTYName, os.O_RDWR, 0); err != nil {
+			return nil, nil
+		}
+	}
+	st, err := term.GetState(f.Fd())
+	if err != nil {
+		if f != os.Stdin {
+			_ = f.Close()
+		}
+		return nil, nil
+	}
+	return f, st
 }
 
 // InterruptSignal returns the signal number Interrupt recorded first, or 0.
@@ -85,15 +114,17 @@ func runPrompt(f *huh.Form) error {
 		return ErrInterrupted
 	}
 	promptsActive++
-	if term.IsTerminal(os.Stdin.Fd()) {
-		savedTerm, _ = term.GetState(os.Stdin.Fd())
-	}
+	promptTTY, savedTerm = terminalState()
 	promptMu.Unlock()
 
 	err := f.Run()
 
 	promptMu.Lock()
 	promptsActive--
+	if promptTTY != nil && promptTTY != os.Stdin {
+		_ = promptTTY.Close()
+	}
+	promptTTY, savedTerm = nil, nil
 	sig := interrupted
 	promptMu.Unlock()
 	if sig != 0 {

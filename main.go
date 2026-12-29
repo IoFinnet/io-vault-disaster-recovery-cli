@@ -418,11 +418,15 @@ func cleanupOnSignal() func() {
 				num := signalNumber(sig)
 				// Records the signal; if a prompt is running, puts the terminal back and keeps
 				// the prompt from ever returning.
-				ui.Interrupt(num)
+				restoreTerminal := ui.Interrupt(num)
 				fileutils.RemovePartials()
 				// The main goroutine may still be writing into the directory; try again briefly.
 				for i := 0; i < 3 && tempdir.Cleanup() != nil; i++ {
 					time.Sleep(50 * time.Millisecond)
+				}
+				if restoreTerminal != nil {
+					// Again: a prompt that was just starting may have made the terminal raw since.
+					restoreTerminal()
 				}
 				os.Exit(128 + num)
 			case <-done:

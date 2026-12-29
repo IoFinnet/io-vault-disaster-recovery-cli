@@ -133,11 +133,12 @@ func TestNewForm_RendersToStderr(t *testing.T) {
 	assert.Empty(t, <-gotStdout)
 }
 
-// resetInterrupt restores the prompt state after a test that interrupted it.
+// resetInterrupt restores the prompt state after a test that interrupted it. Such a test may end
+// with promptMu still held, as Interrupt leaves it for the exiting process.
 func resetInterrupt(t *testing.T) {
 	t.Cleanup(func() {
-		promptMu.TryLock()
-		interrupted = 0
+		_ = promptMu.TryLock() // held either way now
+		interrupted, promptsActive, promptTTY, savedTerm = 0, 0, nil, nil
 		promptMu.Unlock()
 	})
 }
@@ -162,7 +163,7 @@ func TestInterruptDuringAPrompt(t *testing.T) {
 		defer promptMu.Unlock()
 		return promptsActive == 1
 	}, 5*time.Second, 10*time.Millisecond, "the prompt counts as running")
-	require.True(t, Interrupt(15))
+	require.NotNil(t, Interrupt(15))
 	_, _ = w.Write([]byte("\r")) // the user submits at the same moment
 	select {
 	case err := <-done:
@@ -182,7 +183,7 @@ func TestRunPromptAfterASignal(t *testing.T) {
 	require.NoError(t, runPrompt(vaultPicker(&choice, strings.NewReader("\r"))), "a normal submit")
 	require.Equal(t, "a", choice)
 
-	require.False(t, Interrupt(15), "no prompt was running")
+	require.Nil(t, Interrupt(15), "no prompt was running")
 	in := &countingReader{r: strings.NewReader("\r")}
 	require.ErrorIs(t, runPrompt(vaultPicker(&choice, in)), ErrInterrupted)
 	require.Zero(t, in.reads, "the prompt must not run")
