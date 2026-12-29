@@ -16,6 +16,7 @@ import (
 	"syscall"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/config"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/hd"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
@@ -477,10 +478,15 @@ func processHDAddressRecovery(csvPath string, ecdsaSK, eddsaSK []byte) error {
 		return err
 	}
 
-	// Write output CSV
+	// Write output CSV. It holds private keys in plain text: say so, and say louder when it is
+	// going to a folder that is likely to be copied off the machine.
 	outputPath := hd.DeriveOutputPath(csvPath)
 	if err := hd.WriteCSV(outputPath, derivedRecords); err != nil {
 		return fmt.Errorf("failed to write output CSV: %w", err)
+	}
+	fmt.Println(ui.PlainTextf("⚠ %s holds the derived private keys in plain text. Keep it on this machine, move the funds, then delete it.", outputPath))
+	if what, risky := fileutils.RiskyLocation(outputPath); risky {
+		fmt.Println(ui.PlainTextf("⚠ It is in what looks like %s, which may be copied off this machine. Move it to a folder that is not synced or shared.", what))
 	}
 
 	fmt.Printf("%s%sSuccess!%s Recovered %d HD-derived keys to: %s\n",
