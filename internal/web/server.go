@@ -29,6 +29,7 @@ import (
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/solana"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/tempdir"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/wif"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/xrpl"
@@ -40,7 +41,7 @@ import (
 var staticFiles embed.FS
 
 const (
-	tempDirPrefix   = "vault-recovery-web-"
+	tempDirPrefix   = "web-"
 	exportDirPrefix = "vault-recovery-web-export-"
 )
 
@@ -94,7 +95,7 @@ type Server struct {
 // NewServer creates a new http server instance
 func NewServer(config ServerConfig) (*Server, error) {
 	// Create a temporary directory to store uploaded files
-	tempDir, err := os.MkdirTemp("", tempDirPrefix)
+	tempDir, err := tempdir.MkdirTemp(tempDirPrefix)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create temporary directory: %w", err)
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/solana"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/tempdir"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/web"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/wif"
@@ -115,6 +116,17 @@ func run() int {
 	// Display banner
 	fmt.Print(ui.Banner())
 
+	// Every temporary directory of this run lives in one private directory, removed on the way
+	// out. A run that crashed or was killed left its own; remove those first.
+	if removed, _ := tempdir.SweepStale(); len(removed) > 0 {
+		fmt.Println(ui.PlainTextf("Removed %d temporary director%s left by an earlier run.", len(removed), map[bool]string{true: "y", false: "ies"}[len(removed) == 1]))
+	}
+	defer func() {
+		if err := tempdir.Cleanup(); err != nil {
+			fmt.Println(ui.PlainTextf("⚠ failed to remove the temporary directory: %v", err))
+		}
+	}()
+
 	// If no files provided, check if we should launch web mode
 	if len(files) < 1 && !*webMode {
 		// Ask the user if they want to use the browser UI
@@ -142,6 +154,12 @@ func run() int {
 		launchWebInterface(*webPort, *noBrowser)
 		return 0
 	}
+
+	// Ctrl-C or a termination signal outside a prompt would end the process without running the
+	// deferred cleanup: remove the temporary directory first. (Inside a prompt, Ctrl-C is a key
+	// press and the run ends normally.)
+	stopSignals := cleanupOnSignal()
+	defer stopSignals()
 
 	// Validate files for CLI mode
 	if len(files) < 1 {
@@ -368,6 +386,26 @@ A bundle zip must have manifest.json at its root; see the README.
 
 Flags:
 `
+
+// cleanupOnSignal removes this run's temporary directory and exits with 130 on SIGINT or SIGTERM.
+// It returns a function that stops listening.
+func cleanupOnSignal() func() {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ch:
+			_ = tempdir.Cleanup()
+			os.Exit(130)
+		case <-done:
+		}
+	}()
+	return func() {
+		signal.Stop(ch)
+		close(done)
+	}
+}
 
 // launchWebInterface starts the http server and optionally opens the browser
 func launchWebInterface(port int, noBrowser bool) {

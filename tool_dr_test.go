@@ -29,6 +29,7 @@ import (
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/dr"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/tempdir"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/vsbundletest"
 	"github.com/iofinnet/tss-lib/v3/crypto"
@@ -336,7 +337,7 @@ func oneVaultBundle(t *testing.T, dir string, extra []bundleFile) (zipPath strin
 // bundleTempDirs counts only the caller's own run: tests point TMPDIR at their own directory.
 func bundleTempDirs(t *testing.T, root string) []string {
 	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(root, "vault-recovery-bundle-*"))
+	matches, err := filepath.Glob(filepath.Join(root, tempdir.Prefix+"*", "bundle-*"))
 	require.NoError(t, err)
 	return matches
 }
