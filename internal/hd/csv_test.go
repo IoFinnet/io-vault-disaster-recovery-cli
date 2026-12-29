@@ -291,13 +291,16 @@ func TestSpreadsheetSafe(t *testing.T) {
 		"+1":                       "'+1",
 		"-1+2":                     "'-1+2",
 		"@SUM(A1)":                 "'@SUM(A1)",
-		"\tx":                      "'\tx",
-		"\rx":                      "'\rx",
+		"\tx":                      "' x",
+		"\rx":                      "' x",
 		"":                         "",
 		"0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf": "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
-		"bc1qexample":    "bc1qexample",
-		"m/44'/60'/0'/0": "m/44'/60'/0'/0",
-		"xpub6CUGRUon":   "xpub6CUGRUon",
+		"bc1qexample":                   "bc1qexample",
+		"m/44'/60'/0'/0":                "m/44'/60'/0'/0",
+		"xpub6CUGRUon":                  "xpub6CUGRUon",
+		"a;=WEBSERVICE(CHAR(104)&C2);b": "'a =WEBSERVICE(CHAR(104)&C2) b",
+		"addr\n=1+1":                    "'addr =1+1",
+		"bitcoincash:qq0123":            "bitcoincash:qq0123",
 	} {
 		require.Equal(t, want, spreadsheetSafe(in), in)
 	}
@@ -332,4 +335,34 @@ func TestWriteCSVSafeAndNew(t *testing.T) {
 	again, err := os.ReadFile(out)
 	require.NoError(t, err)
 	require.Equal(t, raw, again)
+}
+
+// The CSV text matches what encoding/csv would write for the same rows, quoting included.
+func TestAppendCSVRowMatchesEncodingCSV(t *testing.T) {
+	rows := [][]string{
+		{"a", "b,c", `d"e`, " lead", "\ttab", "", `\.`, "line\nbreak", "plain"},
+		{"0x" + strings.Repeat("ab", 20), "m/0/1", "ECDSA", "secp256k1", "-1", "02ff", "cd", "Kx"},
+	}
+	var want bytes.Buffer
+	w := csv.NewWriter(&want)
+	require.NoError(t, w.WriteAll(rows))
+	var got []byte
+	for _, r := range rows {
+		got = appendCSVRow(got, r)
+	}
+	require.Equal(t, want.String(), string(got))
+}
+
+// A semicolon in an untrusted address cannot split the line into a formula cell in a ";" locale.
+func TestWriteCSVSemicolonLocale(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out.csv")
+	rec := DerivedRecord{AddressRecord: AddressRecord{Address: "a;=WEBSERVICE(CHAR(104)&C2);b", Path: "m/0"}, PrivateKey: strings.Repeat("cd", 32)}
+	require.NoError(t, WriteCSV(out, []DerivedRecord{rec}))
+	raw, err := os.ReadFile(out)
+	require.NoError(t, err)
+	for _, line := range strings.Split(string(raw), "\n") {
+		for _, cell := range strings.Split(line, ";") {
+			require.False(t, strings.HasPrefix(strings.TrimLeft(cell, `"`), "="), "a cell starts a formula when split on ';': %q", line)
+		}
+	}
 }

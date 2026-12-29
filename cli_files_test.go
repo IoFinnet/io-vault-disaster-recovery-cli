@@ -120,3 +120,15 @@ func mustReadDir(t *testing.T, dir string) []string {
 	}
 	return names
 }
+
+// The scan above only proves something if the run's temporary files go under the directory it
+// scans: with that directory missing, extracting the bundle must fail.
+func TestCLI_TemporaryFilesFollowTMPDIR(t *testing.T) {
+	work := t.TempDir()
+	zipPath, privPEM, _ := oneVaultBundle(t, work, nil)
+	require.NoError(t, os.WriteFile(filepath.Join(work, "vs_priv.pem"), privPEM, 0o600))
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+	out, code := runCLIWithTemp(t, work, missing, "-keys", "vs_priv.pem", "-vault-id", bundleVaultID, filepath.Base(zipPath))
+	require.NotEqual(t, 0, code, out)
+	require.Contains(t, out, "temporary directory")
+}

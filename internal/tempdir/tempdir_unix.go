@@ -12,8 +12,17 @@ import (
 	"syscall"
 )
 
-// restrictDir makes sure no group or other bit survives a permissive umask.
-func restrictDir(dir string) error { return os.Chmod(dir, 0o700) }
+// mkdirPrivate creates dir readable by the owner only, whatever the umask.
+func mkdirPrivate(dir string) error {
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		_ = os.Remove(dir)
+		return err
+	}
+	return nil
+}
 
 // processRunning reports whether a process with this id exists. A process owned by another user
 // (EPERM) counts as running, so its directory is kept.

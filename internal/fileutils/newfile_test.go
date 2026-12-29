@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -124,8 +125,62 @@ func TestWriteToNewFileLosesARaceSafely(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "attacker", string(got), "the planted file was written through")
 			for _, n := range onlyEntries(t, dir) {
-				require.NotContains(t, n, ".tmp", "a temporary file was left behind")
+				require.NotContains(t, n, PartialSuffix, "a temporary file was left behind")
 			}
 		})
 	}
+}
+
+// On a filesystem with no atomic no-replace publish (FAT, exFAT) the file is written directly,
+// still exclusively and owner-only.
+func TestWriteToNewFileWithoutAtomicPublish(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "wallet.json")
+	publishHook = func(string, string) error { return errNoAtomicPublish }
+	t.Cleanup(func() { publishHook = nil })
+
+	require.NoError(t, WriteToNewFile(p, []byte("key material"), PermissionOwnerRW))
+	got, err := os.ReadFile(p)
+	require.NoError(t, err)
+	require.Equal(t, "key material", string(got))
+	require.Equal(t, []string{"wallet.json"}, onlyEntries(t, dir))
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(p)
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	}
+	require.ErrorIs(t, WriteToNewFile(p, []byte("new"), PermissionOwnerRW), ErrExists)
+	got, err = os.ReadFile(p)
+	require.NoError(t, err)
+	require.Equal(t, "key material", string(got))
+}
+
+// A process told to stop halfway removes the file it was writing.
+func TestRemovePartialsDuringAWrite(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "wallet.json")
+	var seen []string
+	writeHook = func(*os.File) error {
+		seen = onlyEntries(t, dir)
+		RemovePartials()
+		return errors.New("stopped")
+	}
+	t.Cleanup(func() { writeHook = nil })
+	require.Error(t, WriteToNewFile(p, []byte("key material"), PermissionOwnerRW))
+	require.Len(t, seen, 1)
+	require.True(t, strings.HasSuffix(seen[0], PartialSuffix), "the file being written is named %s", seen[0])
+	require.Empty(t, onlyEntries(t, dir))
+}
+
+// Error texts name files, not the directories they are in.
+func TestWriteToNewFileErrorsNameTheFileOnly(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "secret-folder-name")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	publishHook = func(tmp, final string) error {
+		return &os.LinkError{Op: "rename", Old: tmp, New: final, Err: errors.New("boom")}
+	}
+	t.Cleanup(func() { publishHook = nil })
+	err := WriteToNewFile(filepath.Join(dir, "wallet.json"), []byte("x"), PermissionOwnerRW)
+	require.Error(t, err)
+	require.NotContains(t, strings.ReplaceAll(err.Error(), filepath.Join(dir, "wallet.json"), ""), "secret-folder-name")
 }

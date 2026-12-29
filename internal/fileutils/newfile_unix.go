@@ -7,17 +7,18 @@
 package fileutils
 
 import (
+	"errors"
 	"os"
 	"syscall"
 )
 
-// openOwnerOnly creates path exclusively, without following a link at path.
+// openOwnerOnly creates path exclusively, without following a link at path, owner-only whatever
+// the umask.
 func openOwnerOnly(path string, perm os.FileMode) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, perm)
 	if err != nil {
 		return nil, err
 	}
-	// The umask can only remove bits; make sure no group or other bit is set either way.
 	if err := f.Chmod(perm); err != nil {
 		f.Close()
 		os.Remove(path)
@@ -26,14 +27,34 @@ func openOwnerOnly(path string, perm os.FileMode) (*os.File, error) {
 	return f, nil
 }
 
-// publishNoReplace gives the file at tmp the name final. link fails with EEXIST if final exists,
-// whatever it is, so nothing there is replaced; the temporary name is then removed.
+// publishNoReplace gives the file at tmp the name final without replacing anything at final:
+// a no-replace rename where the system has one, else a hard link. It returns errNoAtomicPublish
+// when the filesystem supports neither.
 func publishNoReplace(tmp, final string) error {
-	if err := os.Link(tmp, final); err != nil {
+	err := renameNoReplace(tmp, final)
+	if err == nil || !unsupported(err) {
 		return err
 	}
-	return os.Remove(tmp)
+	if err := os.Link(tmp, final); err != nil {
+		if unsupported(err) || errors.Is(err, syscall.EPERM) {
+			// FAT and exFAT refuse hard links with EPERM.
+			return errNoAtomicPublish
+		}
+		return err
+	}
+	// The file is published; removing the temporary name is best effort.
+	_ = os.Remove(tmp)
+	return nil
 }
+
+// unsupported reports whether err means the operation is not available here.
+func unsupported(err error) bool {
+	return errors.Is(err, syscall.ENOSYS) || errors.Is(err, syscall.EINVAL) ||
+		errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, errNoRenameNoReplace)
+}
+
+// errNoRenameNoReplace is returned by renameNoReplace on systems without one.
+var errNoRenameNoReplace = errors.New("no no-replace rename")
 
 // syncDir flushes the directory entry for the new file. Best effort: some filesystems refuse it.
 func syncDir(dir string) {

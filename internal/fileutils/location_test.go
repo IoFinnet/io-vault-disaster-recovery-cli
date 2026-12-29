@@ -5,6 +5,9 @@
 package fileutils
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -24,4 +27,18 @@ func TestRiskyLocation(t *testing.T) {
 		require.Equal(t, want, got, path)
 		require.Equal(t, want != "", ok, path)
 	}
+}
+
+func TestRiskyLocationFollowsLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need extra privileges on Windows")
+	}
+	base := t.TempDir()
+	synced := filepath.Join(base, "Dropbox")
+	require.NoError(t, os.Mkdir(synced, 0o700))
+	link := filepath.Join(base, "keys")
+	require.NoError(t, os.Symlink(synced, link))
+	what, ok := RiskyLocation(filepath.Join(link, "out.csv"))
+	require.True(t, ok)
+	require.Equal(t, "a Dropbox folder", what)
 }

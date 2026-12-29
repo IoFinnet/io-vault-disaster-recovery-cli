@@ -119,10 +119,20 @@ func run() int {
 
 	// Every temporary directory of this run lives in one private directory, removed on the way
 	// out. A run that crashed or was killed left its own; remove those first.
-	if removed, _ := tempdir.SweepStale(); len(removed) > 0 {
-		fmt.Println(ui.PlainTextf("Removed %d temporary director%s left by an earlier run.", len(removed), map[bool]string{true: "y", false: "ies"}[len(removed) == 1]))
+	removed, sweepErrs := tempdir.SweepStale()
+	if len(removed) == 1 {
+		fmt.Println("Removed a temporary directory left by an earlier run.")
+	} else if len(removed) > 1 {
+		fmt.Println(ui.PlainTextf("Removed %d temporary directories left by earlier runs.", len(removed)))
 	}
+	for _, err := range sweepErrs {
+		fmt.Println(ui.PlainTextf("⚠ could not remove a temporary directory left by an earlier run: %v", err))
+	}
+	// Stop listening for signals first, then remove the directory, so there is no moment
+	// without one or the other.
+	stopSignals := func() {}
 	defer func() {
+		stopSignals()
 		if err := tempdir.Cleanup(); err != nil {
 			fmt.Println(ui.PlainTextf("⚠ failed to remove the temporary directory: %v", err))
 		}
@@ -156,11 +166,10 @@ func run() int {
 		return 0
 	}
 
-	// Ctrl-C or a termination signal outside a prompt would end the process without running the
-	// deferred cleanup: remove the temporary directory first. (Inside a prompt, Ctrl-C is a key
-	// press and the run ends normally.)
-	stopSignals := cleanupOnSignal()
-	defer stopSignals()
+	// Ctrl-C or SIGTERM outside a prompt would end the process without the deferred cleanup:
+	// remove a half-written export and the temporary directory first. Inside a prompt the prompt
+	// handles the signal and the run ends normally. (Browser UI mode has its own handler above.)
+	stopSignals = cleanupOnSignal()
 
 	// Validate files for CLI mode
 	if len(files) < 1 {
@@ -388,18 +397,31 @@ A bundle zip must have manifest.json at its root; see the README.
 Flags:
 `
 
-// cleanupOnSignal removes this run's temporary directory and exits with 130 on SIGINT or SIGTERM.
-// It returns a function that stops listening.
+// cleanupOnSignal handles SIGINT and SIGTERM outside a prompt: it removes any export being
+// written and this run's temporary directory, then exits with 128 plus the signal number, as the
+// default handling would. While a prompt runs it leaves the signal to the prompt, which restores
+// the terminal and lets the run end normally. It returns a function that stops listening.
 func cleanupOnSignal() func() {
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
 	done := make(chan struct{})
 	go func() {
-		select {
-		case <-ch:
-			_ = tempdir.Cleanup()
-			os.Exit(130)
-		case <-done:
+		for {
+			select {
+			case sig := <-ch:
+				if ui.PromptActive() {
+					continue
+				}
+				fileutils.RemovePartials()
+				_ = tempdir.Cleanup()
+				code := 130
+				if sig == syscall.SIGTERM {
+					code = 143
+				}
+				os.Exit(code)
+			case <-done:
+				return
+			}
 		}
 	}()
 	return func() {

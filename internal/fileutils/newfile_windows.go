@@ -7,46 +7,51 @@
 package fileutils
 
 import (
-	"fmt"
+	"errors"
 	"os"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-// openOwnerOnly creates path exclusively and gives it a protected DACL that grants full access
-// to the current user alone, before any data is written. Unix modes mean nothing on Windows: a
-// new file would otherwise inherit its directory's permissions.
-func openOwnerOnly(path string, perm os.FileMode) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+// OwnerOnlySecurityAttributes returns security attributes with a protected DACL that grants full
+// access to the current user alone. For a directory, inherit makes files created in it get the
+// same entry. Unix modes mean nothing on Windows: without this a new file or directory inherits
+// its parent's permissions.
+func OwnerOnlySecurityAttributes(inherit bool) (*windows.SecurityAttributes, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return nil, err
 	}
-	if err := RestrictToOwner(windows.Handle(f.Fd())); err != nil {
-		f.Close()
-		os.Remove(path)
-		return nil, fmt.Errorf("restricting access: %w", err)
+	flags := ""
+	if inherit {
+		flags = "OICI"
 	}
-	return f, nil
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;" + flags + ";FA;;;" + user.User.Sid.String() + ")")
+	if err != nil {
+		return nil, err
+	}
+	sa := &windows.SecurityAttributes{SecurityDescriptor: sd}
+	sa.Length = uint32(unsafe.Sizeof(*sa))
+	return sa, nil
 }
 
-// RestrictToOwner replaces the DACL of an open file or directory with one entry, full access for
-// the current user, and stops it inheriting entries from its parent.
-func RestrictToOwner(h windows.Handle) error {
-	tok := windows.GetCurrentProcessToken()
-	user, err := tok.GetTokenUser()
+// openOwnerOnly creates path exclusively (CREATE_NEW), owner-only from the moment it exists,
+// and with no sharing, so no other process can open it while key material is written.
+func openOwnerOnly(path string, _ os.FileMode) (*os.File, error) {
+	sa, err := OwnerOnlySecurityAttributes(false)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;" + user.User.Sid.String() + ")")
+	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	dacl, _, err := sd.DACL()
+	h, err := windows.CreateFile(p, windows.GENERIC_WRITE, 0, sa, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
-		return err
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
-	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+	return os.NewFile(uintptr(h), path), nil
 }
 
 // publishNoReplace renames tmp to final. MoveFileEx without MOVEFILE_REPLACE_EXISTING fails if
@@ -61,7 +66,11 @@ func publishNoReplace(tmp, final string) error {
 		return err
 	}
 	if err := windows.MoveFileEx(from, to, windows.MOVEFILE_WRITE_THROUGH); err != nil {
-		if err == windows.ERROR_ALREADY_EXISTS || err == windows.ERROR_FILE_EXISTS {
+		if errors.Is(err, windows.ERROR_ALREADY_EXISTS) || errors.Is(err, windows.ERROR_FILE_EXISTS) {
+			return &os.LinkError{Op: "rename", Old: tmp, New: final, Err: os.ErrExist}
+		}
+		// A directory created at final in the meantime gives ACCESS_DENIED; report what is there.
+		if _, statErr := os.Lstat(final); statErr == nil {
 			return &os.LinkError{Op: "rename", Old: tmp, New: final, Err: os.ErrExist}
 		}
 		return &os.LinkError{Op: "rename", Old: tmp, New: final, Err: err}

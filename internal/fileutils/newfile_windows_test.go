@@ -7,6 +7,7 @@
 package fileutils
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -33,4 +34,28 @@ func TestWriteToNewFileWindowsACL(t *testing.T) {
 	dacl, _, err := sd.DACL()
 	require.NoError(t, err)
 	require.EqualValues(t, 1, dacl.AceCount, "DACL: %s", sddl)
+	require.Contains(t, sddl, "(A;;FA;;;"+user.User.Sid.String()+")", "one full-access allow entry for the user")
+}
+
+// While it is being written, the temporary file is already owner-only and cannot be opened by
+// another handle.
+func TestWriteToNewFileWindowsPartialIsPrivateAndUnshared(t *testing.T) {
+	dir := t.TempDir()
+	var sddl string
+	var openErr error
+	writeHook = func(f *os.File) error {
+		sd, err := windows.GetNamedSecurityInfo(f.Name(), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+		if err != nil {
+			return err
+		}
+		sddl = sd.String()
+		_, openErr = os.Open(f.Name())
+		return nil
+	}
+	t.Cleanup(func() { writeHook = nil })
+	require.NoError(t, WriteToNewFile(filepath.Join(dir, "wallet.json"), []byte("key material"), PermissionOwnerRW))
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	require.NoError(t, err)
+	require.Contains(t, sddl, "D:P(A;;FA;;;"+user.User.Sid.String()+")")
+	require.Error(t, openErr, "another handle could open the file being written")
 }

@@ -405,7 +405,7 @@ The browser UI provides:
 
 The tool is able to export a wallet v3 JSON file for import into MetaMask. Set the `-password` flag on the command line to export the `wallet.json`, and make sure it's saved somewhere safe.
 
-The file is created new, readable by you only (mode 600, or an access list for your account alone on Windows). The tool never writes over an existing file or a link at that path, and if writing fails it leaves no partial file.
+The file is created new, readable by you only (mode 600, or an access list for your account alone on Windows). The tool never writes over an existing file or a link at that path, and if writing fails it leaves no partial file. While it writes, the data is in `dr-export-<random>.partial` in the same folder, which is then renamed; if the tool is killed at that moment, that file may remain and may hold the key: delete it. On a FAT or exFAT drive, where that rename is not available, the file is written directly instead, still new and removed again if writing fails.
 
 To import it, open your MetaMask and add an account, then choose the import from file option.
 

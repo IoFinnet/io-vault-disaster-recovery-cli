@@ -5,7 +5,6 @@
 package hd
 
 import (
-	"bytes"
 	"encoding/csv"
 	"fmt"
 	"io"
@@ -156,21 +155,17 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 
 // WriteCSV writes derived records to the output CSV file. The file holds private keys, so it is
 // written through fileutils.WriteToNewFile: owner-only, never over an existing file or link, and
-// with no partial file left if writing fails. The CSV text is built in memory first and that
-// buffer is overwritten afterwards.
+// with no partial file left if writing fails. The CSV text is built in one buffer, sized up front
+// so it is not reallocated, and overwritten once written. (The key strings in records cannot be
+// overwritten: Go strings are immutable.)
 //
 // The columns copied from the input CSV (address, xpub, path) are made safe to open in a
-// spreadsheet: a cell starting with a formula character gets a leading apostrophe (see
-// spreadsheetSafe). Derived keys and addresses never start with one, so they are written as they
-// are.
+// spreadsheet; see spreadsheetSafe. Derived keys, addresses and WIFs are hex or base58 and are
+// written as they are.
 func WriteCSV(filePath string, records []DerivedRecord) error {
-	var buf bytes.Buffer
-	defer func() { clear(buf.Bytes()[:buf.Cap()]) }()
-	writer := csv.NewWriter(&buf)
-
-	if err := writer.Write(OutputColumns); err != nil {
-		return fmt.Errorf("failed to write CSV header: %w", err)
-	}
+	size := 0
+	rows := make([][]string, 0, len(records)+1)
+	rows = append(rows, OutputColumns)
 	for _, rec := range records {
 		row := []string{
 			spreadsheetSafe(rec.Address),
@@ -183,25 +178,84 @@ func WriteCSV(filePath string, records []DerivedRecord) error {
 			rec.PrivateKey,
 			rec.WIF,
 		}
-		if err := writer.Write(row); err != nil {
-			return fmt.Errorf("failed to write CSV row: %w", err)
+		rows = append(rows, row)
+	}
+	for _, row := range rows {
+		for _, cell := range row {
+			size += 2*len(cell) + 3 // worst case: every character a quote, plus quotes and a comma
 		}
+		size += 2
 	}
-	writer.Flush()
-	if err := writer.Error(); err != nil {
-		return fmt.Errorf("failed to build output CSV: %w", err)
+	buf := make([]byte, 0, size)
+	defer func() { clear(buf[:cap(buf)]) }()
+	for _, row := range rows {
+		buf = appendCSVRow(buf, row)
 	}
-	if err := fileutils.WriteToNewFile(filePath, buf.Bytes(), fileutils.PermissionOwnerRW); err != nil {
+	if err := fileutils.WriteToNewFile(filePath, buf, fileutils.PermissionOwnerRW); err != nil {
 		return fmt.Errorf("failed to write output CSV: %w", err)
 	}
 	return nil
 }
 
-// spreadsheetSafe prefixes a cell that a spreadsheet would read as a formula (it starts with =,
-// +, -, @, a tab or a carriage return) with an apostrophe, which spreadsheets show as text. The
-// cells this applies to come from the input CSV, which may not be trusted.
+// appendCSVRow appends one CSV record, quoting fields as encoding/csv does (RFC 4180, LF line
+// endings), without encoding/csv's own buffer, which would keep a copy of the keys.
+func appendCSVRow(b []byte, row []string) []byte {
+	for i, f := range row {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		if !needsQuotes(f) {
+			b = append(b, f...)
+			continue
+		}
+		b = append(b, '"')
+		for j := 0; j < len(f); j++ {
+			if f[j] == '"' {
+				b = append(b, '"')
+			}
+			b = append(b, f[j])
+		}
+		b = append(b, '"')
+	}
+	return append(b, '\n')
+}
+
+// needsQuotes matches encoding/csv's rule for its default comma.
+func needsQuotes(f string) bool {
+	if f == "" {
+		return false
+	}
+	if f == `\.` || f[0] == ' ' || f[0] == '\t' {
+		return true
+	}
+	return strings.ContainsAny(f, ",\"\r\n")
+}
+
+// spreadsheetSafe defuses a cell copied from the input CSV, which may not be trusted, so a
+// spreadsheet shows it as text:
+//   - a cell starting with a formula character (=, +, -, @, tab, carriage return) gets a leading
+//     apostrophe;
+//   - a semicolon, tab or line break inside the cell becomes a space, with the apostrophe too:
+//     Excel in a locale whose list separator is ";" splits an unquoted line there, so a later part
+//     of the cell would start a new cell, possibly a formula.
+//
+// No real address, xpub or path holds any of these characters, so valid values are unchanged.
 func spreadsheetSafe(cell string) string {
-	if cell != "" && strings.ContainsRune("=+-@\t\r", rune(cell[0])) {
+	if cell == "" {
+		return cell
+	}
+	risky := strings.ContainsRune("=+-@\t\r", rune(cell[0]))
+	if strings.ContainsAny(cell, ";\t\r\n") {
+		risky = true
+		cell = strings.Map(func(r rune) rune {
+			switch r {
+			case ';', '\t', '\r', '\n':
+				return ' '
+			}
+			return r
+		}, cell)
+	}
+	if risky {
 		return "'" + cell
 	}
 	return cell

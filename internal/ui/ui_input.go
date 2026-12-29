@@ -112,7 +112,7 @@ func (m *MnemonicsFormModel) Run() (*VaultsDataFiles, error) {
 			form = newForm(huh.NewGroup(input)).WithTheme(huh.ThemeBase16())
 		}
 
-		err := form.Run()
+		err := runPrompt(form)
 		if err != nil {
 			return nil, err
 		}
@@ -178,7 +178,7 @@ func (m *MnemonicsFormModel) ensurePrivateKeyFile(files VaultsDataFiles) error {
 			return nil
 		})
 	form := newForm(huh.NewGroup(field)).WithTheme(huh.ThemeBase16())
-	if err := form.Run(); err != nil {
+	if err := runPrompt(form); err != nil {
 		return err
 	}
 
@@ -258,7 +258,7 @@ func RunVaultPickerForm(vaultsData []VaultPickerItem) (string, error) {
 				Value(&chosenVaultId),
 		),
 	).WithTheme(huh.ThemeBase16())
-	err := form.Run()
+	err := runPrompt(form)
 	if err != nil {
 		return "", errors2.Wrapf(err, "unable to run form")
 	}

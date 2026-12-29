@@ -20,6 +20,10 @@ func StripPathFromError(err error) error {
 			Err:  pathErr.Err,
 		}
 	}
+	var linkErr *os.LinkError
+	if errors.As(err, &linkErr) {
+		return &os.LinkError{Op: linkErr.Op, Old: filepath.Base(linkErr.Old), New: filepath.Base(linkErr.New), Err: linkErr.Err}
+	}
 	return err
 }
 

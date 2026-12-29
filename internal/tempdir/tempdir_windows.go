@@ -8,25 +8,24 @@ package tempdir
 
 import (
 	"os"
+	"unsafe"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"golang.org/x/sys/windows"
 )
 
-// restrictDir gives the directory a protected DACL for the current user alone; files made in it
-// inherit that entry.
-func restrictDir(dir string) error {
+// mkdirPrivate creates dir with a protected DACL for the current user alone, set at creation, so
+// files made in it inherit that entry and nothing else.
+func mkdirPrivate(dir string) error {
+	sa, err := fileutils.OwnerOnlySecurityAttributes(true)
+	if err != nil {
+		return err
+	}
 	p, err := windows.UTF16PtrFromString(dir)
 	if err != nil {
 		return err
 	}
-	h, err := windows.CreateFile(p, windows.READ_CONTROL|windows.WRITE_DAC, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
-		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
-	if err != nil {
-		return err
-	}
-	defer windows.CloseHandle(h)
-	return fileutils.RestrictToOwner(h)
+	return windows.CreateDirectory(p, sa)
 }
 
 func processRunning(pid int) bool {
@@ -43,7 +42,8 @@ func processRunning(pid int) bool {
 	return code == 259 // STILL_ACTIVE
 }
 
-// ownedByMe reports whether the directory's owner is the current user.
+// ownedByMe reports whether the directory's owner is the current user, or the owner the token
+// gives new objects: for an elevated administrator that is BUILTIN\Administrators.
 func ownedByMe(path string) bool {
 	info, err := os.Lstat(path)
 	if err != nil || !info.IsDir() {
@@ -57,9 +57,32 @@ func ownedByMe(path string) bool {
 	if err != nil {
 		return false
 	}
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		return false
+	tok := windows.GetCurrentProcessToken()
+	if user, err := tok.GetTokenUser(); err == nil && owner.Equals(user.User.Sid) {
+		return true
 	}
-	return owner.Equals(user.User.Sid)
+	if def, err := tokenOwner(tok); err == nil && owner.Equals(def) {
+		return true
+	}
+	return false
+}
+
+// tokenOwner returns the default owner the token assigns to objects it creates.
+func tokenOwner(tok windows.Token) (*windows.SID, error) {
+	var n uint32
+	_ = windows.GetTokenInformation(tok, windows.TokenOwner, nil, 0, &n)
+	if n == 0 {
+		return nil, windows.ERROR_INSUFFICIENT_BUFFER
+	}
+	buf := make([]byte, n)
+	if err := windows.GetTokenInformation(tok, windows.TokenOwner, &buf[0], n, &n); err != nil {
+		return nil, err
+	}
+	owner := (*tokenOwnerInfo)(unsafe.Pointer(&buf[0])).Owner
+	return owner.Copy()
+}
+
+// tokenOwnerInfo is TOKEN_OWNER, which golang.org/x/sys/windows does not define.
+type tokenOwnerInfo struct {
+	Owner *windows.SID
 }

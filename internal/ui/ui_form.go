@@ -6,6 +6,7 @@ package ui
 
 import (
 	"os"
+	"sync/atomic"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/huh"
@@ -18,6 +19,20 @@ import (
 // result drops both, so set any further options with WithInput, WithOutput and the like.
 func newForm(groups ...*huh.Group) *huh.Form {
 	return huh.NewForm(groups...).WithProgramOptions(tea.WithFilter(runesAsText), tea.WithOutput(os.Stderr))
+}
+
+// promptsActive counts the interactive prompts running now.
+var promptsActive atomic.Int32
+
+// PromptActive reports whether an interactive prompt is running. A prompt handles Ctrl-C and
+// SIGTERM itself: it stops and restores the terminal, and the run then ends normally.
+func PromptActive() bool { return promptsActive.Load() > 0 }
+
+// runPrompt runs a form, counted in PromptActive.
+func runPrompt(f *huh.Form) error {
+	promptsActive.Add(1)
+	defer promptsActive.Add(-1)
+	return f.Run()
 }
 
 // runesAsText marks multi-rune key events as pastes. Without bracketed paste, Bubble Tea on Unix

@@ -11,27 +11,46 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // ErrExists is returned (wrapped) by WriteToNewFile when something already exists at the path:
 // a file, a directory or a link, even one that points nowhere.
 var ErrExists = errors.New("file already exists")
 
+// errNoAtomicPublish is returned by publishNoReplace when the filesystem supports neither a
+// no-replace rename nor hard links (FAT, exFAT, some network and FUSE filesystems).
+var errNoAtomicPublish = errors.New("no atomic no-replace publish on this filesystem")
+
 // writeHook, when set by a test, runs between writing the data and publishing the file, so a
-// test can make the write fail there.
-var writeHook func(tmp *os.File) error
+// test can make the write fail or race there. publishHook replaces publishNoReplace.
+var (
+	writeHook   func(tmp *os.File) error
+	publishHook func(tmp, final string) error
+)
+
+// partials are the temporary files being written right now, so RemovePartials can delete them
+// if the process is told to stop halfway.
+var partials sync.Map // path -> struct{}
+
+// PartialSuffix ends the name of a file WriteToNewFile has not finished. Such a file may hold
+// key material; one left behind (the process was killed while writing) is safe to delete.
+const PartialSuffix = ".partial"
 
 // WriteToNewFile writes data to a new file at filename, readable and writable by the owner only,
 // for exports that hold key material. It never overwrites, follows or replaces anything already
-// at filename, and leaves no partial file behind:
+// at filename, and leaves no partial file behind on an error:
 //
-//   - the data goes to a temporary file with a random name in the same directory, created
-//     exclusively and owner-only (on Windows with a protected DACL for the current user alone),
-//     then flushed to disk;
-//   - the temporary file is then published under filename with an operation that fails if
-//     filename exists (link on Unix, MoveFileEx without replace on Windows), so a file or link
-//     created there in the meantime is not overwritten;
-//   - on any error the temporary file is removed and filename is left as it was.
+//   - the data goes to dr-export-<random>.partial in the same directory, created exclusively and
+//     owner-only from the start (on Windows with a protected DACL for the current user and no
+//     sharing), then flushed to disk;
+//   - it is then published under filename with an operation that fails if filename exists: a
+//     no-replace rename (renameat2 on Linux, renamex_np on macOS, MoveFileEx on Windows), or else
+//     a hard link;
+//   - on a filesystem with neither (FAT, exFAT, some network and FUSE mounts) it falls back to
+//     writing filename directly, created exclusively, and removes it again if writing fails;
+//   - on any error the temporary file is removed and filename is left as it was. If the process
+//     is stopped halfway, RemovePartials deletes the temporary file.
 //
 // perm is the Unix mode for the new file; anything beyond owner read/write is refused.
 func WriteToNewFile(filename string, data []byte, perm os.FileMode) error {
@@ -45,51 +64,103 @@ func WriteToNewFile(filename string, data []byte, perm os.FileMode) error {
 	}
 
 	dir := filepath.Dir(filename)
-	tmp, tmpPath, err := createTemp(dir, filepath.Base(filename), perm)
+	tmp, tmpPath, err := createTemp(dir, perm)
 	if err != nil {
 		return fmt.Errorf("failed creating file in %s: %w", dir, StripPathFromError(err))
 	}
+	partials.Store(tmpPath, struct{}{})
 	published := false
 	defer func() {
 		if !published {
 			_ = tmp.Close()
 			_ = os.Remove(tmpPath)
 		}
+		partials.Delete(tmpPath)
 	}()
 
-	if _, err := tmp.Write(data); err != nil {
-		return fmt.Errorf("failed writing %s: %w", filepath.Base(filename), StripPathFromError(err))
-	}
-	if writeHook != nil {
-		if err := writeHook(tmp); err != nil {
-			return fmt.Errorf("failed writing %s: %w", filepath.Base(filename), err)
-		}
-	}
-	if err := tmp.Sync(); err != nil {
-		return fmt.Errorf("failed flushing %s to disk: %w", filepath.Base(filename), StripPathFromError(err))
+	if err := writeAll(tmp, data); err != nil {
+		return fmt.Errorf("failed writing %s: %w", filepath.Base(filename), err)
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("failed closing %s: %w", filepath.Base(filename), StripPathFromError(err))
 	}
-	if err := publishNoReplace(tmpPath, filename); err != nil {
+	publish := publishNoReplace
+	if publishHook != nil {
+		publish = publishHook
+	}
+	switch err := publish(tmpPath, filename); {
+	case err == nil:
+		published = true
+		syncDir(dir)
+		return nil
+	case errors.Is(err, os.ErrExist):
+		return fmt.Errorf("%w: %s", ErrExists, filename)
+	case errors.Is(err, errNoAtomicPublish):
+		_ = os.Remove(tmpPath)
+		return writeDirect(filename, data, perm)
+	default:
+		return fmt.Errorf("failed creating %s: %w", filename, StripPathFromError(err))
+	}
+}
+
+// writeAll writes, runs the test hook and flushes to disk.
+func writeAll(f *os.File, data []byte) error {
+	if _, err := f.Write(data); err != nil {
+		return StripPathFromError(err)
+	}
+	if writeHook != nil {
+		if err := writeHook(f); err != nil {
+			return err
+		}
+	}
+	if err := f.Sync(); err != nil {
+		return StripPathFromError(err)
+	}
+	return nil
+}
+
+// writeDirect creates filename exclusively and writes data into it, removing it again if
+// anything fails. Used only where the filesystem cannot publish a file atomically.
+func writeDirect(filename string, data []byte, perm os.FileMode) error {
+	f, err := openOwnerOnly(filename, perm)
+	if err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("%w: %s", ErrExists, filename)
 		}
 		return fmt.Errorf("failed creating %s: %w", filename, StripPathFromError(err))
 	}
-	published = true
-	syncDir(dir)
+	partials.Store(filename, struct{}{})
+	defer partials.Delete(filename)
+	if err := writeAll(f, data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(filename)
+		return fmt.Errorf("failed writing %s: %w", filepath.Base(filename), err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(filename)
+		return fmt.Errorf("failed closing %s: %w", filepath.Base(filename), StripPathFromError(err))
+	}
 	return nil
 }
 
-// createTemp creates an owner-only file with a random name next to the target.
-func createTemp(dir, base string, perm os.FileMode) (*os.File, string, error) {
+// RemovePartials deletes the files WriteToNewFile is writing right now. Call it before the
+// process exits on a signal, which skips deferred functions.
+func RemovePartials() {
+	partials.Range(func(k, _ any) bool {
+		_ = os.Remove(k.(string))
+		return true
+	})
+}
+
+// createTemp creates an owner-only file with a random name in dir. The name is short, so a long
+// target name does not make it too long, and visible, so one left by a killed process is seen.
+func createTemp(dir string, perm os.FileMode) (*os.File, string, error) {
 	for i := 0; i < 16; i++ {
 		var b [8]byte
 		if _, err := rand.Read(b[:]); err != nil {
 			return nil, "", err
 		}
-		p := filepath.Join(dir, "."+base+"."+hex.EncodeToString(b[:])+".tmp")
+		p := filepath.Join(dir, "dr-export-"+hex.EncodeToString(b[:])+PartialSuffix)
 		f, err := openOwnerOnly(p, perm)
 		if errors.Is(err, os.ErrExist) {
 			continue

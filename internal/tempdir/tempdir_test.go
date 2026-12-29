@@ -23,9 +23,15 @@ func useBase(t *testing.T) string {
 	dir := t.TempDir()
 	orig := base
 	base = func() string { return dir }
+	mu.Lock()
+	closed = false
+	mu.Unlock()
 	t.Cleanup(func() {
 		_ = Cleanup()
 		base = orig
+		mu.Lock()
+		closed = false
+		mu.Unlock()
 	})
 	return dir
 }
@@ -62,6 +68,11 @@ func TestRootIsPrivateAndCleanedUp(t *testing.T) {
 	_, err = os.Stat(r)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.NoError(t, Cleanup(), "a second cleanup is harmless")
+
+	_, err = MkdirTemp("late-")
+	require.ErrorIs(t, err, ErrClosed, "a directory came back after Cleanup")
+	left, _ := filepath.Glob(filepath.Join(b, Prefix+"*"))
+	require.Empty(t, left)
 }
 
 func TestSweepStale(t *testing.T) {
@@ -79,6 +90,8 @@ func TestSweepStale(t *testing.T) {
 	dead := mk(Prefix+strconv.Itoa(deadPID(t))+"-aaaa", 0)
 	mine := mk(Prefix+strconv.Itoa(os.Getpid())+"-bbbb", 0)
 	parent := mk(Prefix+strconv.Itoa(os.Getppid())+"-cccc", 0)
+	// A live process id on a day-old directory: the id was reused, the run is long gone.
+	reused := mk(Prefix+strconv.Itoa(os.Getppid())+"-dddd", 48*time.Hour)
 	oldLegacy := mk("vault-recovery-zip-123", 48*time.Hour)
 	newLegacy := mk("vault-recovery-bundle-456", time.Minute)
 	other := mk("something-else", 48*time.Hour)
@@ -86,8 +99,8 @@ func TestSweepStale(t *testing.T) {
 
 	removed, errs := SweepStale()
 	require.Empty(t, errs)
-	require.ElementsMatch(t, []string{filepath.Base(dead), filepath.Base(oldLegacy)}, removed)
-	for _, p := range []string{dead, oldLegacy} {
+	require.ElementsMatch(t, []string{filepath.Base(dead), filepath.Base(oldLegacy), filepath.Base(reused)}, removed)
+	for _, p := range []string{dead, oldLegacy, reused} {
 		_, err := os.Stat(p)
 		require.ErrorIs(t, err, os.ErrNotExist, p)
 	}
