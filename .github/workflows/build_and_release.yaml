@@ -108,6 +108,7 @@ jobs:
     name: Build and Release
     needs: [build, kat]
     runs-on: ubuntu-latest
+    environment: public-release # waits for TechSteering approval
     permissions:
       contents: write       # create the release and upload the binaries
       pull-requests: read   # release notes
