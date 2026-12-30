@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/huh"
 	"github.com/stretchr/testify/assert"
@@ -131,3 +132,68 @@ func TestNewForm_RendersToStderr(t *testing.T) {
 	assert.NotEmpty(t, <-gotStderr)
 	assert.Empty(t, <-gotStdout)
 }
+
+// resetInterrupt restores the prompt state after a test that interrupted it. Such a test may end
+// with promptMu still held, as Interrupt leaves it for the exiting process.
+func resetInterrupt(t *testing.T) {
+	t.Cleanup(func() {
+		_ = promptMu.TryLock() // held either way now
+		interrupted, promptsActive, promptTTY, savedTerm = 0, 0, nil, nil
+		promptMu.Unlock()
+	})
+}
+
+func vaultPicker(choice *string, in io.Reader) *huh.Form {
+	return newForm(huh.NewGroup(huh.NewSelect[string]().Options(huh.NewOption("vault-a", "a")).Value(choice))).
+		WithAccessible(false).WithInput(in).WithOutput(io.Discard)
+}
+
+// A signal during a prompt: the prompt is never allowed to return its answer, even when it is
+// submitted right after (the signal handler is ending the process meanwhile).
+func TestInterruptDuringAPrompt(t *testing.T) {
+	resetInterrupt(t)
+	in, w := io.Pipe()
+	t.Cleanup(func() { w.Close() })
+	choice := ""
+	done := make(chan error, 1)
+	go func() { done <- runPrompt(vaultPicker(&choice, in)) }()
+
+	require.Eventually(t, func() bool {
+		promptMu.Lock()
+		defer promptMu.Unlock()
+		return promptsActive == 1
+	}, 5*time.Second, 10*time.Millisecond, "the prompt counts as running")
+	require.NotNil(t, Interrupt(15))
+	_, _ = w.Write([]byte("\r")) // the user submits at the same moment
+	select {
+	case err := <-done:
+		t.Fatalf("the prompt returned (%v) after the signal", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	promptMu.Unlock() // what the process exit would have ended; now the prompt may return
+	require.ErrorIs(t, <-done, ErrInterrupted)
+	promptMu.Lock()
+	require.Equal(t, 15, interrupted)
+}
+
+// After a signal no prompt starts, and the first signal is the one kept.
+func TestRunPromptAfterASignal(t *testing.T) {
+	resetInterrupt(t)
+	choice := ""
+	require.NoError(t, runPrompt(vaultPicker(&choice, strings.NewReader("\r"))), "a normal submit")
+	require.Equal(t, "a", choice)
+
+	require.Nil(t, Interrupt(15), "no prompt was running")
+	in := &countingReader{r: strings.NewReader("\r")}
+	require.ErrorIs(t, runPrompt(vaultPicker(&choice, in)), ErrInterrupted)
+	require.Zero(t, in.reads, "the prompt must not run")
+	Interrupt(2)
+	require.Equal(t, 15, InterruptSignal())
+}
+
+type countingReader struct {
+	r     io.Reader
+	reads int
+}
+
+func (c *countingReader) Read(p []byte) (int, error) { c.reads++; return c.r.Read(p) }

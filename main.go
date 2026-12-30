@@ -14,12 +14,15 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/config"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/hd"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/solana"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/tempdir"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/web"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/wif"
@@ -29,7 +32,13 @@ import (
 )
 
 func main() {
-	os.Exit(run())
+	code := run()
+	// A signal during a prompt ends the run through the normal path (so the deferred cleanup ran);
+	// exit as the signal would have.
+	if sig := ui.InterruptSignal(); sig != 0 {
+		code = 128 + sig
+	}
+	os.Exit(code)
 }
 
 // keyPathsFlag collects private key PEM paths from repeated flags and from comma-separated values.
@@ -115,6 +124,26 @@ func run() int {
 	// Display banner
 	fmt.Print(ui.Banner())
 
+	// Every temporary directory of this run lives in one private directory, removed on the way
+	// out. A run that crashed or was killed left its own; remove those first.
+	removed, sweepErrs := tempdir.SweepStale()
+	if len(removed) == 1 {
+		fmt.Println("Removed a temporary directory left by an earlier run.")
+	} else if len(removed) > 1 {
+		fmt.Println(ui.PlainTextf("Removed %d temporary directories left by earlier runs.", len(removed)))
+	}
+	for _, err := range sweepErrs {
+		fmt.Println(ui.PlainTextf("⚠ could not remove a temporary directory left by an earlier run: %v", err))
+	}
+	// Remove the directory while still listening for signals: a signal meanwhile removes it too.
+	stopSignals := func() {}
+	defer func() {
+		if err := tempdir.Cleanup(); err != nil {
+			fmt.Println(ui.PlainTextf("⚠ failed to remove the temporary directory: %v", err))
+		}
+		stopSignals()
+	}()
+
 	// If no files provided, check if we should launch web mode
 	if len(files) < 1 && !*webMode {
 		// Ask the user if they want to use the browser UI
@@ -142,6 +171,10 @@ func run() int {
 		launchWebInterface(*webPort, *noBrowser)
 		return 0
 	}
+
+	// A signal would end the process without the deferred cleanup: remove a half-written export
+	// and the temporary directory first. (Browser UI mode has its own handler above.)
+	stopSignals = cleanupOnSignal()
 
 	// Validate files for CLI mode
 	if len(files) < 1 {
@@ -369,6 +402,55 @@ A bundle zip must have manifest.json at its root; see the README.
 Flags:
 `
 
+// cleanupOnSignal handles SIGINT, SIGTERM and SIGHUP at any point of a CLI run: it records the
+// signal with ui.Interrupt (which restores the terminal if a prompt is running, and keeps every
+// prompt from starting or returning an answer afterwards), removes any export being written (no new
+// one can start after that) and this run's temporary directory, then exits with 128 plus the signal
+// number, as the default handling would. It returns a function that stops listening.
+func cleanupOnSignal() func() {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case sig := <-ch:
+				num := signalNumber(sig)
+				// Records the signal; if a prompt is running, puts the terminal back and keeps
+				// the prompt from ever returning.
+				restoreTerminal := ui.Interrupt(num)
+				fileutils.RemovePartials()
+				// The main goroutine may still be writing into the directory; try again briefly.
+				for i := 0; i < 3 && tempdir.Cleanup() != nil; i++ {
+					time.Sleep(50 * time.Millisecond)
+				}
+				if restoreTerminal != nil {
+					// Again: a prompt that was just starting may have made the terminal raw since.
+					restoreTerminal()
+				}
+				os.Exit(128 + num)
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() {
+		signal.Stop(ch)
+		close(done)
+	}
+}
+
+// signalNumber gives the conventional number of a signal this tool handles.
+func signalNumber(sig os.Signal) int {
+	switch sig {
+	case syscall.SIGTERM:
+		return 15
+	case syscall.SIGHUP:
+		return 1
+	}
+	return 2
+}
+
 // launchWebInterface starts the http server and optionally opens the browser
 func launchWebInterface(port int, noBrowser bool) {
 	fmt.Println("Starting browser UI mode...")
@@ -382,7 +464,7 @@ func launchWebInterface(port int, noBrowser bool) {
 
 	// Set up a clean shutdown
 	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 
 	// Start the server
 	url, err := server.Start()
@@ -406,9 +488,14 @@ func launchWebInterface(port int, noBrowser bool) {
 	fmt.Println("Browser interface is running. Press Ctrl+C to stop.")
 
 	// Wait for interrupt signal
-	<-sigChan
+	sig := <-sigChan
+	// Exit with 128 plus the signal number once the deferred cleanup has run.
+	ui.Interrupt(signalNumber(sig))
 
 	fmt.Println("\nShutting down browser UI...")
+	// A wallet export a request is still writing would be cut off: remove its partial file. No
+	// new export can start after this.
+	fileutils.RemovePartials()
 	if err := server.Stop(); err != nil {
 		fmt.Println(ui.PlainTextf("Error shutting down server: %v", err))
 	}
@@ -439,10 +526,15 @@ func processHDAddressRecovery(csvPath string, ecdsaSK, eddsaSK []byte) error {
 		return err
 	}
 
-	// Write output CSV
+	// Write output CSV. It holds private keys in plain text: say so, and say louder when it is
+	// going to a folder that is likely to be copied off the machine.
 	outputPath := hd.DeriveOutputPath(csvPath)
 	if err := hd.WriteCSV(outputPath, derivedRecords); err != nil {
 		return fmt.Errorf("failed to write output CSV: %w", err)
+	}
+	fmt.Println(ui.PlainTextf("⚠ %s holds the derived private keys in plain text. Keep it on this machine, move the funds, then delete it.", outputPath))
+	if what, risky := fileutils.RiskyLocation(outputPath); risky {
+		fmt.Println(ui.PlainTextf("⚠ It is in what looks like %s, which may be copied off this machine. Move it to a folder that is not synced or shared.", what))
 	}
 
 	fmt.Printf("%s%sSuccess!%s Recovered %d HD-derived keys to: %s\n",

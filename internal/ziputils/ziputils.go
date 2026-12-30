@@ -17,6 +17,7 @@ import (
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/tempdir"
 	errors2 "github.com/pkg/errors"
 )
 
@@ -196,7 +197,7 @@ func ProcessZipFile(zipPath string) ([]string, error) {
 		return nil, errors2.Errorf("ZIP file `%s` does not contain any JSON files", zipName)
 	}
 
-	tempDir, err := os.MkdirTemp("", "vault-recovery-zip-")
+	tempDir, err := tempdir.MkdirTemp("zip-")
 	if err != nil {
 		return nil, errors2.Errorf("unable to create temporary directory: %s", err)
 	}

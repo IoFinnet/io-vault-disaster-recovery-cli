@@ -12,7 +12,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 )
 
@@ -152,55 +155,121 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// WriteCSV writes derived records to the output CSV file.
-// The file contains private keys, so it is created 0600 (owner read/write only)
-// rather than via os.Create, whose 0666-before-umask default can leave it
-// group/world-readable. An existing file is never overwritten.
-func WriteCSV(filePath string, records []DerivedRecord) (err error) {
-	file, err := os.OpenFile(filePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return fmt.Errorf("failed to create output CSV: %w", err)
+// WriteCSV writes derived records to the output CSV file. The file holds private keys, so it is
+// written through fileutils.WriteToNewFile: owner-only, never over an existing file or link, and
+// with no partial file left if writing fails. The CSV text is built in one buffer, sized up front
+// so it is not reallocated, and overwritten once written. (The key strings in records cannot be
+// overwritten: Go strings are immutable.)
+//
+// The columns copied from the input CSV (address, xpub, path) are made safe to open in a
+// spreadsheet; see spreadsheetSafe. Derived keys, addresses and WIFs are hex or base58 and are
+// written as they are.
+func WriteCSV(filePath string, records []DerivedRecord) error {
+	buf, _ := buildCSV(records)
+	defer func() { clear(buf[:cap(buf)]) }()
+	if err := fileutils.WriteToNewFile(filePath, buf, fileutils.PermissionOwnerRW); err != nil {
+		return fmt.Errorf("failed to write output CSV: %w", err)
 	}
-	defer func() {
-		if closeErr := file.Close(); err == nil && closeErr != nil {
-			err = fmt.Errorf("failed to close output CSV: %w", closeErr)
-		}
-		if err != nil {
-			os.Remove(filePath)
-		}
-	}()
+	return nil
+}
 
-	writer := csv.NewWriter(file)
-
-	// Write header
-	if err := writer.Write(OutputColumns); err != nil {
-		return fmt.Errorf("failed to write CSV header: %w", err)
-	}
-
-	// Write records
+// buildCSV returns the CSV text in a buffer allocated once, and the size it was allocated with.
+func buildCSV(records []DerivedRecord) ([]byte, int) {
+	rows := make([][]string, 0, len(records)+1)
+	rows = append(rows, OutputColumns)
 	for _, rec := range records {
-		row := []string{
-			rec.Address,
-			rec.Xpub,
-			rec.Path,
+		rows = append(rows, []string{
+			spreadsheetSafe(rec.Address),
+			spreadsheetSafe(rec.Xpub),
+			spreadsheetSafe(rec.Path),
 			string(rec.Algorithm),
 			string(rec.Curve),
 			strconv.Itoa(rec.Flags),
 			rec.PublicKey,
 			rec.PrivateKey,
 			rec.WIF,
-		}
-		if err := writer.Write(row); err != nil {
-			return fmt.Errorf("failed to write CSV row: %w", err)
-		}
+		})
 	}
-
-	writer.Flush()
-	if err := writer.Error(); err != nil {
-		return fmt.Errorf("failed to flush output CSV: %w", err)
+	size := 0
+	for _, row := range rows {
+		for _, cell := range row {
+			size += 2*len(cell) + 3 // worst case: every character a quote, plus quotes and a comma
+		}
+		size += 2
 	}
+	buf := make([]byte, 0, size)
+	for _, row := range rows {
+		buf = appendCSVRow(buf, row)
+	}
+	return buf, size
+}
 
-	return nil
+// appendCSVRow appends one CSV record, quoting fields as encoding/csv does (RFC 4180, LF line
+// endings), without encoding/csv's own buffer, which would keep a copy of the keys.
+func appendCSVRow(b []byte, row []string) []byte {
+	for i, f := range row {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		if !needsQuotes(f) {
+			b = append(b, f...)
+			continue
+		}
+		b = append(b, '"')
+		for j := 0; j < len(f); j++ {
+			if f[j] == '"' {
+				b = append(b, '"')
+			}
+			b = append(b, f[j])
+		}
+		b = append(b, '"')
+	}
+	return append(b, '\n')
+}
+
+// needsQuotes matches encoding/csv's rule for its default comma.
+func needsQuotes(f string) bool {
+	if f == "" {
+		return false
+	}
+	if f == `\.` || strings.ContainsAny(f, ",\"\r\n") {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(f)
+	return unicode.IsSpace(r)
+}
+
+// spreadsheetSafe defuses a cell copied from the input CSV, which may not be trusted, so a
+// spreadsheet shows it as text:
+//   - a cell starting with a formula character (=, +, -, @, tab, carriage return, or a fullwidth
+//     ＝ ＋ － ＠), or with any whitespace, gets a leading apostrophe;
+//   - a semicolon, tab or line break inside the cell becomes a space, with the apostrophe too:
+//     Excel in a locale whose list separator is ";" splits an unquoted line there, so a later part
+//     of the cell would start a new cell, possibly a formula.
+//
+// No real address, xpub or path holds any of these characters, so valid values are unchanged.
+func spreadsheetSafe(cell string) string {
+	if cell == "" {
+		return cell
+	}
+	// Spreadsheets that trim leading spaces on import would still see a formula behind them, and
+	// some read the fullwidth forms as the ASCII characters.
+	first, _ := utf8.DecodeRuneInString(strings.TrimLeftFunc(cell, unicode.IsSpace))
+	risky := unicode.IsSpace([]rune(cell)[0]) || strings.ContainsRune("=+-@\t\r＝＋－＠", first)
+	if strings.ContainsAny(cell, ";\t\r\n") {
+		risky = true
+		cell = strings.Map(func(r rune) rune {
+			switch r {
+			case ';', '\t', '\r', '\n':
+				return ' '
+			}
+			return r
+		}, cell)
+	}
+	if risky {
+		return "'" + cell
+	}
+	return cell
 }
 
 // DeriveOutputPath generates the output file path from input path
