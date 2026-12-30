@@ -6,6 +6,9 @@ package ziputils
 
 import (
 	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -13,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	errors2 "github.com/pkg/errors"
 )
 
@@ -40,15 +44,56 @@ func IsIgnoredZipEntry(name string) bool {
 	return strings.HasPrefix(base, "._") || base == ".DS_Store"
 }
 
+// OpenZip opens a ZIP archive after checking, from the file system and the archive's directory
+// only, that it is within limits.MaxArchiveBytes and limits.MaxZipEntries. Every reader of an
+// input archive goes through it.
+func OpenZip(zipPath string) (*zip.ReadCloser, error) {
+	name := filepath.Base(zipPath)
+	info, err := os.Stat(zipPath)
+	if err != nil {
+		return nil, errors2.Errorf("unable to open ZIP file `%s`: %s", name, fileutils.StripPathFromError(err))
+	}
+	if info.Size() > limits.MaxArchiveBytes {
+		return nil, limits.Exceeded(fmt.Sprintf("ZIP file `%s`", name), limits.MaxArchiveBytes, "")
+	}
+	reader, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return nil, errors2.Errorf("unable to open ZIP file `%s`: %s", name, fileutils.StripPathFromError(err))
+	}
+	if len(reader.File) > limits.MaxZipEntries {
+		reader.Close()
+		return nil, limits.Exceeded(fmt.Sprintf("the number of entries in ZIP file `%s`", name), limits.MaxZipEntries, "entries")
+	}
+	return reader, nil
+}
+
+// IsNestedArchive reports whether a ZIP entry is itself an archive. Nested archives are never
+// read.
+func IsNestedArchive(name string) bool {
+	return IsZipFile(name)
+}
+
+// CheckEntryPath refuses an entry name that could escape the extraction directory: an absolute
+// path, a ".." element, a Windows drive or reserved name, or a backslash (a separator on
+// Windows). It returns the cleaned name.
+func CheckEntryPath(name string) (string, error) {
+	cleaned := path.Clean(name)
+	if strings.Contains(name, `\`) || !filepath.IsLocal(cleaned) {
+		return "", fmt.Errorf("entry %q has an unsafe path", name)
+	}
+	return cleaned, nil
+}
+
 // IsBundleZip reports whether zipPath is a Virtual Signer bundle: a .zip archive
 // with a root entry named "manifest.json" (exact, case-sensitive). Presence only —
 // content is checked later. The extension check short-circuits so non-zip paths
-// never pay the archive open.
+// never pay the archive open. An archive over the limits is not a bundle; reading it as a
+// legacy ZIP then reports the limit.
 func IsBundleZip(zipPath string) bool {
 	if !IsZipFile(zipPath) {
 		return false
 	}
-	reader, err := zip.OpenReader(zipPath)
+	reader, err := OpenZip(zipPath)
 	if err != nil {
 		return false
 	}
@@ -68,9 +113,9 @@ func IsBundleZip(zipPath string) bool {
 // pipeline does not read as .dr files (directories, OS metadata, non-regular entries, unsafe
 // paths, other extensions) are left out. Names come from an untrusted archive.
 func BundleDREntries(zipPath string) ([]string, error) {
-	reader, err := zip.OpenReader(zipPath)
+	reader, err := OpenZip(zipPath)
 	if err != nil {
-		return nil, errors2.Errorf("unable to open ZIP file `%s`: %s", filepath.Base(zipPath), fileutils.StripPathFromError(err))
+		return nil, err
 	}
 	defer reader.Close()
 
@@ -79,8 +124,8 @@ func BundleDREntries(zipPath string) ([]string, error) {
 		if f.FileInfo().IsDir() || IsIgnoredZipEntry(f.Name) || !f.Mode().IsRegular() {
 			continue
 		}
-		name := path.Clean(f.Name)
-		if strings.Contains(f.Name, `\`) || !filepath.IsLocal(name) || !strings.EqualFold(path.Ext(name), ".dr") {
+		name, err := CheckEntryPath(f.Name)
+		if err != nil || !strings.EqualFold(path.Ext(name), ".dr") {
 			continue
 		}
 		names = append(names, name)
@@ -88,102 +133,156 @@ func BundleDREntries(zipPath string) ([]string, error) {
 	return names, nil
 }
 
-// ProcessZipFile extracts JSON files from a ZIP archive to a temporary directory
-// It returns a list of extracted file paths, or an error if the ZIP isn't valid
+// entryCap is the most bytes a flat-archive entry may hold once extracted: the cap of the file
+// type it carries.
+func entryCap(name string) int64 {
+	if strings.EqualFold(path.Ext(name), ".dr") {
+		return limits.MaxDRFileBytes
+	}
+	return limits.MaxJSONBackupBytes
+}
+
+// ProcessZipFile extracts the JSON and .dr files of a legacy (flat) ZIP archive to a new
+// temporary directory and returns their paths, or an error if the ZIP isn't valid. Every limit
+// is checked from the archive's directory before anything is extracted, then enforced again
+// while decompressing:
+//   - entry count, on-disk size (OpenZip);
+//   - only .json and .dr entries; a nested archive, an unsafe path or a link is refused;
+//   - each entry's size cap (by file type) and compression ratio;
+//   - the archive's total decompressed size.
+//
+// Files are extracted flat, by base name. Two entries with the same base name in different
+// folders are accepted when their content is identical (the second is skipped) and refused
+// otherwise, since a flat directory can hold only one of them.
 func ProcessZipFile(zipPath string) ([]string, error) {
-	// Open the ZIP file
-	reader, err := zip.OpenReader(zipPath)
+	zipName := filepath.Base(zipPath)
+	reader, err := OpenZip(zipPath)
 	if err != nil {
-		return nil, errors2.Errorf("unable to open ZIP file `%s`: %s", filepath.Base(zipPath), fileutils.StripPathFromError(err))
+		return nil, err
 	}
 	defer reader.Close()
 
-	// Create a temporary directory to extract files
+	// First pass: check every entry from the directory, before extracting anything.
+	// Directory structure is ignored: any .json/.dr file at any depth is payload, and OS
+	// metadata (macOS __MACOSX/._* and .DS_Store) is skipped.
+	var payload []*zip.File
+	var declaredTotal uint64
+	for _, f := range reader.File {
+		if f.FileInfo().IsDir() || IsIgnoredZipEntry(f.Name) {
+			continue
+		}
+		if IsNestedArchive(f.Name) {
+			return nil, errors2.Errorf("ZIP file `%s` contains another archive (`%s`) - nested archives are not supported; extract it and supply its files", zipName, f.Name)
+		}
+		if !allowedZipExtensions[strings.ToLower(path.Ext(f.Name))] {
+			return nil, errors2.Errorf("ZIP file `%s` contains non-JSON files - only .json and .dr files are supported", zipName)
+		}
+		if _, err := CheckEntryPath(f.Name); err != nil {
+			return nil, errors2.Errorf("ZIP file `%s`: %s - refusing the archive", zipName, err)
+		}
+		if !f.Mode().IsRegular() {
+			return nil, errors2.Errorf("ZIP file `%s`: entry %q is a link or special file - refusing the archive", zipName, f.Name)
+		}
+		if err := checkEntrySize(zipName, f); err != nil {
+			return nil, err
+		}
+		declaredTotal += f.UncompressedSize64
+		if declaredTotal > uint64(limits.MaxZipUncompressedBytes) {
+			return nil, limits.Exceeded(fmt.Sprintf("the uncompressed size of ZIP file `%s`", zipName), limits.MaxZipUncompressedBytes, "")
+		}
+		payload = append(payload, f)
+	}
+	if len(payload) == 0 {
+		return nil, errors2.Errorf("ZIP file `%s` does not contain any JSON files", zipName)
+	}
+
 	tempDir, err := os.MkdirTemp("", "vault-recovery-zip-")
 	if err != nil {
 		return nil, errors2.Errorf("unable to create temporary directory: %s", err)
 	}
-
-	extractedFiles := make([]string, 0, len(reader.File))
-	// Payload files are extracted flat, keyed by basename; track basenames so two
-	// files from different directories can't silently overwrite each other.
-	seenBasenames := make(map[string]string)
-
-	// First pass: validate extensions. Directory structure is ignored entirely —
-	// any .json/.dr file at any depth is treated as payload, and OS metadata
-	// (macOS __MACOSX/._* and .DS_Store) is skipped.
-	for _, f := range reader.File {
-		if f.FileInfo().IsDir() || IsIgnoredZipEntry(f.Name) {
-			continue
-		}
-		if !allowedZipExtensions[strings.ToLower(path.Ext(f.Name))] {
-			os.RemoveAll(tempDir)
-			return nil, errors2.Errorf("ZIP file `%s` contains non-JSON files - only .json and .dr files are supported", filepath.Base(zipPath))
-		}
+	extractedFiles, err := extractFlat(zipName, payload, tempDir)
+	if err != nil {
+		os.RemoveAll(tempDir)
+		return nil, err
 	}
+	return extractedFiles, nil
+}
 
-	// Second pass: Extract JSON/.dr files flat, by basename (we've already validated the extensions)
-	for _, f := range reader.File {
-		if f.FileInfo().IsDir() || IsIgnoredZipEntry(f.Name) {
-			continue
-		}
+// checkEntrySize refuses an entry whose declared size is over its file type's cap or whose
+// declared compression ratio is over limits.MaxCompressionRatio.
+func checkEntrySize(zipName string, f *zip.File) error {
+	if f.UncompressedSize64 > uint64(entryCap(f.Name)) {
+		return limits.Exceeded(fmt.Sprintf("entry %q of ZIP file `%s`", f.Name, zipName), entryCap(f.Name), "")
+	}
+	if f.UncompressedSize64 > uint64(limits.EntryReadLimit(f.CompressedSize64)) {
+		return limits.Exceeded(fmt.Sprintf("the compression ratio of entry %q of ZIP file `%s`", f.Name, zipName), limits.MaxCompressionRatio, "to 1")
+	}
+	return nil
+}
 
-		// Guard against basename collisions across directories, since we flatten the hierarchy.
-		// Compare case-insensitively: "share.json" and "SHARE.JSON" resolve to the same file on
-		// common case-insensitive filesystems (e.g. default macOS/Windows), so an exact-match
-		// comparison would let the latter silently overwrite the former on extraction.
-		base := path.Base(f.Name)
-		collisionKey := strings.ToLower(base)
-		if prev, ok := seenBasenames[collisionKey]; ok {
-			os.RemoveAll(tempDir)
-			return nil, errors2.Errorf("ZIP file `%s` contains multiple files named `%s` (`%s` and `%s`) - flatten the archive so each file name is unique", filepath.Base(zipPath), base, prev, f.Name)
-		}
-		seenBasenames[collisionKey] = f.Name
+// extractFlat extracts payload entries into dir by base name, enforcing each entry's cap and
+// ratio and the archive's total while decompressing.
+func extractFlat(zipName string, payload []*zip.File, dir string) ([]string, error) {
+	type seenFile struct {
+		name string
+		sum  [sha256.Size]byte
+	}
+	extractedFiles := make([]string, 0, len(payload))
+	// Compare base names case-insensitively: "share.json" and "SHARE.JSON" are one file on
+	// common case-insensitive filesystems (default macOS/Windows).
+	seen := make(map[string]seenFile)
+	var total int64
 
-		// Extract file
-		rc, err := f.Open()
+	for _, f := range payload {
+		limit := min(entryCap(f.Name), limits.EntryReadLimit(f.CompressedSize64), limits.MaxZipUncompressedBytes-total)
+		content, err := readEntry(f, limit)
 		if err != nil {
-			os.RemoveAll(tempDir)
-			return nil, errors2.Errorf("unable to open file `%s` in ZIP archive: %s", f.Name, err)
+			return nil, errors2.Errorf("unable to extract file `%s` from ZIP file `%s`: %s", f.Name, zipName, err)
 		}
+		total += int64(len(content))
 
-		// Create extracted file path
-		extractPath := filepath.Join(tempDir, base)
-		outFile, err := os.Create(extractPath)
-		if err != nil {
-			rc.Close()
-			os.RemoveAll(tempDir)
-			return nil, errors2.Errorf("unable to create extracted file `%s`: %s", filepath.Base(extractPath), err)
-		}
-
-		// Copy file contents
-		_, err = io.Copy(outFile, rc)
-		outFile.Close()
-		rc.Close()
-		if err != nil {
-			os.RemoveAll(tempDir)
-			return nil, errors2.Errorf("unable to extract file `%s`: %s", f.Name, err)
-		}
-
-		// Read the first byte to verify it's a JSON file
-		content, err := os.ReadFile(extractPath)
-		if err != nil {
-			os.RemoveAll(tempDir)
-			return nil, errors2.Errorf("unable to read extracted file `%s`: %s", filepath.Base(extractPath), err)
-		}
 		if len(content) == 0 || content[0] != '{' {
-			os.RemoveAll(tempDir)
-			return nil, errors2.Errorf("⚠ invalid file format in ZIP archive, expecting JSON files. File `%s` first char is %s", f.Name, content[:1])
+			first := "empty"
+			if len(content) > 0 {
+				first = fmt.Sprintf("%q", content[:1])
+			}
+			return nil, errors2.Errorf("⚠ invalid file format in ZIP archive, expecting JSON files. File `%s` first char is %s", f.Name, first)
 		}
 
+		base := path.Base(f.Name)
+		key := strings.ToLower(base)
+		sum := sha256.Sum256(content)
+		if prev, ok := seen[key]; ok {
+			if prev.sum == sum {
+				continue // the same file in two folders: one copy is enough
+			}
+			return nil, errors2.Errorf("ZIP file `%s` contains different files with the same name `%s` (`%s` and `%s`) - rename them so each file name is unique", zipName, base, prev.name, f.Name)
+		}
+		seen[key] = seenFile{name: f.Name, sum: sum}
+
+		extractPath := filepath.Join(dir, base)
+		if err := os.WriteFile(extractPath, content, fileutils.PermissionOwnerRW); err != nil {
+			return nil, errors2.Errorf("unable to create extracted file `%s`: %s", base, fileutils.StripPathFromError(err))
+		}
 		extractedFiles = append(extractedFiles, extractPath)
 	}
-
-	// Check if we found any JSON files
-	if len(extractedFiles) == 0 {
-		os.RemoveAll(tempDir)
-		return nil, errors2.Errorf("ZIP file `%s` does not contain any JSON files", filepath.Base(zipPath))
-	}
-
 	return extractedFiles, nil
+}
+
+// readEntry decompresses one entry, refusing it once more than limit bytes come out.
+func readEntry(f *zip.File, limit int64) ([]byte, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	var buf bytes.Buffer
+	n, err := io.Copy(&buf, io.LimitReader(rc, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if n > limit {
+		return nil, limits.Exceeded("its decompressed size", limit, "")
+	}
+	return buf.Bytes(), nil
 }
