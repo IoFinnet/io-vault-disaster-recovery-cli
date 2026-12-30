@@ -91,7 +91,7 @@ printf '%s' "$to_check" | awk 'NF == 2 { print "\"" $1 "\" \"" $2 "\"" }' >"$tmp
 slice_secs=${INDEX_SLICE_SECS:-21600}
 parallel=${INDEX_PARALLEL:-4}
 scan_slice() { # start end
-	local since last lines n=0
+	local since last lines rc n=0
 	since=$(date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ)
 	while :; do
 		if ! curl -fsS --max-time 60 --retry 6 --retry-max-time 180 -o "$tmp/page.$1" "$index?since=$since&limit=$page_limit"; then
@@ -99,7 +99,18 @@ scan_slice() { # start end
 			return
 		fi
 		n=$((n + 1))
-		jq -r '"\"\(.Path)\" \"\(.Version)\" \(.Timestamp)"' "$tmp/page.$1" | grep -F -f "$tmp/wanted" >>"$tmp/found.$1" || true
+		# A page that is not valid JSON lines fails the slice: skipping it could skip the version.
+		if ! jq -r '"\"\(.Path)\" \"\(.Version)\" \(.Timestamp)"' "$tmp/page.$1" >"$tmp/parsed.$1" 2>/dev/null; then
+			echo "$since (a page that is not valid JSON)" >"$tmp/failed.$1"
+			return
+		fi
+		# grep exits 1 when nothing matches, which is fine; anything above 1 is an error.
+		rc=0
+		grep -F -f "$tmp/wanted" "$tmp/parsed.$1" >>"$tmp/found.$1" || rc=$?
+		if ((rc > 1)); then
+			echo "$since (could not filter a page)" >"$tmp/failed.$1"
+			return
+		fi
 		lines=$(grep -c . "$tmp/page.$1" || true)
 		((lines < page_limit)) && break
 		last=$(tail -n 1 "$tmp/page.$1" | jq -r '.Timestamp')
@@ -117,6 +128,13 @@ for ((t = cutoff; t < now; t += slice_secs)); do
 	scan_slice "$t" "$((t + slice_secs < now ? t + slice_secs : now))" &
 done
 wait
+# Every slice must end with a page count or a recorded failure; a worker that stopped any other way
+# (set -e on an unexpected error) leaves neither, and its slice was not fully read.
+for ((t = cutoff; t < now; t += slice_secs)); do
+	if [[ ! -f $tmp/pages.$t && ! -f $tmp/failed.$t ]]; then
+		echo "$(date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ) (the scan of this part stopped early)" >"$tmp/failed.$t"
+	fi
+done
 if compgen -G "$tmp/failed.*" >/dev/null; then
 	echo "::error::Could not read the module index ($index) since $(head -n 1 "$(compgen -G "$tmp/failed.*" | head -n 1)"), so the first appearance of a new version cannot be checked. Retry, or list the versions in $exceptions with the reason."
 	exit 1
