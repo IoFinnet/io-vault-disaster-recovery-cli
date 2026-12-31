@@ -7,7 +7,9 @@
 // probe goes to a documentation address (RFC 5737) that is never routed on the internet, so
 // outside an AppContainer at most one packet goes nowhere and the check fails on a timeout. A
 // loopback probe would not do: Windows answers one to a closed port with a reset even from an
-// AppContainer. The sidecar also checks its token (internal/netjail).
+// AppContainer. A firewall rule against the app could refuse it the same way; the sidecar also
+// checks that its token is an AppContainer's (internal/netjail), and the app does not start
+// without the sidecar.
 
 import { probe } from './probe.js';
 

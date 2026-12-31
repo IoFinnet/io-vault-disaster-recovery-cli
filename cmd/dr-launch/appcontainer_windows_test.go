@@ -59,3 +59,23 @@ func TestAncestors(t *testing.T) {
 		t.Fatalf("ancestors of a root = %q", got)
 	}
 }
+
+type failingWriter struct{ calls int }
+
+func (f *failingWriter) Write([]byte) (int, error) {
+	f.calls++
+	return 0, os.ErrClosed
+}
+
+func TestDrainingWriter(t *testing.T) {
+	fw := &failingWriter{}
+	d := &drainingWriter{w: fw}
+	for i := 0; i < 3; i++ {
+		if n, err := d.Write([]byte("abc")); n != 3 || err != nil {
+			t.Fatalf("Write = %d, %v; want 3, nil", n, err)
+		}
+	}
+	if fw.calls != 1 {
+		t.Fatalf("the failed writer was written %d times, want 1", fw.calls)
+	}
+}

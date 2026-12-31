@@ -60,9 +60,8 @@ func Verify() error {
 // capabilityCount is the number of capabilities in the token.
 func capabilityCount(token windows.Token) (int, error) {
 	var n uint32
-	_ = windows.GetTokenInformation(token, tokenCapabilities, nil, 0, &n)
-	if n == 0 {
-		return 0, nil
+	if err := windows.GetTokenInformation(token, tokenCapabilities, nil, 0, &n); !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
+		return 0, fmt.Errorf("token capabilities size: %v", err)
 	}
 	buf := make([]byte, n)
 	if err := windows.GetTokenInformation(token, tokenCapabilities, &buf[0], n, &n); err != nil {

@@ -282,13 +282,6 @@ jobs:
           fi
           grep -q 'network isolation not confirmed' direct.log
 
-      # AppContainer network isolation is enforced by the Base Filtering Engine and the firewall.
-      - name: Windows filtering services
-        shell: pwsh
-        run: |
-          Get-Service BFE, mpssvc | Format-Table -AutoSize Name, Status, StartType
-          Get-NetFirewallProfile | Format-Table -AutoSize Name, Enabled
-
       # The launcher and the Go check on their own: the release sidecar, in the AppContainer,
       # confirms its isolation and ends normally when its stdin closes.
       - name: The sidecar in the AppContainer
@@ -304,28 +297,23 @@ jobs:
             exit 1
           fi
 
-      # What Electron's own Node sees in the AppContainer: the main process's check, run as a
-      # script (ELECTRON_RUN_AS_NODE) under the same launcher.
+      # The main process's check on its own, run by Electron's Node (ELECTRON_RUN_AS_NODE) under
+      # the same launcher. The script is in the app folder, which the launcher lets it read.
       - name: The main process's check in the AppContainer
         working-directory: desktop
         env:
           ELECTRON_RUN_AS_NODE: "1"
         run: |
-          cat > "$RUNNER_TEMP/check.mjs" <<'JS'
-          const { checkWin32 } = await import(process.argv[2]);
+          cat > check-run.mjs <<'JS'
+          const { checkWin32 } = await import('./main/checks/win32.js');
           console.log(JSON.stringify(await checkWin32()));
           JS
-          cp "$RUNNER_TEMP/check.mjs" ./check-run.mjs
-          set +e
-          ./build/dr-launch.exe ./node_modules/electron/dist/electron.exe --no-stdio-init ./check-run.mjs "file:///$(cygpath -m "$PWD")/main/checks/win32.js" > check.log 2>&1
-          echo "exit $?" >> check.log
-          set -e
+          ./build/dr-launch.exe ./node_modules/electron/dist/electron.exe --no-stdio-init ./check-run.mjs > check.log 2>&1
           cat check.log
+          grep -qx '{"isolated":true}' check.log
 
       - name: Start the app in the AppContainer
         working-directory: desktop
-        env:
-          ELECTRON_ENABLE_LOGGING: "1"
         run: |
           node scripts/start.mjs > contained.log 2>&1 &
           pid=$!

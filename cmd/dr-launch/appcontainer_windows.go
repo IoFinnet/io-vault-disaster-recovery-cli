@@ -366,12 +366,13 @@ func (p *stdPipes) closeChildEnds() {
 }
 
 // forward copies the child's stdout and stderr to the launcher's; the channel closes when both
-// have ended.
+// have ended. It reads to the end even when the launcher's own cannot be written (started from a
+// shortcut, it has none): a closed pipe would fail the app's next write.
 func (p *stdPipes) forward() <-chan struct{} {
 	done := make(chan struct{})
 	copyTo := func(from windows.Handle, to *os.File, finished chan<- struct{}) {
 		f := os.NewFile(uintptr(from), "child")
-		_, _ = io.Copy(to, f)
+		_, _ = io.Copy(&drainingWriter{w: to}, f)
 		_ = f.Close()
 		finished <- struct{}{}
 	}
@@ -384,6 +385,18 @@ func (p *stdPipes) forward() <-chan struct{} {
 		close(done)
 	}()
 	return done
+}
+
+// drainingWriter writes to w until a write fails, and then discards.
+type drainingWriter struct{ w io.Writer }
+
+func (d *drainingWriter) Write(b []byte) (int, error) {
+	if d.w != nil {
+		if _, err := d.w.Write(b); err != nil {
+			d.w = nil
+		}
+	}
+	return len(b), nil
 }
 
 // killOnCloseJob is a job that ends its processes when its last handle closes: the app does not
