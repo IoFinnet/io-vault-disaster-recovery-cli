@@ -7,7 +7,7 @@
 #   0. no go.work, go.work.sum or vendor directory, which would make the go command build
 #      from something other than go.mod, go.sum and the checksum database;
 #   1. every module in go.mod (require and replace targets) has a row in the module tables,
-#      and every row names a module that is still in go.mod;
+#      and every row names a module that is still in go.mod and has a Linked value and a reason;
 #   2. the "Linked" column of each row matches what go version -m reports for a linux/amd64
 #      and a windows/amd64 build: "yes" is in the Linux binary, "Windows" only in the Windows
 #      one, "no" in neither;
@@ -70,9 +70,15 @@ linux_deps=$(linked linux) || { rm -rf "$bin"; fail "could not build for linux/a
 windows_deps=$(linked windows) || { rm -rf "$bin"; fail "could not build for windows/amd64"; exit "$status"; }
 rm -rf "$bin"
 
-# shellcheck disable=SC2016 # the sed pattern below has literal Markdown backticks
-while IFS='|' read -r m col; do
+# Every module row, the same rows as in step 1, as "module|Linked|Why|complete". A row is complete
+# with exactly the three cells; one without a Linked or Why value fails instead of being skipped.
+# shellcheck disable=SC2016 # the awk pattern below has literal Markdown backticks
+while IFS='|' read -r m col why complete; do
 	[[ -n $m ]] || continue
+	if [[ $complete != 1 || -z $col || -z $why ]]; then
+		fail "$doc: the row for $m must have a Linked value and a reason, and no other cells"
+		continue
+	fi
 	in_linux=no in_windows=no
 	grep -qxF -- "$m" <<<"$linux_deps" && in_linux=yes
 	grep -qxF -- "$m" <<<"$windows_deps" && in_windows=yes
@@ -82,7 +88,11 @@ while IFS='|' read -r m col; do
 	no) [[ $in_linux == no && $in_windows == no ]] || fail "$doc says $m is not linked, but linux/amd64: $in_linux, windows/amd64: $in_windows" ;;
 	*) fail "$doc: the Linked column for $m is '$col', expected yes, no or Windows" ;;
 	esac
-done < <(sed -nE 's/^\| `([^`]+)` \| ([^|]+) \|.*$/\1|\2/p' "$doc" | sed -E 's/ +$//')
+done < <(awk -F'|' '/^[|] `[^`]+` [|]/ {
+	for (i = 2; i <= NF; i++) gsub(/^ +| +$/, "", $i)
+	m = $2; gsub(/`/, "", m)
+	print m "|" $3 "|" $4 "|" (NF == 5 && $5 == "")
+}' "$doc")
 
 while IFS= read -r m; do
 	[[ -n $m ]] || continue
