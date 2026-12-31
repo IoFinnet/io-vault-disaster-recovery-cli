@@ -182,6 +182,7 @@ func allowWrites(t *testing.T) {
 
 func TestRemovePartialsDuringAWrite(t *testing.T) {
 	allowWrites(t)
+	namedOnly(t)
 	dir := t.TempDir()
 	p := filepath.Join(dir, "wallet.json")
 	var before, after []string
@@ -309,4 +310,12 @@ func forceNoAtomicPublish(t *testing.T) {
 	prev := needProbe
 	needProbe = true
 	t.Cleanup(func() { publishHook, needProbe = nil, prev })
+}
+
+// namedOnly makes WriteToNewFile write through a named temporary file, as it does outside Linux
+// and where the filesystem has no unnamed files.
+func namedOnly(t *testing.T) {
+	prev := openUnnamedFn
+	openUnnamedFn = nil
+	t.Cleanup(func() { openUnnamedFn = prev })
 }
