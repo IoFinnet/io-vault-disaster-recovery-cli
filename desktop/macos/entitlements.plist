@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The app: App Sandbox with no network entitlement (docs/security/network-isolation.md).
+     Electron's Mac App Store build needs an application group named after the ElectronTeamID
+     in Info.plist; scripts/bundle-mac.sh sets both, TEAMID is replaced there.
+     Files: the sandbox lets only the process that showed an open or save panel use the file
+     picked in it, but the Go sidecar reads the backups and writes the exports. The file
+     exceptions below give the app and the sidecar (which inherits them) the user's home folder
+     and external drives instead. They widen file access only; the network stays closed. -->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+	<key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
+	<array>
+		<string>/</string>
+	</array>
+	<key>com.apple.security.temporary-exception.files.absolute-path.read-write</key>
+	<array>
+		<string>/Volumes/</string>
+	</array>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>TEAMID.com.iofinnet.dr-desktop</string>
+	</array>
+</dict>
+</plist>

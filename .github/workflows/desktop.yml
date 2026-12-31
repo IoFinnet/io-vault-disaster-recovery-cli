@@ -101,3 +101,240 @@ jobs:
             exit 1
           fi
           grep -q 'network isolation not confirmed' app.log
+
+  isolated-start:
+    # The app started through the launcher (cmd/dr-launch) confirms its isolation and runs: no exit
+    # code 3, a window, and a clean quit on SIGTERM. The sidecar is a release build (no
+    # devunisolated tag), so it checks its isolation too.
+    name: App starts isolated (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22.24.0
+          package-manager-cache: false
+
+      - name: Install Electron
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build the release sidecar and the launcher
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o desktop/build/dr-sidecar ./cmd/dr-sidecar
+          CGO_ENABLED=0 go build -trimpath -o desktop/build/dr-launch ./cmd/dr-launch
+
+      # See the fail-closed job: until the installer ships an AppArmor profile (BONY-4402).
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Start the app isolated, then stop it
+        working-directory: desktop
+        run: |
+          xvfb-run -a node scripts/start.mjs > app.log 2>&1 &
+          pid=$!
+          sleep 20
+          if ! kill -0 "$pid" 2>/dev/null; then
+            cat app.log
+            echo "the app exited early"
+            exit 1
+          fi
+          pkill -TERM -f 'node scripts/start.mjs' || true
+          set +e
+          wait "$pid"
+          set -e
+          cat app.log
+          if grep -q 'not confirmed\|did not start\|DEVELOPMENT' app.log; then
+            echo "the app did not confirm its isolation"
+            exit 1
+          fi
+
+  macos-sandbox:
+    # macOS: started without the App Sandbox the app exits with code 3; bundled and signed with the
+    # sandbox entitlements (scripts/bundle-mac.sh, ad hoc) it confirms its isolation, runs and quits
+    # cleanly. The sidecar in the bundle is a release build, so it checks its isolation too.
+    name: App sandbox (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22.24.0
+          package-manager-cache: false
+
+      - name: Install Electron
+        working-directory: desktop
+        run: npm ci
+
+      - name: Without the sandbox, expect exit code 3
+        working-directory: desktop
+        run: |
+          set +e
+          ./node_modules/.bin/electron . > unsandboxed.log 2>&1
+          code=$?
+          set -e
+          cat unsandboxed.log
+          if [ "$code" -ne 3 ]; then
+            echo "expected exit code 3, got $code"
+            exit 1
+          fi
+          grep -q 'network isolation not confirmed' unsandboxed.log
+
+      - name: Bundle and sign with the sandbox
+        working-directory: desktop
+        run: scripts/bundle-mac.sh "$RUNNER_TEMP/mac"
+
+      - name: Start the sandboxed app, then stop it
+        run: |
+          app="$RUNNER_TEMP/mac/DR Recovery.app/Contents/MacOS/Electron"
+          "$app" > "$RUNNER_TEMP/sandboxed.log" 2>&1 &
+          pid=$!
+          sleep 20
+          if ! kill -0 "$pid" 2>/dev/null; then
+            cat "$RUNNER_TEMP/sandboxed.log"
+            echo "the app exited early"
+            exit 1
+          fi
+          kill -TERM "$pid"
+          set +e
+          wait "$pid"
+          code=$?
+          set -e
+          cat "$RUNNER_TEMP/sandboxed.log"
+          if grep -q 'not confirmed\|did not start\|DEVELOPMENT' "$RUNNER_TEMP/sandboxed.log"; then
+            echo "the app did not confirm its isolation"
+            exit 1
+          fi
+          echo "exit code $code"
+
+  windows-appcontainer:
+    # Windows: started directly the app exits with code 3; started through the launcher
+    # (cmd/dr-launch) in an AppContainer with no network capability, with a release-built sidecar,
+    # it confirms its isolation and runs.
+    name: App in an AppContainer (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22.24.0
+          package-manager-cache: false
+
+      - name: Install Electron
+        working-directory: desktop
+        # The electron package fetches its binary on first use; fetch it now, so the steps below
+        # can run electron.exe directly.
+        run: |
+          npm ci
+          node node_modules/electron/install.js
+
+      - name: Test the launcher
+        run: go test ./cmd/dr-launch/
+
+      - name: Build the release sidecar and the launcher
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o desktop/build/dr-sidecar.exe ./cmd/dr-sidecar
+          CGO_ENABLED=0 go build -trimpath -o desktop/build/dr-launch.exe ./cmd/dr-launch
+
+      - name: Without the AppContainer, expect exit code 3
+        working-directory: desktop
+        run: |
+          set +e
+          ./node_modules/electron/dist/electron.exe . > direct.log 2>&1
+          code=$?
+          set -e
+          cat direct.log
+          if [ "$code" -ne 3 ]; then
+            echo "expected exit code 3, got $code"
+            exit 1
+          fi
+          grep -q 'network isolation not confirmed' direct.log
+
+      # The launcher and the Go check on their own: the release sidecar, in the AppContainer,
+      # confirms its isolation and ends normally when its stdin closes.
+      - name: The sidecar in the AppContainer
+        working-directory: desktop
+        run: |
+          set +e
+          ./build/dr-launch.exe ./build/dr-sidecar.exe < /dev/null > sidecar.log 2>&1
+          code=$?
+          set -e
+          cat sidecar.log
+          if [ "$code" -ne 0 ]; then
+            echo "expected exit code 0, got $code"
+            exit 1
+          fi
+
+      # The main process's check on its own, run by Electron's Node (ELECTRON_RUN_AS_NODE) under
+      # the same launcher. The script is in the app folder, which the launcher lets it read.
+      - name: The main process's check in the AppContainer
+        working-directory: desktop
+        env:
+          ELECTRON_RUN_AS_NODE: "1"
+        run: |
+          cat > check-run.mjs <<'JS'
+          const { checkWin32 } = await import('./main/checks/win32.js');
+          console.log(JSON.stringify(await checkWin32()));
+          JS
+          ./build/dr-launch.exe ./node_modules/electron/dist/electron.exe --no-stdio-init ./check-run.mjs > check.log 2>&1
+          cat check.log
+          grep -qx '{"isolated":true}' check.log
+
+      - name: Start the app in the AppContainer
+        working-directory: desktop
+        run: |
+          node scripts/start.mjs > contained.log 2>&1 &
+          pid=$!
+          sleep 30
+          alive=yes
+          kill -0 "$pid" 2>/dev/null || alive=no
+          code=running
+          if [ "$alive" = no ]; then
+            set +e
+            wait "$pid"
+            code=$?
+            set -e
+          fi
+          taskkill //T //F //IM electron.exe > /dev/null 2>&1 || true
+          cat contained.log
+          find "$(cygpath -u "$LOCALAPPDATA")/Packages/iofinnet.drrecovery" -name start.log -print -exec cat {} \; 2>/dev/null || true
+          if [ "$alive" = no ]; then
+            echo "the app exited early, code $code"
+            exit 1
+          fi
+          if grep -q 'not confirmed\|did not start\|DEVELOPMENT\|dr-launch:' contained.log; then
+            echo "the app did not confirm its isolation"
+            exit 1
+          fi

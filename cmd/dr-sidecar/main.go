@@ -3,7 +3,8 @@
 // Full license text available in LICENSE file in repository root.
 
 // Command dr-sidecar is the recovery engine of the desktop app. The Electron main process starts
-// it and talks to it over stdin and stdout only (docs/sidecar-protocol.md). It takes no flags, and
+// it and talks to it over stdin and stdout only (docs/sidecar-protocol.md). It first checks that it
+// runs with no network (internal/netjail) and exits with code 3 if not. It takes no flags, and
 // from the environment it reads only its temporary directory (TMPDIR, or TMP and TEMP on Windows),
 // which the main process sets: everything else comes through the protocol.
 package main
@@ -25,6 +26,7 @@ var version = "dev"
 
 func main() {
 	out := sidecar.TakeStdout()
+	checkIsolation()
 
 	// The main process ends the session by closing stdin. Ctrl+C in the terminal that started the
 	// app reaches the sidecar too; the main process handles it and closes stdin, so it is ignored
