@@ -20,7 +20,8 @@ var remoteFn = isRemote
 // SMB/CIFS or other network mount elsewhere. The session already refuses UNC and device paths
 // (docs/sidecar-protocol.md), but a local-looking path can still lead to a share, through a
 // drive letter or a symbolic link, so the check is made on the path with every link resolved.
-// (Go does not resolve a Windows junction, and NTFS does not let one point at a share.) For a file that does not exist yet (an export), its folder is checked.
+// (Go does not resolve a Windows junction, and NTFS does not let one point at a share.) For a
+// file that does not exist yet (an export), its folder is checked.
 //
 // The backend calls it when a file is added and again each time it reads it, since a link can be
 // changed in between. A FUSE mount is not refused: it can be a remote one (sshfs) or a local
