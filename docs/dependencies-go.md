@@ -175,13 +175,10 @@ At that date govulncheck finds no vulnerability in code the tool calls. It lists
 - A reviewer reads the `go.mod` and `go.sum` diff: new modules (each needs a row here, with a reason), new `replace` directives, and version jumps that skip a major release.
 - To add a module: `go get <module>@<version>`, `go mod tidy`, add a row above, then `scripts/check-go-modules.sh`.
 
-## Making the checks blocking
+## Enforcement on master
 
-The workflow and CODEOWNERS only report. A pull request can still be merged while the check fails, or without a review from the code owners, until a repository admin turns that on in a branch protection rule or ruleset for `master` (and `release/*` if those branches are used):
+The `master` branch ruleset requires the `Run govulncheck` check (the job name in `.github/workflows/go-modules.yml`) to pass and a review from the code owners, so a pull request to `master` cannot be merged while the check fails or without that review. `release/*` branches have no such rule; if they start taking pull requests, add both requirements for them too.
 
-- require status checks to pass, with the check `Run govulncheck` (the job name in `.github/workflows/go-modules.yml`);
-- require a pull request review from code owners.
-
-The old `Go Vulnerability Check` workflow has been removed, since the same scan now runs in the `Go modules` workflow. Its job keeps the old check name, `Run govulncheck`, because master already requires a check with that name. To give it a clearer name, rename the job and switch the required check in the same change.
+The old `Go Vulnerability Check` workflow has been removed, since the same scan now runs in the `Go modules` workflow. Its job keeps the old check name, `Run govulncheck`, because the ruleset requires a check with that name. To give it a clearer name, rename the job and switch the required check in the same change.
 
 A scheduled workflow in a public repository stops after 60 days without activity in the repository. GitHub shows a banner on the Actions page when that happens, and the run can be turned back on there.
