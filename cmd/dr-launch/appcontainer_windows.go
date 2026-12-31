@@ -5,6 +5,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -111,24 +112,17 @@ func runInAppContainer(program string, args []string) (uint32, error) {
 		return 0, err
 	}
 
-	// The program's own files: read and run. An installed app in Program Files has this already
-	// (ALL APPLICATION PACKAGES); a copy elsewhere needs it.
+	// The program's own files: read and run. An installed app in Program Files can be read by every
+	// AppContainer already (ALL APPLICATION PACKAGES), and a user cannot change that folder's access
+	// list, so a refusal there is not an error: if the files cannot be read, the app fails to start.
 	read := windows.ACCESS_MASK(windows.GENERIC_READ | windows.GENERIC_EXECUTE)
 	for _, dir := range appDirs(program, args) {
-		if err := grant(dir, sid, read); err != nil {
+		if err := grant(dir, sid, read); err != nil && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 			return 0, fmt.Errorf("cannot let the AppContainer read %s: %w", dir, err)
 		}
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		for _, name := range userFolders {
-			dir := filepath.Join(home, name)
-			if _, err := os.Stat(dir); err != nil {
-				continue
-			}
-			if err := grant(dir, sid, windows.ACCESS_MASK(windows.GENERIC_READ|windows.GENERIC_WRITE|windows.GENERIC_EXECUTE|windows.DELETE)); err != nil {
-				return 0, fmt.Errorf("cannot let the AppContainer use %s: %w", dir, err)
-			}
-		}
+	if err := grantUserFolders(folder, sid); err != nil {
+		return 0, err
 	}
 
 	env, err := containerEnv(folder)
@@ -136,6 +130,33 @@ func runInAppContainer(program string, args []string) (uint32, error) {
 		return 0, err
 	}
 	return startAndWait(program, args, sid, env)
+}
+
+// grantsDone marks, in the AppContainer's folder, that the user folders were granted. Granting
+// rewrites the access list of every file below them, so it is done once, not at every start.
+const grantsDone = "user-folders-granted-v1"
+
+// grantUserFolders lets the AppContainer read and write the user folders, once.
+func grantUserFolders(folder string, sid *windows.SID) error {
+	marker := filepath.Join(folder, grantsDone)
+	if _, err := os.Stat(marker); err == nil {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	rw := windows.ACCESS_MASK(windows.GENERIC_READ | windows.GENERIC_WRITE | windows.GENERIC_EXECUTE | windows.DELETE)
+	for _, name := range userFolders {
+		dir := filepath.Join(home, name)
+		if _, err := os.Stat(dir); err != nil {
+			continue
+		}
+		if err := grant(dir, sid, rw); err != nil {
+			return fmt.Errorf("cannot let the AppContainer use %s: %w", dir, err)
+		}
+	}
+	return os.WriteFile(marker, nil, 0o600)
 }
 
 // appDirs are the folders the program's files are in: the program's own, and the app folder
