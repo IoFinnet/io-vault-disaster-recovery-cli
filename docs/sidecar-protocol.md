@@ -216,7 +216,7 @@ and offers to start again.
 
 | Code | Meaning |
 |---|---|
-| `bad_path` | path not absolute; a network, UNC, device or NT namespace path (`\\server\share`, `//server/share`, `\\?\`, `\\.\`, `\??\`); not a regular file; unreadable. A path that leads to a network share (a mapped drive, a link or junction, an NFS or SMB mount) is refused when the file is added and each time it is read. |
+| `bad_path` | path not absolute; a network, UNC, device or NT namespace path (`\\server\share`, `//server/share`, `\\?\`, `\\.\`, `\??\`); not a regular file; unreadable. A path that leads to a network share (a mapped drive, a symbolic link to one, an NFS or SMB mount) is refused when the file is added and each time it is read. |
 | `unsupported_input` | not a backup format the tool reads |
 | `input_limit` | an input breaks a size or count limit |
 | `unknown_input` | `set_mnemonic` names an input that was not added |

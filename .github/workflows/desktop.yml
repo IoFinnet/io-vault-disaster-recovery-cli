@@ -51,6 +51,10 @@ jobs:
         working-directory: desktop
         run: npm test
 
+      # The sidecar's Go code on its own OS, including the per-OS network share checks.
+      - name: Sidecar tests
+        run: go test ./internal/sidecar/...
+
   fail-closed:
     # The app must exit with code 3, before any window, when it cannot confirm network isolation.
     # No OS has an isolation check yet (BONY-3616), so here it must always refuse to start. The

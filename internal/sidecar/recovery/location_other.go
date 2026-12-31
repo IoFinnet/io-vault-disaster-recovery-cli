@@ -8,8 +8,8 @@ package recovery
 
 import "errors"
 
-// isRemote cannot tell on this system, so every path counts as remote: the desktop app is not
-// built here, and a check that cannot be made refuses.
+// isRemote cannot tell on this system, so it fails and checkLocal refuses every path (as "cannot
+// be read"): the desktop app is not built here, and a check that cannot be made refuses.
 func isRemote(string) (bool, error) {
 	return false, errors.New("no network filesystem check on this system")
 }
