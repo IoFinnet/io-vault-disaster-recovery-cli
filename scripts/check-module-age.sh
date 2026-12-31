@@ -7,6 +7,7 @@
 # hand-made update gets the same wait as a Dependabot one (docs/dependencies-go.md).
 #
 # Usage: scripts/check-module-age.sh <go.sum of the base branch>
+# Run from the repository root. Needs bash 4.3 or later (wait -n), GNU date and sed, curl and jq.
 #
 # Which date counts. The module proxy's .info Time is the commit time for a module fetched from
 # git, so a tag pushed today on an old commit looks old there. What counts is when the version
@@ -29,6 +30,10 @@ page_limit=${INDEX_PAGE_LIMIT:-2000}
 now=${NOW_EPOCH:-$(date -u +%s)}
 cutoff=$((now - min_days * 86400))
 status=0
+
+for f in "$base_sum" go.sum; do
+	[[ -f $f ]] || { echo "::error::$f not found (run from the repository root)"; exit 1; }
+done
 
 # The module proxy wants upper-case letters as "!" plus the lower-case letter.
 escape() { sed -E 's/([A-Z])/!\L\1/g' <<<"$1"; }

@@ -4,7 +4,7 @@
 # Full license text available in LICENSE file in repository root.
 #
 # Tests scripts/check-module-age.sh against a local stand-in for the module proxy and index.
-# Needs python3, curl and jq. Run from the repository root.
+# Needs python3, curl, jq and GNU date. Run from the repository root.
 set -euo pipefail
 
 script=$(cd "$(dirname "$0")" && pwd)/check-module-age.sh
@@ -112,6 +112,14 @@ run() { # expected-exit go.sum-lines [exceptions] [index-url] [env...]
 }
 
 run 0 "example.com/old v1.0.0 h1:x="
+# Without the base branch's go.sum the check fails instead of finding nothing new.
+got=0
+(cd "$work/mod" && bash "$script" "$work/missing.sum") >"$work/out" 2>&1 || got=$?
+if [[ $got != 1 ]] || ! grep -q "not found" "$work/out"; then
+	echo "FAIL: want exit 1 for a missing go.sum, got $got"
+	cat "$work/out"
+	exit 1
+fi
 run 1 "example.com/retagged v1.1.0 h1:x="
 grep -q "first lists it" "$work/out"
 run 1 "example.com/young v0.2.0 h1:x="
