@@ -33,6 +33,9 @@ const WIF_MAINNET = 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn';
 const PUB = '02' + '1'.repeat(64);
 const ADDR = '0x' + 'a'.repeat(40);
 
+// A hello result as the sidecar sends it.
+const HELLO = Object.freeze({ version: 1, tool: 'fake', maxRequestBytes: 65536, maxResponseBytes: 16777216 });
+
 const abs = (name) => (isWindows ? `C:\\backups\\${name}` : `/backups/${name}`);
 const utf8 = (s) => new TextEncoder().encode(s);
 
@@ -284,6 +287,12 @@ describe('relay with the Go sidecar', () => {
     await assert.rejects(s.verify(), /closed/);
   });
 
+  it('starts with a temp directory in its environment', async () => {
+    const s = startSidecar(binary, { tempDir: workDir });
+    assert.equal((await s.hello()).version, 1);
+    assert.deepEqual(await s.close(), { code: 0, signal: null });
+  });
+
   it('settles when the sidecar cannot be started', async () => {
     const s = startSidecar(join(workDir, 'does-not-exist'));
     await assert.rejects(s.hello(), SidecarStopped);
@@ -331,7 +340,7 @@ async function greeted(timeouts) {
   const child = fakeChild();
   const s = new Sidecar(child, timeouts);
   const h = s.hello();
-  child.respond({ v: 1, id: 1, ok: true, result: { version: 1 } });
+  child.respond({ v: 1, id: 1, ok: true, result: HELLO });
   await h;
   child.written.length = 0;
   return { child, s };
@@ -391,6 +400,18 @@ describe('defaultEnv', () => {
     const env = defaultEnv();
     assert.deepEqual(Object.keys(env), isWindows ? ['SystemRoot'] : []);
   });
+
+  it('passes the temp directory it is given, and nothing else', () => {
+    const dir = isWindows ? 'C:\\Users\\u\\AppData\\Local\\Temp' : '/home/u/tmp';
+    const env = defaultEnv(dir);
+    assert.deepEqual(env, isWindows ? { SystemRoot: env.SystemRoot, TMP: dir, TEMP: dir } : { TMPDIR: dir });
+  });
+
+  it('refuses a temp directory that is not an absolute path', () => {
+    for (const dir of ['', 'tmp', '/tmp\n', 1]) {
+      assert.throws(() => defaultEnv(dir), Error, JSON.stringify(dir));
+    }
+  });
 });
 
 describe('relay checks every response', () => {
@@ -418,17 +439,19 @@ describe('relay checks every response', () => {
 
   for (const [name, response] of [
     ['an unknown error code', { v: 1, id: 1, ok: false, error: { code: 'anything_goes', message: 'm' } }],
-    ['an unknown envelope field', { v: 1, id: 1, ok: true, result: { version: 1 }, extra: 1 }],
+    ['an unknown envelope field', { v: 1, id: 1, ok: true, result: HELLO, extra: 1 }],
     ['extra fields in error', { v: 1, id: 1, ok: false, error: { code: 'internal', message: 'm', x: 1 } }],
     ['id 0 with an operation error', { v: 1, id: 0, ok: false, error: { code: 'wrong_mnemonic', message: 'm' } }],
     ['id 0 with success', { v: 1, id: 0, ok: true, result: {} }],
-    ['a hello with another version', { v: 1, id: 1, ok: true, result: { version: 99 } }],
+    ['a hello with another version', { v: 1, id: 1, ok: true, result: { ...HELLO, version: 99 } }],
+    ['a hello without a tool version', { v: 1, id: 1, ok: true, result: { ...HELLO, tool: 7 } }],
+    ['a hello with other frame limits', { v: 1, id: 1, ok: true, result: { ...HELLO, maxResponseBytes: 2 ** 31 } }],
     ['a warnings field in a result', { v: 1, id: 1, ok: true, result: { version: 1, warnings: 'x' } }],
     ['an operation error on hello', { v: 1, id: 1, ok: false, error: { code: 'internal', message: 'm' } }],
-    ['extra fields in a warning', { v: 1, id: 1, ok: true, result: { version: 1 }, warnings: [{ code: 'c', message: 'm', secret: 'x' }] }],
+    ['extra fields in a warning', { v: 1, id: 1, ok: true, result: HELLO, warnings: [{ code: 'c', message: 'm', secret: 'x' }] }],
     ['an overlong error message', { v: 1, id: 1, ok: false, error: { code: 'internal', message: 'x'.repeat(5000) } }],
-    ['an id that is not an integer', { v: 1, id: 1.5, ok: true, result: { version: 1 } }],
-    ['an id out of range', { v: 1, id: 2 ** 31, ok: true, result: { version: 1 } }],
+    ['an id that is not an integer', { v: 1, id: 1.5, ok: true, result: HELLO }],
+    ['an id out of range', { v: 1, id: 2 ** 31, ok: true, result: HELLO }],
     ['invalid UTF-8', Buffer.from([0x7b, 0x22, 0xff, 0x22, 0x3a, 0x31, 0x7d])],
   ]) {
     it(`kills the sidecar on ${name}`, async () => {
@@ -441,6 +464,52 @@ describe('relay checks every response', () => {
       await assert.rejects(s.reset(), SidecarStopped);
     });
   }
+
+  const INPUT = Object.freeze({ id: 'a'.repeat(32), name: 'signer-a.json', kind: 'mobile', needsMnemonic: true });
+  const VAULT_ROW = Object.freeze({ id: 'v', name: 'Treasury', threshold: 2, shares: 3, curves: ['secp256k1', 'ed25519'] });
+  for (const [name, call, result] of [
+    ['add_inputs, inputs not a list', (s) => s.addInputs(['/a.json']), { inputs: 'not a list', privateKey: '00' }],
+    ['add_inputs, a bad input id', (s) => s.addInputs(['/a.json']), { inputs: [{ ...INPUT, id: 'NOT-AN-ID' }] }],
+    ['add_inputs, the same id twice', (s) => s.addInputs(['/a.json']), { inputs: [INPUT, INPUT] }],
+    ['add_inputs, an unknown kind', (s) => s.addInputs(['/a.json']), { inputs: [{ ...INPUT, kind: 'key' }] }],
+    ['add_inputs, needsMnemonic not a boolean', (s) => s.addInputs(['/a.json']), { inputs: [{ ...INPUT, needsMnemonic: 'yes' }] }],
+    ['add_inputs, a source that is not a string', (s) => s.addInputs(['/a.json']), { inputs: [{ ...INPUT, source: 1 }] }],
+    ['add_key_file, a bad id', (s) => s.addKeyFile('/k.pem'), { id: 'NOT-AN-ID' }],
+    ['verify, vaults not a list', (s) => s.verify(), { vaults: {} }],
+    ['verify, a vault id that is not printable ASCII', (s) => s.verify(), { vaults: [{ ...VAULT_ROW, id: 'v\n' }] }],
+    ['verify, a negative threshold', (s) => s.verify(), { vaults: [{ ...VAULT_ROW, threshold: -1 }] }],
+    ['verify, a threshold over the limit', (s) => s.verify(), { vaults: [{ ...VAULT_ROW, threshold: 1001 }] }],
+    ['verify, shares not an integer', (s) => s.verify(), { vaults: [{ ...VAULT_ROW, shares: 1.5 }] }],
+    ['verify, an unknown curve', (s) => s.verify(), { vaults: [{ ...VAULT_ROW, curves: ['p256'] }] }],
+    ['verify, a curve twice', (s) => s.verify(), { vaults: [{ ...VAULT_ROW, curves: ['ed25519', 'ed25519'] }] }],
+  ]) {
+    it(`kills the sidecar on a result of ${name}`, async () => {
+      const { child, s } = await greeted();
+      const p = call(s);
+      child.respond({ v: 1, id: 2, ok: true, result });
+      await assert.rejects(p, (e) => e instanceof SidecarStopped && /malformed result/.test(e.message));
+      assert.equal(child.signalCode, 'SIGKILL');
+    });
+  }
+
+  it('hands on only the result fields it knows', async () => {
+    const extra = { privateKey: '00'.repeat(32) };
+    for (const [call, result, want] of [
+      [(s) => s.addInputs(['/a.json']), { inputs: [{ ...INPUT, ...extra }], ...extra }, { inputs: [INPUT] }],
+      [(s) => s.addKeyFile('/k.pem'), { id: 'b'.repeat(32), ...extra }, { id: 'b'.repeat(32) }],
+      [(s) => s.verify(), { vaults: [{ ...VAULT_ROW, ...extra }], ...extra }, { vaults: [VAULT_ROW] }],
+      // A version 4 mobile backup carries no threshold: 0 passes, recover needs it as an argument.
+      [(s) => s.verify(), { vaults: [{ ...VAULT_ROW, threshold: 0 }] }, { vaults: [{ ...VAULT_ROW, threshold: 0 }] }],
+      [(s) => s.setMnemonic('a'.repeat(32), utf8('legal winner')), extra, {}],
+      [(s) => s.reset(), extra, {}],
+    ]) {
+      const { child, s } = await greeted();
+      const p = call(s);
+      child.respond({ v: 1, id: 2, ok: true, result });
+      assert.deepEqual(await p, want);
+      assert.ok(!s.stopped);
+    }
+  });
 
   it('kills the sidecar on a reveal without a secret', async () => {
     const { child, s } = await greeted();
@@ -585,7 +654,7 @@ describe('relay checks every response', () => {
     const child = fakeChild();
     const s = new Sidecar(child);
     const p = s.hello();
-    child.respond(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify({ v: 1, id: 1, ok: true, result: { version: 1 } }))]));
+    child.respond(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify({ v: 1, id: 1, ok: true, result: HELLO }))]));
     await assert.rejects(p, SidecarStopped);
   });
 
@@ -691,16 +760,16 @@ describe('relay checks every response', () => {
     const child = fakeChild();
     const s = new Sidecar(child);
     const p = s.hello();
-    const f = frameOf(JSON.stringify({ v: 1, id: 1, ok: true, result: { version: 1 } }));
+    const f = frameOf(JSON.stringify({ v: 1, id: 1, ok: true, result: HELLO }));
     for (const b of f) child.stdout.write(Buffer.from([b]));
-    assert.deepEqual(await p, { version: 1 });
+    assert.deepEqual(await p, HELLO);
   });
 
   it('sends ids in increasing order, framed', async () => {
     const child = fakeChild();
     const s = new Sidecar(child);
     const p1 = s.hello();
-    child.respond({ v: 1, id: 1, ok: true, result: { version: 1 } });
+    child.respond({ v: 1, id: 1, ok: true, result: HELLO });
     await p1;
     const p2 = s.reset();
     child.respond({ v: 1, id: 2, ok: true, result: {} });
@@ -762,7 +831,7 @@ describe('relay checks every response', () => {
     await assert.rejects(s.verify(), /before hello/);
     const h = s.hello();
     await assert.rejects(s.hello(), /already sent/);
-    child.respond({ v: 1, id: 1, ok: true, result: { version: 1 } });
+    child.respond({ v: 1, id: 1, ok: true, result: HELLO });
     await h;
     assert.equal(sentRequests(child).length, 1);
   });
