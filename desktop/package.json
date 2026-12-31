@@ -1,0 +1,13 @@
+{
+  "name": "@iofinnet/dr-desktop",
+  "private": true,
+  "description": "Desktop app for the io.finnet disaster recovery tool. For now: the Electron main process's relay to the Go sidecar.",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test --test-timeout=120000"
+  }
+}

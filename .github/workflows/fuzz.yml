@@ -32,6 +32,8 @@ jobs:
           - { package: ./internal/recoverypipeline, target: FuzzShareValidation }
           - { package: ./internal/ziputils, target: FuzzZipDiscovery }
           - { package: ./internal/hd, target: FuzzParseCSV }
+          - { package: ./internal/sidecar/protocol, target: FuzzDecodeRequest }
+          - { package: ./internal/sidecar/protocol, target: FuzzScan }
 
     env:
       FUZZ_TIME: ${{ github.event_name == 'pull_request' && '25s' || '4m' }}

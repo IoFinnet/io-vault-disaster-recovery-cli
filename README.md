@@ -23,6 +23,7 @@ To move SOL or XRP, follow [docs/eddsa-scalar-keys.md](docs/eddsa-scalar-keys.md
 > The app ends at showing your recovered keys and addresses. It does not check balances, and it does not build or broadcast transactions.
 
 The threat model and security requirements for the tool are in [docs/security/threat-model.md](docs/security/threat-model.md).
+The desktop app's Electron shell talks to the Go recovery code over the protocol in [docs/sidecar-protocol.md](docs/sidecar-protocol.md).
 
 ## Build from Source
 
