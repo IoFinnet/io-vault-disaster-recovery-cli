@@ -268,3 +268,24 @@ func RunVaultPickerForm(vaultsData []VaultPickerItem) (string, error) {
 	}
 	return chosenVaultId, nil
 }
+
+// ConfirmPlaintextExport asks whether to write plain-text private keys to path, which is in what
+// looks like where (a synced or shared folder). The answer starts at no. An error (no terminal to
+// ask on, end of input, an interrupt) is returned as is; the caller treats it as a no.
+func ConfirmPlaintextExport(path, where string) (bool, error) {
+	confirmed := false
+	form := newForm(
+		huh.NewGroup(
+			huh.NewConfirm().
+				Title(PlainTextf("Write plain-text private keys to %s?", path)).
+				Description(PlainTextf("It is in what looks like %s, which may be copied off this machine.", where)).
+				Affirmative("Write it there").
+				Negative("Stop").
+				Value(&confirmed),
+		),
+	).WithTheme(huh.ThemeBase16())
+	if err := runPrompt(form); err != nil {
+		return false, err
+	}
+	return confirmed, nil
+}
