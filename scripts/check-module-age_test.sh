@@ -24,14 +24,16 @@ echo "{\"Version\":\"v0.2.0\",\"Time\":\"$(iso $((now - 2 * day)))\"}" >"$work/s
 mkdir -p "$work/srv/example.com/baddate/@v"
 echo '{"Version":"v1.0.0","Time":"not-a-date"}' >"$work/srv/example.com/baddate/@v/v1.0.0.info"
 # The index lists only what first appeared in the last week: "retagged" is a tag pushed a day
-# ago on the 30-day-old commit.
+# ago on the 30-day-old commit. Like the real index it has entries up to the present.
 cat >"$work/srv/index" <<JSON
 {"Path":"example.com/unrelated","Version":"v9.9.9","Timestamp":"$(iso $((now - 3 * day)))"}
 {"Path":"example.com/retagged","Version":"v1.1.0","Timestamp":"$(iso $((now - day)))"}
+{"Path":"example.com/latest","Version":"v0.0.1","Timestamp":"$(iso $((now - 60)))"}
 JSON
 
-# A paged index: the page for a cursor is served from "<path>@<since>" when that file exists,
-# else from "<path>". "paged" has a full first page and, at its cursor, a short second page whose
+# The stand-in serves an index file from "since" on, at most "limit" lines, as the real index
+# does; a line that is not a record is kept. The page for a cursor is served as it is from
+# "<path>@<since>" when that file exists. "paged" has a full first page and, at its cursor, a short second page whose
 # first line is not JSON, followed by the retagged version.
 page_limit=3
 t1=$(iso $((now - 2 * day)))
@@ -47,15 +49,45 @@ cp "$work/srv/paged" "$work/srv/goodpaged"
 grep -v broken "$work/srv/paged@$t1" >"$work/srv/goodpaged@$t1"
 # Valid JSON that is not an index record.
 printf '%s\n' '{}' 'null' >"$work/srv/norecord"
+# Two time slices with the retagged version in the first. In "shortslice" the first slice's
+# page comes back empty, as if the index had ended there.
+cat >"$work/srv/twoslice" <<JSON
+{"Path":"example.com/retagged","Version":"v1.1.0","Timestamp":"$(iso $((now - 6 * day)))"}
+{"Path":"example.com/latest","Version":"v0.0.1","Timestamp":"$(iso $((now - 60)))"}
+JSON
+cp "$work/srv/twoslice" "$work/srv/shortslice"
+: >"$work/srv/shortslice@$(iso $((now - 7 * day)))"
 cat >"$work/server.py" <<'PY'
-import http.server, os, sys, urllib.parse
-class H(http.server.SimpleHTTPRequestHandler):
-    def translate_path(self, path):
-        u = urllib.parse.urlsplit(path)
-        base = super().translate_path(u.path)
-        since = urllib.parse.parse_qs(u.query).get("since", [""])[0]
-        paged = base + "@" + since
-        return paged if since and os.path.exists(paged) else base
+import http.server, json, os, sys, urllib.parse
+def page(body, since, limit):
+    out = []
+    for line in body.splitlines(keepends=True):
+        try:
+            ts = json.loads(line)["Timestamp"]
+        except Exception:
+            ts = None
+        if not isinstance(ts, str) or ts >= since:
+            out.append(line)
+    return b"".join(out[:limit])
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        u = urllib.parse.urlsplit(self.path)
+        q = urllib.parse.parse_qs(u.query)
+        since = q.get("since", [""])[0]
+        base = os.path.join(os.getcwd(), u.path.lstrip("/"))
+        if since and os.path.exists(base + "@" + since):
+            body = open(base + "@" + since, "rb").read()
+        elif os.path.isfile(base):
+            body = open(base, "rb").read()
+            if since:
+                body = page(body, since, int(q.get("limit", ["2000"])[0]))
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
     def log_message(self, *a): pass
 os.chdir(sys.argv[2])
 http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
@@ -104,4 +136,11 @@ grep -q "not valid index JSON" "$work/out"
 run 1 "example.com/retagged v1.1.0 h1:x=" "" "http://127.0.0.1:$port/goodpaged" "${paged_env[@]}"
 grep -q "first lists it" "$work/out"
 run 0 "example.com/old v1.0.0 h1:x=" "" "http://127.0.0.1:$port/goodpaged" "${paged_env[@]}"
+# Two slices: an empty page in the first, which is not the newest, fails the check instead of
+# ending that slice and missing the retagged version.
+two_env=(INDEX_SLICE_SECS=$((4 * day)))
+run 1 "example.com/retagged v1.1.0 h1:x=" "" "http://127.0.0.1:$port/twoslice" "${two_env[@]}"
+grep -q "first lists it" "$work/out"
+run 1 "example.com/retagged v1.1.0 h1:x=" "" "http://127.0.0.1:$port/shortslice" "${two_env[@]}"
+grep -q "short page before the end of the time slice" "$work/out"
 echo "check-module-age: all cases pass"

@@ -101,7 +101,7 @@ printf '%s' "$to_check" | awk 'NF == 2 { print "\"" $1 "\" \"" $2 "\"" }' >"$tmp
 slice_secs=${INDEX_SLICE_SECS:-21600}
 parallel=${INDEX_PARALLEL:-4}
 scan_slice() { # start end
-	local since last lines rc n=0
+	local since last last_s lines rc n=0
 	since=$(date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ)
 	while :; do
 		if ! curl -fsS --max-time 60 --retry 6 --retry-max-time 180 -o "$tmp/page.$1" "$index?since=$since&limit=$page_limit"; then
@@ -124,10 +124,22 @@ scan_slice() { # start end
 			echo "$since (could not filter a page)" >"$tmp/failed.$1"
 			return
 		fi
-		lines=$(grep -c . "$tmp/page.$1" || true)
-		((lines < page_limit)) && break
-		last=$(tail -n 1 "$tmp/page.$1" | jq -r '.Timestamp')
-		(($(date -u -d "$last" +%s) >= $2)) && break
+		lines=$(grep -c . "$tmp/parsed.$1" || true)
+		if ((lines > 0)); then
+			last=$(tail -n 1 "$tmp/parsed.$1" | awk '{ print $NF }')
+			last_s=$(date -u -d "$last" +%s 2>/dev/null) || {
+				echo "$since (a timestamp that is not a date)" >"$tmp/failed.$1"
+				return
+			}
+			((last_s >= $2)) && break
+		fi
+		if ((lines < page_limit)); then
+			# The index has no more entries. Only the newest slice can reach its end; before that the
+			# index goes on past the slice, so a short page there leaves part of the slice unread.
+			(($2 >= now)) && break
+			echo "$since (a short page before the end of the time slice)" >"$tmp/failed.$1"
+			return
+		fi
 		if [[ $last == "$since" ]]; then
 			echo "$since (a full page with one timestamp)" >"$tmp/failed.$1"
 			return
