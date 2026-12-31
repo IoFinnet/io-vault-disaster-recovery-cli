@@ -1,9 +1,9 @@
 # Known-answer test set
 
 Synthetic backups with expected outputs that were produced **independently of this code base**.
-Every pull request, and every release binary before it is published, must reproduce them exactly
-(the FreeBSD binaries are the exception: they are built and published but no GitHub runner can
-execute them).
+Every pull request, and every release binary before it is published, must reproduce them exactly.
+No FreeBSD binary is published, since no GitHub runner can run one: FreeBSD users build from
+source.
 
 > [!WARNING]
 > Everything here is public test data. Every key is derived from a public label in
