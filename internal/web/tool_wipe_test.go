@@ -106,6 +106,8 @@ type wipeRecord struct {
 	shares []*big.Int // cleared through recoverypipeline, by Result.Wipe and Prepare
 	// encrypted are the key buffers handed to encryptDataV3: a copy as passed, and the buffer.
 	encrypted [][2][]byte
+	// auths are the password buffers handed to encryptDataV3, the same way.
+	auths [][2][]byte
 }
 
 func (r *wipeRecord) wiped(t *testing.T, content []byte) bool {
@@ -132,6 +134,19 @@ func (r *wipeRecord) encryptedKeyWiped(t *testing.T, sk []byte) bool {
 	return false
 }
 
+// passwordWiped reports whether password was handed to encryptDataV3, and fails the test if the
+// buffer it was handed in was not zero afterwards.
+func (r *wipeRecord) passwordWiped(t *testing.T, password string) bool {
+	t.Helper()
+	for _, a := range r.auths {
+		if string(a[0]) == password {
+			require.Equal(t, make([]byte, len(a[1])), a[1], "the password buffer handed to encryptDataV3 is not zero")
+			return true
+		}
+	}
+	return false
+}
+
 func hasInt(values []*big.Int, v *big.Int) bool {
 	for _, x := range values {
 		if x.Cmp(v) == 0 {
@@ -148,6 +163,7 @@ func recordAllWipes(t *testing.T) *wipeRecord {
 	wipe = func(b []byte) { r.bufs = append(r.bufs, [2][]byte{bytes.Clone(b), b}); origWipe(b) }
 	encryptDataV3 = func(data, auth []byte, _, _ int) (keystore.CryptoJSON, error) {
 		r.encrypted = append(r.encrypted, [2][]byte{bytes.Clone(data), data})
+		r.auths = append(r.auths, [2][]byte{bytes.Clone(auth), auth})
 		// These tests only check what is cleared, so the light scrypt cost is enough. The
 		// standard cost is checked once, in TestRunTool_ExportDecryptsToRecoveredKey.
 		return origEncrypt(data, auth, keystore.LightScryptN, keystore.LightScryptP)
@@ -197,6 +213,7 @@ func TestRunTool_ErrorAfterRecoveryClearsKeys(t *testing.T) {
 	require.True(t, r.wiped(t, padded(v.ecSecret)), "the ECDSA key was not cleared")
 	require.True(t, r.wiped(t, padded(v.edSecret)), "the EdDSA key was not cleared")
 	require.True(t, r.encryptedKeyWiped(t, padded(v.ecSecret)), "the wallet export's key copy was not cleared")
+	require.True(t, r.passwordWiped(t, "password"), "the wallet export's password copy was not cleared")
 }
 
 // A successful wallet export clears its copies of the key too, and returns the keys.
@@ -210,6 +227,7 @@ func TestRunTool_ExportClearsKeyCopy(t *testing.T) {
 	require.NotNil(t, exported)
 	require.Equal(t, padded(v.ecSecret), ecSK)
 	require.True(t, r.encryptedKeyWiped(t, padded(v.ecSecret)), "the wallet export's key copy was not cleared")
+	require.True(t, r.passwordWiped(t, "password"), "the wallet export's password copy was not cleared")
 }
 
 // The uploaded key file is read to its end, whatever size the form parser recorded for it. The
