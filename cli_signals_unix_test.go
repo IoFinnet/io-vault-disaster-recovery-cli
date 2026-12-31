@@ -11,7 +11,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -33,8 +32,9 @@ type signalRun struct {
 }
 
 // startCLI starts the CLI in dir with the system temporary directory pointed at tmp, stdin from
-// an empty file and its output read line by line.
-func startCLI(t *testing.T, dir, tmp string, args ...string) *signalRun {
+// an empty file and its output read line by line. With nohup set it runs under nohup, which
+// starts it with SIGHUP ignored.
+func startCLI(t *testing.T, nohup bool, dir, tmp string, args ...string) *signalRun {
 	t.Helper()
 	exe, err := os.Executable()
 	require.NoError(t, err)
@@ -43,6 +43,14 @@ func startCLI(t *testing.T, dir, tmp string, args ...string) *signalRun {
 	t.Cleanup(func() { stdin.Close() })
 
 	cmd := exec.Command(exe, args...)
+	if nohup {
+		path, err := exec.LookPath("nohup")
+		if err != nil {
+			t.Skip("no nohup here")
+		}
+		// nohup replaces itself with the CLI, which keeps its process id.
+		cmd = exec.Command(path, append([]string{exe}, args...)...)
+	}
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), runCLIEnv+"=1", "TMPDIR="+tmp)
 	cmd.Stdin = stdin
@@ -120,7 +128,7 @@ func (r *signalRun) requireTempDir(t *testing.T) {
 // startBlockedRecovery starts a recovery from a Virtual Signer bundle (extracted into the run's
 // temporary directory) whose HD addresses CSV is a named pipe, and returns once the CLI is
 // reading it: it then waits there with the temporary directory in place.
-func startBlockedRecovery(t *testing.T) (*signalRun, string) {
+func startBlockedRecovery(t *testing.T, nohup bool) (*signalRun, string) {
 	t.Helper()
 	work, tmp := t.TempDir(), t.TempDir()
 	zipPath, privPEM, _ := oneVaultBundle(t, work, nil)
@@ -128,7 +136,7 @@ func startBlockedRecovery(t *testing.T) (*signalRun, string) {
 	fifo := filepath.Join(work, "addresses.csv")
 	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
 
-	r := startCLI(t, work, tmp, "-keys", "vs_priv.pem", "-vault-id", bundleVaultID,
+	r := startCLI(t, nohup, work, tmp, "-keys", "vs_priv.pem", "-vault-id", bundleVaultID,
 		"-addresses-csv", "addresses.csv", filepath.Base(zipPath))
 	// Opening the pipe for writing returns once the CLI has opened it for reading. Keeping it
 	// open without writing leaves the CLI waiting for the CSV.
@@ -156,7 +164,7 @@ func startBlockedRecovery(t *testing.T) (*signalRun, string) {
 func TestCLI_SignalCleansUpAndEndsWithTheSignal(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
 		t.Run(sig.String(), func(t *testing.T) {
-			r, work := startBlockedRecovery(t)
+			r, work := startBlockedRecovery(t, false)
 			r.requireTempDir(t)
 			require.NoError(t, r.cmd.Process.Signal(sig))
 			r.requireKilledBy(t, sig)
@@ -165,12 +173,6 @@ func TestCLI_SignalCleansUpAndEndsWithTheSignal(t *testing.T) {
 			}
 		})
 	}
-}
-
-// ignoreSIGHUP makes the next process this test starts begin with SIGHUP ignored, as nohup does.
-func ignoreSIGHUP(t *testing.T) {
-	signal.Ignore(syscall.SIGHUP)
-	t.Cleanup(func() { signal.Reset(syscall.SIGHUP) })
 }
 
 // requireStillRunning checks that the CLI has not ended within a short while.
@@ -186,16 +188,14 @@ func (r *signalRun) requireStillRunning(t *testing.T, after string) {
 // Under nohup SIGHUP stays ignored, in the command line and in browser UI mode.
 func TestCLI_IgnoredSIGHUPStaysIgnored(t *testing.T) {
 	t.Run("command line", func(t *testing.T) {
-		ignoreSIGHUP(t)
-		r, _ := startBlockedRecovery(t)
+		r, _ := startBlockedRecovery(t, true)
 		require.NoError(t, r.cmd.Process.Signal(syscall.SIGHUP))
 		r.requireStillRunning(t, "an ignored SIGHUP")
 		require.NoError(t, r.cmd.Process.Signal(syscall.SIGTERM))
 		r.requireKilledBy(t, syscall.SIGTERM)
 	})
 	t.Run("browser UI", func(t *testing.T) {
-		ignoreSIGHUP(t)
-		r := startBrowserUI(t)
+		r := startBrowserUI(t, true)
 		require.NoError(t, r.cmd.Process.Signal(syscall.SIGHUP))
 		r.requireStillRunning(t, "an ignored SIGHUP")
 		require.NoError(t, r.cmd.Process.Signal(syscall.SIGTERM))
@@ -206,7 +206,7 @@ func TestCLI_IgnoredSIGHUPStaysIgnored(t *testing.T) {
 // In browser UI mode Ctrl-C stops the server, removes the temporary directory and ends the
 // process with SIGINT.
 func TestCLI_BrowserUIEndsWithTheSignal(t *testing.T) {
-	r := startBrowserUI(t)
+	r := startBrowserUI(t, false)
 	r.requireTempDir(t)
 	require.NoError(t, r.cmd.Process.Signal(syscall.SIGINT))
 	r.requireKilledBy(t, syscall.SIGINT)
@@ -214,13 +214,13 @@ func TestCLI_BrowserUIEndsWithTheSignal(t *testing.T) {
 
 // startBrowserUI starts the browser UI without a browser, on a free port, and returns once it
 // is serving.
-func startBrowserUI(t *testing.T) *signalRun {
+func startBrowserUI(t *testing.T, nohup bool) *signalRun {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	port := l.Addr().(*net.TCPAddr).Port
 	require.NoError(t, l.Close())
-	r := startCLI(t, t.TempDir(), t.TempDir(), "-web", "-nobrowser", "-port", strconv.Itoa(port))
+	r := startCLI(t, nohup, t.TempDir(), t.TempDir(), "-web", "-nobrowser", "-port", strconv.Itoa(port))
 	r.waitForLine(t, "Browser interface is running")
 	return r
 }
