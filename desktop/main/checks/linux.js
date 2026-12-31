@@ -10,29 +10,12 @@
 // filter must refuse before a socket exists. Outside the jail it is refused by nobody listening
 // (ECONNREFUSED); in a namespace without the filter the network is unreachable (ENETUNREACH).
 
-import { connect } from 'node:net';
 import { networkInterfaces } from 'node:os';
+
+import { probe } from './probe.js';
 
 /** What the filter makes socket(2) return (netjail.FilterErrno). */
 const FILTER_ERRORS = new Set(['EACCES']);
-
-/** Resolves with the error code of a connection to host, or 'connected'. */
-function probe(host) {
-  return new Promise((resolve) => {
-    let socket;
-    try {
-      socket = connect({ host, port: 9 });
-    } catch (err) {
-      resolve(err?.code ?? 'error');
-      return;
-    }
-    socket.once('connect', () => {
-      socket.destroy();
-      resolve('connected');
-    });
-    socket.once('error', (err) => resolve(err?.code ?? 'error'));
-  });
-}
 
 /**
  * @param {{interfaces?: () => object, probe?: (host: string) => Promise<string>}} [deps] for tests

@@ -161,3 +161,69 @@ jobs:
             echo "the app did not confirm its isolation"
             exit 1
           fi
+
+  macos-sandbox:
+    # macOS: started without the App Sandbox the app exits with code 3; bundled and signed with the
+    # sandbox entitlements (scripts/bundle-mac.sh, ad hoc) it confirms its isolation, runs and quits
+    # cleanly. The sidecar in the bundle is a release build, so it checks its isolation too.
+    name: App sandbox (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22.24.0
+          package-manager-cache: false
+
+      - name: Install Electron
+        working-directory: desktop
+        run: npm ci
+
+      - name: Without the sandbox, expect exit code 3
+        working-directory: desktop
+        run: |
+          set +e
+          ./node_modules/.bin/electron . > unsandboxed.log 2>&1
+          code=$?
+          set -e
+          cat unsandboxed.log
+          if [ "$code" -ne 3 ]; then
+            echo "expected exit code 3, got $code"
+            exit 1
+          fi
+          grep -q 'network isolation not confirmed' unsandboxed.log
+
+      - name: Bundle and sign with the sandbox
+        working-directory: desktop
+        run: scripts/bundle-mac.sh "$RUNNER_TEMP/mac"
+
+      - name: Start the sandboxed app, then stop it
+        run: |
+          app="$RUNNER_TEMP/mac/DR Recovery.app/Contents/MacOS/Electron"
+          "$app" > "$RUNNER_TEMP/sandboxed.log" 2>&1 &
+          pid=$!
+          sleep 20
+          if ! kill -0 "$pid" 2>/dev/null; then
+            cat "$RUNNER_TEMP/sandboxed.log"
+            echo "the app exited early"
+            exit 1
+          fi
+          kill -TERM "$pid"
+          set +e
+          wait "$pid"
+          code=$?
+          set -e
+          cat "$RUNNER_TEMP/sandboxed.log"
+          if grep -q 'not confirmed\|did not start\|DEVELOPMENT' "$RUNNER_TEMP/sandboxed.log"; then
+            echo "the app did not confirm its isolation"
+            exit 1
+          fi
+          echo "exit code $code"
