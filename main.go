@@ -112,6 +112,8 @@ func run() int {
 	addressesCSV := flag.String("addresses-csv", "", "(Optional) CSV file with HD addresses to derive child keys for. "+
 		"Input columns: address,xpub,path,algorithm,curve,flags. "+
 		"Output CSV will be written with _recovered suffix containing derived publickey, privatekey and wif (Bitcoin WIF, ECDSA/secp256k1 rows only).")
+	confirmPlaintext := flag.Bool("confirm-plaintext", false, "(Optional) With -addresses-csv: write the output CSV, which holds private keys in plain text, without asking first. "+
+		"Without it the tool asks, and writes nothing when there is no terminal to ask on.")
 
 	// Web mode flags
 	webMode := flag.Bool("web", false, "Launch in browser UI mode")
@@ -368,7 +370,7 @@ func run() int {
 
 	// HD Address Recovery if CSV file provided
 	if *addressesCSV != "" {
-		if err := processHDAddressRecovery(*addressesCSV, ecSK, edSK); err != nil {
+		if err := processHDAddressRecovery(*addressesCSV, ecSK, edSK, *confirmPlaintext); err != nil {
 			fmt.Println(ui.ErrorBox(err))
 			return 1
 		}
@@ -516,15 +518,16 @@ func launchWebInterface(port int, noBrowser bool) {
 	}
 }
 
-// errPlaintextDeclined is returned when the HD output CSV would go to a synced or shared folder
-// and the user did not agree to that.
-var errPlaintextDeclined = errors.New("output CSV not written: move the addresses CSV to a folder that is not synced or shared, or confirm the location")
+// errPlaintextDeclined is returned when the user did not agree to the HD output CSV, which holds
+// private keys in plain text.
+var errPlaintextDeclined = errors.New("output CSV not written: it holds private keys in plain text and was not confirmed (answer yes, or pass -confirm-plaintext)")
 
-// confirmPlaintextExport asks before plain-text keys are written to a risky folder; tests replace it.
+// confirmPlaintextExport asks before plain-text keys are written; tests replace it.
 var confirmPlaintextExport = ui.ConfirmPlaintextExport
 
 // processHDAddressRecovery handles the HD address recovery workflow
-func processHDAddressRecovery(csvPath string, ecdsaSK, eddsaSK []byte) error {
+// confirmed is -confirm-plaintext: the user agreed in advance to the plain-text output.
+func processHDAddressRecovery(csvPath string, ecdsaSK, eddsaSK []byte, confirmed bool) error {
 	fmt.Printf("\n%s%sHD Address Recovery%s\n", ui.AnsiCodes["bold"], ui.AnsiCodes["cyan"], ui.AnsiCodes["reset"])
 	fmt.Printf("Processing CSV: %s\n", csvPath)
 
@@ -548,17 +551,23 @@ func processHDAddressRecovery(csvPath string, ecdsaSK, eddsaSK []byte) error {
 		return err
 	}
 
-	// The output CSV holds private keys in plain text: say so before anything is written, and say
-	// louder when it is going to a folder that is likely to be copied off the machine.
+	// The output CSV holds private keys in plain text: say so before anything is written, say
+	// louder when it is going to a folder that is likely to be copied off the machine, and write
+	// nothing without a yes (or -confirm-plaintext). No terminal to ask on, or end of input, is a no.
 	outputPath := hd.DeriveOutputPath(csvPath)
 	shownPath := outputPath
 	if abs, err := filepath.Abs(outputPath); err == nil {
 		shownPath = abs
 	}
 	fmt.Println(ui.PlainTextf("⚠ %s will hold the derived private keys in plain text. Keep it on this machine, move the funds, then delete it.", shownPath))
-	if what, risky := fileutils.RiskyLocation(outputPath); risky {
+	what, risky := fileutils.RiskyLocation(outputPath)
+	if risky {
 		fmt.Println(ui.PlainTextf("⚠ It is in what looks like %s, which may be copied off this machine. Move it to a folder that is not synced or shared.", what))
-		// Nothing is created there without a yes. No terminal to ask on, or end of input, is a no.
+	}
+	if !confirmed {
+		if !risky {
+			what = ""
+		}
 		if ok, err := confirmPlaintextExport(shownPath, what); err != nil || !ok {
 			return errPlaintextDeclined
 		}

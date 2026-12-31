@@ -318,9 +318,8 @@ func TestHDAddressRecovery_WarnsBeforeWriting(t *testing.T) {
 	outputCSV := filepath.Join(dir, "addresses_recovered.csv")
 	require.NoError(t, os.WriteFile(outputCSV, []byte("keep me"), 0o600))
 
-	stubConfirm(t, true, nil)
 	var err error
-	out := captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil) })
+	out := captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil, true) })
 	require.ErrorIs(t, err, fileutils.ErrExists)
 	require.Equal(t, 1, strings.Count(err.Error(), "failed to write output CSV"), err.Error())
 	require.Contains(t, out, outputCSV+" will hold the derived private keys in plain text")
@@ -371,7 +370,7 @@ func TestHDAddressRecovery_AsksBeforeWritingToASyncedFolder(t *testing.T) {
 			dir, inputCSV := writeSyncedHDInput(t)
 			asked := stubConfirm(t, tc.ok, tc.err)
 			var err error
-			out := captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil) })
+			out := captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil, false) })
 			require.ErrorIs(t, err, errPlaintextDeclined)
 			require.Equal(t, 1, *asked)
 			require.Contains(t, out, "what looks like a Dropbox folder")
@@ -386,23 +385,36 @@ func TestHDAddressRecovery_AsksBeforeWritingToASyncedFolder(t *testing.T) {
 		dir, inputCSV := writeSyncedHDInput(t)
 		asked := stubConfirm(t, true, nil)
 		var err error
-		captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil) })
+		captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil, false) })
 		require.NoError(t, err)
 		require.Equal(t, 1, *asked)
 		require.FileExists(t, filepath.Join(dir, "addresses_recovered.csv"))
 	})
 }
 
-// A folder that does not look synced or shared is written without a question, as before.
-func TestHDAddressRecovery_DoesNotAskForAnOrdinaryFolder(t *testing.T) {
-	dir := t.TempDir()
-	inputCSV := filepath.Join(dir, "addresses.csv")
-	xpub := generateTestXpub(t, testMasterECDSASK, "secp256k1")
-	require.NoError(t, os.WriteFile(inputCSV, []byte("address,xpub,path,algorithm,curve,flags\n"+
-		"eth_derived,"+xpub+",m/44/60/0/0/0,ECDSA,secp256k1,0\n"), 0o600))
+// Every plain-text output is asked for, also in an ordinary folder; -confirm-plaintext answers in
+// advance, and nothing is asked then.
+func TestHDAddressRecovery_AsksInAnOrdinaryFolderToo(t *testing.T) {
+	write := func(t *testing.T) (string, string) {
+		dir := t.TempDir()
+		inputCSV := filepath.Join(dir, "addresses.csv")
+		xpub := generateTestXpub(t, testMasterECDSASK, "secp256k1")
+		require.NoError(t, os.WriteFile(inputCSV, []byte("address,xpub,path,algorithm,curve,flags\n"+
+			"eth_derived,"+xpub+",m/44/60/0/0/0,ECDSA,secp256k1,0\n"), 0o600))
+		return dir, inputCSV
+	}
+
+	dir, inputCSV := write(t)
 	asked := stubConfirm(t, false, nil)
 	var err error
-	captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil) })
+	captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil, false) })
+	require.ErrorIs(t, err, errPlaintextDeclined)
+	require.Equal(t, 1, *asked)
+	require.NoFileExists(t, filepath.Join(dir, "addresses_recovered.csv"))
+
+	dir, inputCSV = write(t)
+	asked = stubConfirm(t, false, nil)
+	captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil, true) })
 	require.NoError(t, err)
 	require.Zero(t, *asked)
 	require.FileExists(t, filepath.Join(dir, "addresses_recovered.csv"))
