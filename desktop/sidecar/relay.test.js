@@ -257,7 +257,7 @@ describe('relay with the Go sidecar', () => {
   it('passes warnings with an operation error', async () => {
     const s = await started();
     await s.addInputs([abs('a.json')]);
-    await assert.rejects(s.verify(), (e) => e instanceof SidecarError && e.code === 'wrong_mnemonic' && Array.isArray(e.warnings));
+    await assert.rejects(s.verify(), (e) => e instanceof SidecarError && e.code === 'mnemonic_required' && Array.isArray(e.warnings));
     await s.close();
   });
 

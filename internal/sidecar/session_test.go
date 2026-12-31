@@ -264,7 +264,7 @@ func TestFullFlow(t *testing.T) {
 	}
 	h.opError(protocol.OpVerify, map[string]any{}, protocol.CodeKeyRequired)
 	h.ok(protocol.OpAddKeyFile, map[string]any{"path": abs("vs.pem")}, nil)
-	h.opError(protocol.OpVerify, map[string]any{}, protocol.CodeWrongMnemonic)
+	h.opError(protocol.OpVerify, map[string]any{}, protocol.CodeMnemonicRequired)
 	h.opError(protocol.OpSetMnemonic, map[string]any{"input": added.Inputs[2].ID, "mnemonic": b64("a b")}, protocol.CodeMnemonicNotNeeded)
 	h.opError(protocol.OpSetMnemonic, map[string]any{"input": added.Inputs[0].ID, "mnemonic": b64("one")}, protocol.CodeInvalidMnemonic)
 	h.ok(protocol.OpSetMnemonic, map[string]any{"input": added.Inputs[0].ID, "mnemonic": b64("legal winner")}, nil)

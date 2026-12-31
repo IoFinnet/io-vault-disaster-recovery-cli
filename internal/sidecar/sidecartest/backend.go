@@ -10,8 +10,9 @@
 //     any other file is one legacy input. A path whose base name starts with "bad" is refused as
 //     unsupported_input.
 //   - set_mnemonic: the phrase must be at least two words (invalid_mnemonic otherwise).
-//   - verify: every input that needs a phrase must have one, and a phrase starting with "wrong"
-//     fails as wrong_mnemonic. A dr input needs a key file. Lists vault VaultID.
+//   - verify: every input that needs a phrase must have one (mnemonic_required otherwise), and a
+//     phrase starting with "wrong" fails as wrong_mnemonic. A dr input needs a key file. Lists vault
+//     VaultID.
 //   - recover: VaultID recovers; SlowVaultID blocks until cancelled; anything else is unknown_vault.
 package sidecartest
 
@@ -192,7 +193,7 @@ func (b *Backend) checkInputs() error {
 	for _, in := range b.inputs {
 		switch {
 		case in.NeedsMnemonic && in.mnemonic == nil:
-			return protocol.OpError(protocol.CodeWrongMnemonic, "no phrase for %s", in.Name)
+			return protocol.OpError(protocol.CodeMnemonicRequired, "no phrase for %s", in.Name)
 		case in.NeedsMnemonic && bytes.HasPrefix(in.mnemonic, []byte("wrong")):
 			return protocol.OpError(protocol.CodeWrongMnemonic, "the phrase does not decrypt %s", in.Name)
 		}

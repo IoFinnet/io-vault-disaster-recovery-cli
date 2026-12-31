@@ -216,19 +216,21 @@ and offers to start again.
 
 | Code | Meaning |
 |---|---|
-| `bad_path` | path not absolute; a network, UNC, device or NT namespace path (`\\server\share`, `//server/share`, `\\?\`, `\\.\`, `\??\`); not a regular file; unreadable. Mapped network drives are checked when the file is opened. |
+| `bad_path` | path not absolute; a network, UNC, device or NT namespace path (`\\server\share`, `//server/share`, `\\?\`, `\\.\`, `\??\`); not a regular file; unreadable. A path that leads to a network share (a mapped drive, a link or junction, an NFS or SMB mount) is refused when the file is added and each time it is read. |
 | `unsupported_input` | not a backup format the tool reads |
 | `input_limit` | an input breaks a size or count limit |
 | `unknown_input` | `set_mnemonic` names an input that was not added |
 | `mnemonic_not_needed` | the input is decrypted with an ML-KEM key, not a mnemonic |
 | `invalid_mnemonic` | not a valid BIP-39 phrase |
 | `wrong_mnemonic` | the phrase does not decrypt that input |
+| `mnemonic_required` | `verify` or `recover` while an input that needs a phrase has none |
 | `bad_key_file` | the ML-KEM private key file cannot be read or parsed |
 | `key_required` | a `.dr` input needs an ML-KEM private key that has not been added |
 | `wrong_key` | no added key decrypts a `.dr` input |
 | `no_inputs` | `verify` or `recover` before any input was added |
 | `unknown_vault` | `recover` names a vault the inputs do not hold |
 | `not_enough_shares` | fewer shares than the threshold |
+| `threshold_required` | `recover` without `threshold` for a vault whose inputs carry none (a version 4 mobile backup) |
 | `ambiguous_reshare` | the inputs hold more than one candidate reshare; pass `requestId` |
 | `key_mismatch` | a reconstructed public key differs from the one in a share (SR-31) |
 | `unknown_handle` | the handle is unknown or expired |

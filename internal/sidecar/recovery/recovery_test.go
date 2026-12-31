@@ -177,7 +177,7 @@ func TestPhraseErrors(t *testing.T) {
 
 	require.NoError(t, b.SetMnemonic(ctx, ins[0].ID, []byte(mmNewBvn)))
 	_, _, err = b.Verify(ctx)
-	assert.Equal(t, protocol.CodeWrongMnemonic, opCode(t, err), "new_x2q.json has no phrase yet")
+	assert.Equal(t, protocol.CodeMnemonicRequired, opCode(t, err), "new_x2q.json has no phrase yet")
 
 	// A valid phrase from another backup: whitespace is normalised, decryption fails.
 	require.NoError(t, b.SetMnemonic(ctx, ins[1].ID, []byte("  "+mmNewU44+"\n")))
@@ -434,12 +434,12 @@ func TestMobileVaultWithoutThresholdNeedsOne(t *testing.T) {
 	}
 	// The 2 above came from a .dr file for the same vault; a v4 mobile vault never borrows it.
 	_, err := reconstruct(res, vault, 0)
-	assert.Equal(t, protocol.CodeInternal, opCode(t, err))
+	assert.Equal(t, protocol.CodeThresholdRequired, opCode(t, err))
 	assert.Contains(t, err.Error(), "enter the vault's threshold")
 
 	res.Vaults[vault].Quroum = 0
 	res.MobileVaults[vault] = false
 	_, err = reconstruct(res, vault, 0)
-	assert.Equal(t, protocol.CodeInternal, opCode(t, err))
+	assert.Equal(t, protocol.CodeThresholdRequired, opCode(t, err))
 	assert.Contains(t, err.Error(), "has no threshold")
 }

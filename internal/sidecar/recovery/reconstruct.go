@@ -40,7 +40,7 @@ func reconstruct(res *recoverypipeline.Result, vaultID string, thresholdOverride
 	// A mobile vault's threshold comes from its own file (v5) or the user, never from a .dr file
 	// that covers the same vault. A v4 mobile backup carries none.
 	if res.MobileVaults[vaultID] && !res.MobileFileThreshold[vaultID] && thresholdOverride <= 0 {
-		return nil, protocol.OpError(protocol.CodeInternal,
+		return nil, protocol.OpError(protocol.CodeThresholdRequired,
 			"the mobile backup of vault %s carries no threshold: enter the vault's threshold", vaultID)
 	}
 	threshold := vault.Quroum
@@ -48,7 +48,7 @@ func reconstruct(res *recoverypipeline.Result, vaultID string, thresholdOverride
 		threshold = thresholdOverride
 	}
 	if threshold < 1 {
-		return nil, protocol.OpError(protocol.CodeInternal, "vault %s has no threshold: enter the vault's threshold", vaultID)
+		return nil, protocol.OpError(protocol.CodeThresholdRequired, "vault %s has no threshold: enter the vault's threshold", vaultID)
 	}
 	if len(sharesECDSA) < threshold {
 		return nil, protocol.OpError(protocol.CodeNotEnoughShares,
@@ -111,10 +111,13 @@ func publicData(res *recoverypipeline.Result, vaultID string, threshold int, ecS
 		edPub   []byte
 	)
 	if edSK != nil {
-		_, pub, err := edwards.PrivKeyFromScalar(edSK)
+		priv, pub, err := edwards.PrivKeyFromScalar(edSK)
 		if err != nil {
 			return nil, err
 		}
+		// The library keeps its own copy of the scalar; edSK is what the key keeps. The copies its
+		// scalar multiplication makes inside the library cannot be reached.
+		wipeInt(priv.GetD())
 		if edPoint, err = crypto.NewECPoint(tss.Edwards(), pub.X, pub.Y); err != nil {
 			return nil, err
 		}

@@ -96,8 +96,8 @@ func IsProtocolCode(code string) bool {
 func IsOperationCode(code string) bool {
 	switch code {
 	case CodeBadPath, CodeUnsupportedInput, CodeInputLimit, CodeUnknownInput, CodeMnemonicNotNeeded,
-		CodeInvalidMnemonic, CodeWrongMnemonic, CodeBadKeyFile, CodeKeyRequired, CodeWrongKey, CodeNoInputs,
-		CodeUnknownVault, CodeNotEnoughShares, CodeAmbiguousReshare, CodeKeyMismatch, CodeUnknownHandle,
+		CodeInvalidMnemonic, CodeWrongMnemonic, CodeMnemonicRequired, CodeBadKeyFile, CodeKeyRequired, CodeWrongKey, CodeNoInputs,
+		CodeUnknownVault, CodeNotEnoughShares, CodeThresholdRequired, CodeAmbiguousReshare, CodeKeyMismatch, CodeUnknownHandle,
 		CodeExportExists, CodeExportFailed, CodeCancelled, CodeInternal:
 		return true
 	}
@@ -113,12 +113,14 @@ const (
 	CodeMnemonicNotNeeded = "mnemonic_not_needed"
 	CodeInvalidMnemonic   = "invalid_mnemonic"
 	CodeWrongMnemonic     = "wrong_mnemonic"
+	CodeMnemonicRequired  = "mnemonic_required"
 	CodeBadKeyFile        = "bad_key_file"
 	CodeKeyRequired       = "key_required"
 	CodeWrongKey          = "wrong_key"
 	CodeNoInputs          = "no_inputs"
 	CodeUnknownVault      = "unknown_vault"
 	CodeNotEnoughShares   = "not_enough_shares"
+	CodeThresholdRequired = "threshold_required"
 	CodeAmbiguousReshare  = "ambiguous_reshare"
 	CodeKeyMismatch       = "key_mismatch"
 	CodeUnknownHandle     = "unknown_handle"
