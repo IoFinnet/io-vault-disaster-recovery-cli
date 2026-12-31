@@ -647,3 +647,44 @@ func getProjectRoot(t *testing.T) string {
 		dir = parent
 	}
 }
+
+// Two entries at the same path are refused before anything is extracted, also when their
+// content is the same and when the paths differ only in case: which one is meant is ambiguous.
+func TestProcessZipFile_DuplicatePath(t *testing.T) {
+	for name, entries := range map[string][2]string{
+		"same path":         {"a/share.json", "a/share.json"},
+		"same path by case": {"a/share.json", "A/SHARE.json"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			zipPath := filepath.Join(t.TempDir(), "dup.zip")
+			zipFile, err := os.Create(zipPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			zipWriter := zip.NewWriter(zipFile)
+			for _, e := range entries {
+				w, err := zipWriter.Create(e)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := w.Write([]byte(`{"same":true}`)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := zipWriter.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := zipFile.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			extracted, err := ProcessZipFile(zipPath)
+			if err == nil || !strings.Contains(err.Error(), "two entries at the same path") {
+				t.Fatalf("ProcessZipFile() = %v, %v; want a duplicate path error", extracted, err)
+			}
+			if len(extracted) != 0 {
+				t.Fatalf("extracted %v before refusing", extracted)
+			}
+		})
+	}
+}

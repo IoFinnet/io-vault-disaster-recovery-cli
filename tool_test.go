@@ -1254,7 +1254,7 @@ xrpl_derived,` + eddsaXpub + `,m/44/144/0/0,EDDSA,Edwards25519,0
 	require.NoError(t, err)
 
 	// Step 3: Run HD address recovery
-	err = processHDAddressRecovery(inputCSV, ecSK, edSK)
+	err = processHDAddressRecovery(inputCSV, ecSK, edSK, true)
 	require.NoError(t, err)
 
 	// Step 4: Verify output file was created
@@ -1418,7 +1418,7 @@ eth_1,` + ecdsaXpub + `,m/44/60/0/0/0,ECDSA,secp256k1,0
 	require.NoError(t, err)
 
 	// Run HD recovery - should succeed with nil EdDSA key
-	err = processHDAddressRecovery(inputCSV, ecSK, edSK)
+	err = processHDAddressRecovery(inputCSV, ecSK, edSK, true)
 	require.NoError(t, err)
 
 	// Verify output
@@ -1454,7 +1454,7 @@ xrpl_1,xpub661MyMwAqRbcEZ6F7ZYpZTTdD8ToN2UCzBt5jjXxBm3y4jwbUJncoqTbB4zY28NpWEvDs
 	require.NoError(t, err)
 
 	// Run HD recovery - should fail due to missing EdDSA key
-	err = processHDAddressRecovery(inputCSV, ecSK, edSK)
+	err = processHDAddressRecovery(inputCSV, ecSK, edSK, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "missing master key")
 }
@@ -1484,7 +1484,7 @@ test_addr,` + ecdsaXpub + `,m/44/60/0/0/0,ECDSA,secp256k1,0
 		err = os.WriteFile(inputCSV, []byte(csvContent), 0644)
 		require.NoError(t, err)
 
-		err = processHDAddressRecovery(inputCSV, ecSK, edSK)
+		err = processHDAddressRecovery(inputCSV, ecSK, edSK, true)
 		require.NoError(t, err)
 
 		outputCSV := filepath.Join(tmpDir, "input_recovered.csv")
@@ -1671,7 +1671,7 @@ xrpl_derived,` + eddsaXpub + `,m/44/144/0/0,EDDSA,Edwards25519,0
 	t.Log("```")
 
 	// Run HD recovery
-	err = processHDAddressRecovery(inputCSV, ecSK, edSK)
+	err = processHDAddressRecovery(inputCSV, ecSK, edSK, true)
 	require.NoError(t, err)
 
 	// Read output
