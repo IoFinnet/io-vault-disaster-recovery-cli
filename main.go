@@ -541,15 +541,19 @@ func processHDAddressRecovery(csvPath string, ecdsaSK, eddsaSK []byte) error {
 		return err
 	}
 
-	// Write output CSV. It holds private keys in plain text: say so, and say louder when it is
-	// going to a folder that is likely to be copied off the machine.
+	// The output CSV holds private keys in plain text: say so before anything is written, and say
+	// louder when it is going to a folder that is likely to be copied off the machine.
 	outputPath := hd.DeriveOutputPath(csvPath)
-	if err := hd.WriteCSV(outputPath, derivedRecords); err != nil {
-		return fmt.Errorf("failed to write output CSV: %w", err)
+	shownPath := outputPath
+	if abs, err := filepath.Abs(outputPath); err == nil {
+		shownPath = abs
 	}
-	fmt.Println(ui.PlainTextf("⚠ %s holds the derived private keys in plain text. Keep it on this machine, move the funds, then delete it.", outputPath))
+	fmt.Println(ui.PlainTextf("⚠ %s will hold the derived private keys in plain text. Keep it on this machine, move the funds, then delete it.", shownPath))
 	if what, risky := fileutils.RiskyLocation(outputPath); risky {
 		fmt.Println(ui.PlainTextf("⚠ It is in what looks like %s, which may be copied off this machine. Move it to a folder that is not synced or shared.", what))
+	}
+	if err := hd.WriteCSV(outputPath, derivedRecords); err != nil {
+		return err // already says "failed to write output CSV"
 	}
 
 	fmt.Printf("%s%sSuccess!%s Recovered %d HD-derived keys to: %s\n",
