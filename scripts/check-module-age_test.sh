@@ -80,8 +80,13 @@ grep -q "first lists it" "$work/out"
 run 1 "example.com/young v0.2.0 h1:x="
 grep -q "proxy time" "$work/out"
 run 0 "example.com/retagged v1.1.0 h1:x=" "example.com/retagged v1.1.0 fixes an advisory"
+run 0 "example.com/young v0.2.0 h1:x=" "example.com/young v0.2.0 fixes an advisory"
+# An exception line without a reason does not count.
+run 1 "example.com/retagged v1.1.0 h1:x=" "example.com/retagged v1.1.0   "
 run 1 "example.com/old v1.0.0 h1:x=" "" "http://127.0.0.1:1/index"
 grep -q "Could not read the module index" "$work/out"
+# A listed version needs no index lookup, so it goes in while the index cannot be read.
+run 0 "example.com/old v1.0.0 h1:x=" "example.com/old v1.0.0 fixes an advisory" "http://127.0.0.1:1/index"
 # One slice over the whole week, pages of three lines: a malformed line on the second page fails
 # the check instead of ending the scan early and passing the retagged version.
 paged_env=(INDEX_PAGE_LIMIT=$page_limit INDEX_SLICE_SECS=$((7 * day)))

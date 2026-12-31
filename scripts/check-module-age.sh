@@ -33,8 +33,9 @@ status=0
 # The module proxy wants upper-case letters as "!" plus the lower-case letter.
 escape() { sed -E 's/([A-Z])/!\L\1/g' <<<"$1"; }
 
-excepted() {
-	[[ -f $exceptions ]] && grep -qE "^$(sed 's/[.[\*^$/]/\\&/g' <<<"$1")[[:space:]]+$(sed 's/[.[\*^$/+]/\\&/g' <<<"$2")([[:space:]]|$)" "$exceptions"
+# A line counts only with a reason after the version.
+excepted() { # module version
+	[[ -f $exceptions ]] && awk -v m="$1" -v v="$2" '$1 == m && $2 == v && NF > 2 { found = 1 } END { exit !found }' "$exceptions"
 }
 
 too_new() { # module version reason
@@ -72,6 +73,10 @@ while read -r mod ver; do
 	fi
 	if (($(date -u -d "$published" +%s) > cutoff)); then
 		too_new "$mod" "$ver" "its proxy time is $published"
+	elif excepted "$mod" "$ver"; then
+		# Listed and reviewed already, so the index is not read for it, and an index outage does
+		# not block it.
+		echo "allowed $mod $ver (listed in $exceptions; its first appearance was not looked up)"
 	else
 		to_check+="$mod $ver"$'\n'
 	fi
