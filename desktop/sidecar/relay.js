@@ -687,7 +687,8 @@ function checkVerify(r) {
   for (const v of r.vaults) {
     if (!isPlainObject(v) || !matches(v.id, ASCII_RE)) return 'bad vault id';
     if (!isText(v.name)) return 'bad vault name';
-    if (!Number.isInteger(v.threshold) || v.threshold < 1 || v.threshold > MAX_THRESHOLD) return 'bad vault threshold';
+    // 0: no input carries the threshold (a version 4 mobile backup); recover needs it passed.
+    if (!Number.isInteger(v.threshold) || v.threshold < 0 || v.threshold > MAX_THRESHOLD) return 'bad vault threshold';
     if (!Number.isInteger(v.shares) || v.shares < 0 || v.shares > MAX_INPUTS) return 'bad vault shares';
     if (!Array.isArray(v.curves) || !v.curves.every((c) => CURVES.includes(c)) || new Set(v.curves).size !== v.curves.length) {
       return 'bad vault curves';

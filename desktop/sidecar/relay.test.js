@@ -477,7 +477,8 @@ describe('relay checks every response', () => {
     ['add_key_file, a bad id', (s) => s.addKeyFile('/k.pem'), { id: 'NOT-AN-ID' }],
     ['verify, vaults not a list', (s) => s.verify(), { vaults: {} }],
     ['verify, a vault id that is not printable ASCII', (s) => s.verify(), { vaults: [{ ...VAULT_ROW, id: 'v\n' }] }],
-    ['verify, a threshold out of range', (s) => s.verify(), { vaults: [{ ...VAULT_ROW, threshold: 0 }] }],
+    ['verify, a negative threshold', (s) => s.verify(), { vaults: [{ ...VAULT_ROW, threshold: -1 }] }],
+    ['verify, a threshold over the limit', (s) => s.verify(), { vaults: [{ ...VAULT_ROW, threshold: 1001 }] }],
     ['verify, shares not an integer', (s) => s.verify(), { vaults: [{ ...VAULT_ROW, shares: 1.5 }] }],
     ['verify, an unknown curve', (s) => s.verify(), { vaults: [{ ...VAULT_ROW, curves: ['p256'] }] }],
     ['verify, a curve twice', (s) => s.verify(), { vaults: [{ ...VAULT_ROW, curves: ['ed25519', 'ed25519'] }] }],
@@ -497,6 +498,8 @@ describe('relay checks every response', () => {
       [(s) => s.addInputs(['/a.json']), { inputs: [{ ...INPUT, ...extra }], ...extra }, { inputs: [INPUT] }],
       [(s) => s.addKeyFile('/k.pem'), { id: 'b'.repeat(32), ...extra }, { id: 'b'.repeat(32) }],
       [(s) => s.verify(), { vaults: [{ ...VAULT_ROW, ...extra }], ...extra }, { vaults: [VAULT_ROW] }],
+      // A version 4 mobile backup carries no threshold: 0 passes, recover needs it as an argument.
+      [(s) => s.verify(), { vaults: [{ ...VAULT_ROW, threshold: 0 }] }, { vaults: [{ ...VAULT_ROW, threshold: 0 }] }],
       [(s) => s.setMnemonic('a'.repeat(32), utf8('legal winner')), extra, {}],
       [(s) => s.reset(), extra, {}],
     ]) {

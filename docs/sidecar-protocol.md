@@ -331,8 +331,9 @@ result: {"vaults": [{"id": "cm3…", "name": "Treasury", "threshold": 2, "shares
 ```
 
 `shares` counts the distinct shares found for the vault, 0 to 4,096. `id` is a vault id (as for
-`recover`), `name` at most 4,096 UTF-16 code units, `threshold` 1 to 1,000, and `curves` lists each
-of `secp256k1` and `ed25519` at most once. One result lists at most 4,096 vaults. Errors name the
+`recover`), `name` at most 4,096 UTF-16 code units, `threshold` 0 to 1,000, and `curves` lists each
+of `secp256k1` and `ed25519` at most once. `threshold` is 0 when no input carries it (a version 4
+mobile backup): `recover` then needs it passed as an argument. One result lists at most 4,096 vaults. Errors name the
 input that failed.
 
 ### `recover`
