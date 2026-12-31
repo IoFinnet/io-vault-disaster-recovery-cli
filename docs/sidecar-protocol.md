@@ -87,7 +87,9 @@ answered with `id` 0; no other response has `id` 0.
 
 A response body is 2 bytes to 16 MiB. A response has only the fields shown (`warnings` is
 optional), and `error` has only `code` and `message`. The main process also checks each
-operation's result where it matters: `hello` picked version 1; `recover` returned exactly the
+operation's result: every field listed for it is there, of its type and in the form given under
+the operation, and it hands on only those fields, so one the sidecar adds by mistake never reaches
+the UI (SR-19). In particular, `hello` picked version 1; `recover` returned exactly the
 fields listed for it, every key behind a handle, and each field in the form it claims (a
 compressed secp256k1 public key, a `0x` address, base58 addresses), which catches a private key put
 in a public field by mistake where the forms differ (SR-19); `reveal`
@@ -257,7 +259,9 @@ result: {"version": 1, "tool": "7.1.0", "maxRequestBytes": 65536, "maxResponseBy
 ```
 
 `versions` lists 1 to 8 versions the main process speaks. The sidecar picks the highest it also
-speaks, or answers `unsupported_version` and exits. `tool` is the recovery tool's version.
+speaks, or answers `unsupported_version` and exits. `tool` is the recovery tool's version, 0 to 256
+printable ASCII characters. `maxRequestBytes` and `maxResponseBytes` are the frame limits of the
+version picked: for version 1, exactly the values shown.
 
 ### `add_inputs`
 
@@ -272,7 +276,9 @@ result: {"inputs": [{"id": "9f2c…", "name": "signer-a.json", "source": "backup
 One input is listed for each file that is decrypted on its own: a JSON backup, a `.dr` file, a
 Virtual Signer bundle, or each JSON or `.dr` file inside a plain ZIP. `name` is the file's name;
 `source` is the name of the file the user picked, when that was an archive. `kind` is one of
-`legacy`, `mobile`, `dr`, `bundle`. `needsMnemonic` is true for JSON backups.
+`legacy`, `mobile`, `dr`, `bundle`. `needsMnemonic` is true for JSON backups. `id` is an input id,
+different for each input; `name` and `source` are at most 4,096 UTF-16 code units; one result lists
+at most 4,096 inputs.
 
 ### `set_mnemonic`
 
@@ -295,7 +301,8 @@ args:   {"path": "/home/user/keys/vs.pem"}
 result: {"id": "41ab…"}
 ```
 
-The sidecar reads and parses the file at once and keeps the key in memory.
+The sidecar reads and parses the file at once and keeps the key in memory. `id` has the form of an
+input id.
 
 ### `verify`
 
@@ -307,7 +314,10 @@ args:   {}
 result: {"vaults": [{"id": "cm3…", "name": "Treasury", "threshold": 2, "shares": 3, "curves": ["secp256k1", "ed25519"]}]}
 ```
 
-`shares` counts the distinct shares found for the vault. Errors name the input that failed.
+`shares` counts the distinct shares found for the vault, 0 to 4,096. `id` is a vault id (as for
+`recover`), `name` at most 4,096 UTF-16 code units, `threshold` 1 to 1,000, and `curves` lists each
+of `secp256k1` and `ed25519` at most once. One result lists at most 4,096 vaults. Errors name the
+input that failed.
 
 ### `recover`
 
@@ -403,4 +413,4 @@ result: {}
 - No result has a field named `warnings`: that name belongs to the envelope.
 - New result fields may be added within a version, except to the results of `recover`, `reveal`,
   `export` and `cancel`: the main process accepts exactly the fields listed for those, so adding
-  one needs a new version. Elsewhere it ignores fields it does not know.
+  one needs a new version. Elsewhere it drops fields it does not know (see [Envelope](#envelope)).

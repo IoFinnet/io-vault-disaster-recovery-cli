@@ -202,7 +202,7 @@ export class Sidecar {
       // Array.from turns holes into undefined, which the check then refuses; forEach would skip them.
       const list = Array.from(paths);
       list.forEach((p) => checkPath(p, 'path'));
-      return this.#request('add_inputs', () => ({ paths: list }));
+      return this.#request('add_inputs', () => ({ paths: list }), checkAddInputs);
     });
   }
 
@@ -214,7 +214,7 @@ export class Sidecar {
     return guard(() => {
       checkId(inputId, 'inputId');
       checkSecret(mnemonic, 'mnemonic');
-      return this.#request('set_mnemonic', () => ({ input: inputId, mnemonic: takeSecret(mnemonic) }));
+      return this.#request('set_mnemonic', () => ({ input: inputId, mnemonic: takeSecret(mnemonic) }), checkEmpty);
     });
   }
 
@@ -222,12 +222,12 @@ export class Sidecar {
   addKeyFile(path) {
     return guard(() => {
       checkPath(path, 'path');
-      return this.#request('add_key_file', () => ({ path }));
+      return this.#request('add_key_file', () => ({ path }), checkAddKeyFile);
     });
   }
 
   verify() {
-    return this.#request('verify', () => ({}));
+    return this.#request('verify', () => ({}), checkVerify);
   }
 
   /** @param {{vault: string, requestId?: string, threshold?: number}} args */
@@ -279,7 +279,7 @@ export class Sidecar {
   }
 
   reset() {
-    return this.#request('reset', () => ({}));
+    return this.#request('reset', () => ({}), checkEmpty);
   }
 
   /**
@@ -504,13 +504,13 @@ export class Sidecar {
     }
 
     if (msg.ok) {
-      const bad = target.check?.(msg.result);
-      if (bad) {
-        this.#kill(`malformed result: ${bad}`);
+      const result = target.check(msg.result);
+      if (typeof result === 'string') {
+        this.#kill(`malformed result: ${result}`);
         target.reject(this.#stopped);
         return;
       }
-      target.resolve(msg.warnings ? Object.assign(msg.result, { warnings: msg.warnings }) : msg.result);
+      target.resolve(msg.warnings ? Object.assign(result, { warnings: msg.warnings }) : result);
       return;
     }
     if (PROTOCOL_ERROR_CODES.includes(msg.error.code)) {
@@ -566,9 +566,9 @@ export class Sidecar {
 const RESPONSE_KEYS_OK = new Set(['v', 'id', 'ok', 'result', 'warnings']);
 const RESPONSE_KEYS_ERR = new Set(['v', 'id', 'ok', 'error', 'warnings']);
 
-/** Returns why msg is not a well-formed response envelope, or null. */
 export { isUtf8 as _isUtf8ForTests };
 
+/** Returns why msg is not a well-formed response envelope, or null. */
 export function checkResponse(msg) {
   if (!isPlainObject(msg)) return 'not an object';
   if (msg.v !== PROTOCOL_VERSION) return 'wrong version';
@@ -618,16 +618,70 @@ function isNote(v) {
 // either, and a sidecar that did is already trusted with the keys. Invalid UTF-8 is refused.
 const utf8Strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
+// Result checks. Each returns why the result is wrong, as a string, or the result to hand to the
+// caller. Where the protocol lets a version add result fields, the result handed on holds only the
+// fields listed in docs/sidecar-protocol.md, each in its form; the rest are dropped, so a field
+// the sidecar adds by mistake never reaches the UI (SR-19). recover, reveal, export and cancel
+// accept exactly their listed fields.
+
+const INPUT_KINDS = Object.freeze(['legacy', 'mobile', 'dr', 'bundle']);
+const CURVES = Object.freeze(['secp256k1', 'ed25519']);
+const MAX_INPUTS = 4096;
+const ASCII_RE = /^[\x20-\x7e]{1,256}$/;
+
 function checkHello(r) {
   if (r.version !== PROTOCOL_VERSION) return `hello picked version ${JSON.stringify(r.version)}`;
-  return null;
+  if (typeof r.tool !== 'string' || !/^[\x20-\x7e]{0,256}$/.test(r.tool)) return 'bad tool version';
+  if (r.maxRequestBytes !== MAX_REQUEST_BYTES || r.maxResponseBytes !== MAX_RESPONSE_BYTES) return 'hello names other frame limits';
+  return pick(r, ['version', 'tool', 'maxRequestBytes', 'maxResponseBytes']);
+}
+
+// set_mnemonic and reset return nothing.
+function checkEmpty() {
+  return {};
+}
+
+function checkAddInputs(r) {
+  if (!Array.isArray(r.inputs) || r.inputs.length > MAX_INPUTS) return 'bad inputs';
+  const ids = new Set();
+  const inputs = [];
+  for (const i of r.inputs) {
+    if (!isPlainObject(i) || !matches(i.id, ID_RE) || ids.has(i.id)) return 'bad input id';
+    if (!isText(i.name) || ('source' in i && !isText(i.source))) return 'bad input name';
+    if (!INPUT_KINDS.includes(i.kind)) return 'bad input kind';
+    if (typeof i.needsMnemonic !== 'boolean') return 'bad needsMnemonic';
+    ids.add(i.id);
+    inputs.push(pick(i, ['id', 'name', 'source', 'kind', 'needsMnemonic']));
+  }
+  return { inputs };
+}
+
+function checkAddKeyFile(r) {
+  if (!matches(r.id, ID_RE)) return 'bad key file id';
+  return { id: r.id };
+}
+
+function checkVerify(r) {
+  if (!Array.isArray(r.vaults) || r.vaults.length > MAX_INPUTS) return 'bad vaults';
+  const vaults = [];
+  for (const v of r.vaults) {
+    if (!isPlainObject(v) || !matches(v.id, ASCII_RE)) return 'bad vault id';
+    if (!isText(v.name)) return 'bad vault name';
+    if (!Number.isInteger(v.threshold) || v.threshold < 1 || v.threshold > MAX_THRESHOLD) return 'bad vault threshold';
+    if (!Number.isInteger(v.shares) || v.shares < 0 || v.shares > MAX_INPUTS) return 'bad vault shares';
+    if (!Array.isArray(v.curves) || !v.curves.every((c) => CURVES.includes(c)) || new Set(v.curves).size !== v.curves.length) {
+      return 'bad vault curves';
+    }
+    vaults.push({ ...pick(v, ['id', 'name', 'threshold', 'shares']), curves: [...v.curves] });
+  }
+  return { vaults };
 }
 
 function checkReveal(r) {
   if (!exactKeys(r, ['secret'])) return 'unexpected fields in reveal';
   // Hex and WIF (base58) are letters and digits only.
   if (typeof r.secret !== 'string' || !/^[0-9A-Za-z]{1,256}$/.test(r.secret)) return 'reveal returned no usable secret';
-  return null;
+  return r;
 }
 
 // recover must return public data and handles only (SR-19): nothing beyond the listed fields.
@@ -662,7 +716,7 @@ function checkRecover(r, requested) {
     if ('xrplAddress' in e && !matches(e.xrplAddress, f.xrplAddress)) return 'bad xrpl address';
     if ('solanaAddress' in e && !matches(e.solanaAddress, f.solanaAddress)) return 'bad solana address';
   }
-  return null;
+  return r;
 }
 
 function matches(v, re) {
@@ -671,7 +725,19 @@ function matches(v, re) {
 
 function checkExport(r, requested) {
   if (!exactKeys(r, ['path']) || r.path !== requested) return 'export result names another path';
-  return null;
+  return r;
+}
+
+// A file or vault name: a string of at most MAX_TEXT UTF-16 code units, as for error texts.
+function isText(v) {
+  return typeof v === 'string' && v.length <= MAX_TEXT;
+}
+
+// A copy of obj with only the listed keys it has.
+function pick(obj, keys) {
+  const out = {};
+  for (const k of keys) if (Object.hasOwn(obj, k)) out[k] = obj[k];
+  return out;
 }
 
 // True if obj is a plain object with every key in required and no key outside required+optional.
@@ -684,7 +750,7 @@ function exactKeys(obj, required, optional = []) {
 
 function checkCancel(r) {
   if (!exactKeys(r, ['cancelled']) || typeof r.cancelled !== 'boolean') return 'cancel returned no cancelled flag';
-  return null;
+  return r;
 }
 
 // Argument checks, the same limits the sidecar applies (docs/sidecar-protocol.md). The sidecar

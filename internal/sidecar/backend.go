@@ -21,6 +21,9 @@ import (
 //
 // Limits the backend enforces, as input_limit errors: 4,096 inputs and 16 key files per session,
 // and the input file limits of package limits.
+//
+// Results: every field in the form given for its operation in docs/sidecar-protocol.md (ids,
+// kinds, names, thresholds, curves), or the main process stops the session.
 type Backend interface {
 	// AddInputs reads the files at paths (already checked to be absolute local paths) and returns
 	// one Input per file that is decrypted on its own.
