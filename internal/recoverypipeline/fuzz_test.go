@@ -222,7 +222,8 @@ func FuzzExpandBundle(f *testing.F) {
 			return
 		}
 		for _, a := range artifacts {
-			if rel, err := filepath.Rel(out, a.Path); err != nil || strings.HasPrefix(rel, "..") {
+			// ".." or "../x" is outside; a name such as "..dr" is not.
+			if rel, err := filepath.Rel(out, a.Path); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				t.Fatalf("artifact %q outside the extraction directory", a.Path)
 			}
 		}

@@ -16,36 +16,37 @@ import { isAllowedRequest, isTrustedSender } from './guards.js';
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PAGE = 'file:///opt/dr/resources/app/renderer/index.html';
 const DIR = 'file:///opt/dr/resources/app/renderer/';
+// PAGE and DIR are Unix paths, so the tests that use them say the platform is Linux.
 
 describe('isTrustedSender', () => {
   const mainFrame = { url: PAGE };
 
   it('accepts the bundled page in the top frame', () => {
-    assert.equal(isTrustedSender({ senderFrame: mainFrame }, mainFrame, PAGE), true);
+    assert.equal(isTrustedSender({ senderFrame: mainFrame }, mainFrame, PAGE, 'linux'), true);
   });
 
   it('refuses a subframe, even one showing the same page', () => {
-    assert.equal(isTrustedSender({ senderFrame: { url: PAGE } }, mainFrame, PAGE), false);
+    assert.equal(isTrustedSender({ senderFrame: { url: PAGE } }, mainFrame, PAGE, 'linux'), false);
   });
 
   it('refuses the top frame once it shows another URL', () => {
     for (const url of ['file:///opt/dr/resources/app/renderer/other.html', 'file:///tmp/index.html', 'devtools://devtools/bundled/inspector.html', 'https://example.com/']) {
       const frame = { url };
-      assert.equal(isTrustedSender({ senderFrame: frame }, frame, PAGE), false, url);
+      assert.equal(isTrustedSender({ senderFrame: frame }, frame, PAGE, 'linux'), false, url);
     }
   });
 
   it('refuses an event without a frame', () => {
-    assert.equal(isTrustedSender({ senderFrame: null }, mainFrame, PAGE), false);
-    assert.equal(isTrustedSender({}, mainFrame, PAGE), false);
-    assert.equal(isTrustedSender(undefined, mainFrame, PAGE), false);
+    assert.equal(isTrustedSender({ senderFrame: null }, mainFrame, PAGE, 'linux'), false);
+    assert.equal(isTrustedSender({}, mainFrame, PAGE, 'linux'), false);
+    assert.equal(isTrustedSender(undefined, mainFrame, PAGE, 'linux'), false);
   });
 });
 
 describe('isAllowedRequest', () => {
   it('lets the page load its own files only', () => {
-    assert.equal(isAllowedRequest(DIR + 'app.js', DIR, false), true);
-    assert.equal(isAllowedRequest(DIR + 'app.css', DIR, false), true);
+    assert.equal(isAllowedRequest(DIR + 'app.js', DIR, false, 'linux'), true);
+    assert.equal(isAllowedRequest(DIR + 'app.css', DIR, false, 'linux'), true);
     for (const url of [
       'file:///opt/dr/resources/app/main/main.js',
       DIR + '../main/main.js',
@@ -57,13 +58,13 @@ describe('isAllowedRequest', () => {
       'devtools://devtools/bundled/inspector.html',
       undefined,
     ]) {
-      assert.equal(isAllowedRequest(url, DIR, false), false, String(url));
+      assert.equal(isAllowedRequest(url, DIR, false, 'linux'), false, String(url));
     }
   });
 
   it('lets DevTools load its pages only in a development run', () => {
-    assert.equal(isAllowedRequest('devtools://devtools/bundled/inspector.html', DIR, true), true);
-    assert.equal(isAllowedRequest('https://example.com/', DIR, true), false);
+    assert.equal(isAllowedRequest('devtools://devtools/bundled/inspector.html', DIR, true, 'linux'), true);
+    assert.equal(isAllowedRequest('https://example.com/', DIR, true, 'linux'), false);
   });
 });
 
