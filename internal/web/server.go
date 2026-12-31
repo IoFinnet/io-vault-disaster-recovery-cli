@@ -29,6 +29,7 @@ import (
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/solana"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/tempdir"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/wif"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/xrpl"
@@ -40,7 +41,7 @@ import (
 var staticFiles embed.FS
 
 const (
-	tempDirPrefix   = "vault-recovery-web-"
+	tempDirPrefix   = "web-"
 	exportDirPrefix = "vault-recovery-web-export-"
 )
 
@@ -94,7 +95,7 @@ type Server struct {
 // NewServer creates a new http server instance
 func NewServer(config ServerConfig) (*Server, error) {
 	// Create a temporary directory to store uploaded files
-	tempDir, err := os.MkdirTemp("", tempDirPrefix)
+	tempDir, err := tempdir.MkdirTemp(tempDirPrefix)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create temporary directory: %w", err)
 	}
@@ -549,6 +550,10 @@ func parseOverride(r *http.Request, field string) (value int, set bool, err erro
 // field) or pasted PEM text ("privateKey" form field). The web UI stays single-key, so this
 // returns at most one element. Returns nil, nil when neither is supplied, which is fine for a
 // recovery that only involves legacy/mobile JSON inputs.
+// errKeyAfterFiles refuses a private key file that came after enough of the upload to be written
+// to disk by the form parser.
+var errKeyAfterFiles = errors.New("the private key file must come before the backup files in the upload")
+
 func readPrivateKeysPEM(r *http.Request) ([][]byte, error) {
 	if r.MultipartForm != nil {
 		if files := r.MultipartForm.File["privateKeyFile"]; len(files) > 0 {
@@ -557,6 +562,13 @@ func readPrivateKeysPEM(r *http.Request) ([][]byte, error) {
 				return nil, fmt.Errorf("failed to open private key file: %w", err)
 			}
 			defer file.Close()
+			// The form parser keeps the first 10 MiB of an upload in memory and writes the rest to
+			// temporary files outside this run's private directory. A key must never be one of
+			// those: the page sends it first; one that arrives later is removed and refused.
+			if spilled, ok := file.(*os.File); ok {
+				_ = os.Remove(spilled.Name())
+				return nil, errKeyAfterFiles
+			}
 			data, err := limits.ReadAll(file, limits.MaxPEMBytes, "the private key file")
 			if err != nil {
 				return nil, fmt.Errorf("failed to read private key file: %w", err)

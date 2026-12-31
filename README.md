@@ -373,6 +373,27 @@ secrets or two different public keys, or shares carrying different vault public 
 recovery with an error naming both files, whatever order the files are given in. After reconstruction, the public key of the recovered key must match the public key
 in every share used.
 
+## Temporary files
+
+ZIP files and Virtual Signer bundles are extracted into one temporary directory per run,
+`io-dr-<process id>-<random>` in the system temporary directory, readable by you only. What goes
+there is still encrypted (backup JSON and `.dr` files); decrypted shares and keys stay in memory.
+The directory is removed when the run ends, also on SIGINT (Ctrl-C), SIGTERM and when the
+terminal is closed (SIGHUP). A signal during a prompt stops the run there: nothing more is
+recovered or written. After that cleanup the tool ends with the signal itself, as it would without
+the cleanup, so a calling script or supervisor sees what stopped it. A signal the tool was started
+with ignored stays ignored: under `nohup` closing the terminal does not stop it. (Ctrl-C typed at a prompt is
+a key press, not a signal: the run ends with "user aborted" and exit code 1.) If the tool crashes or is killed, the
+next run removes the directory it left (it checks that the process that made it is gone, or that
+the directory has not been touched for a day), and removes directories that versions before this
+one left (`vault-recovery-zip-<number>`, `-bundle-` and `-web-`) once they are a day old. It only
+touches your own directories with exactly those names, and a run's directory only if it holds the
+marker file the tool puts there (`.io-dr-session`), so a folder of yours with a similar name is
+left alone. The
+process check only sees processes on the same machine and in the same container: if several
+containers or machines share one temporary directory under the same user, give each run its own
+`TMPDIR`.
+
 ## Browser UI
 
 The recovery tool includes a browser UI that provides a more user-friendly way to recover your keys. The browser UI runs locally in your browser and requires no internet connection.
@@ -395,6 +416,15 @@ The browser UI provides:
 ### Ethereum & Ethereum-Like Recovery
 
 The tool is able to export a wallet v3 JSON file for import into MetaMask. Set the `-password` flag on the command line to export the `wallet.json`, and make sure it's saved somewhere safe.
+
+The file is created new, readable by you only (mode 600, or an access list for your account alone on Windows). The tool never writes over an existing file or a link at that path, and if writing fails it leaves no partial file. On Linux the data is written to a file with no name, which gets its name only once it is complete: if the tool is killed while writing, the system discards it. Elsewhere (macOS, Windows, and Linux drives without unnamed files, such as FAT, exFAT and network drives) the data is in `dr-export-<random>.partial` in the same folder while it writes, which is then renamed. Ctrl-C, SIGTERM and SIGHUP remove that file, but if the tool is killed outright (SIGKILL, a crash, a power cut) at that moment, it may remain and may hold the key: delete it. Where the drive cannot rename without replacing (exFAT on macOS, FAT on FreeBSD, some network and FUSE drives), the file is written directly instead, still new and removed again if writing fails. FAT and exFAT drives, including most USB sticks, have no owner permissions at all: on them anyone who can read the drive can read the file.
+
+Two known exceptions, kept on purpose so that exports work on macOS, Windows and USB sticks:
+
+- outside Linux's unnamed files, a tool killed outright while writing can leave the `.partial` file above, holding the key, outside the temporary directory that the next run cleans up;
+- on a drive written directly, a tool killed outright while writing can leave an incomplete file under its final name. Open the export (or check its size) before you rely on it, and write it again under a new name if it is broken.
+
+Refusing those destinations instead would refuse exports on macOS and Windows and to most USB sticks.
 
 To import it, open your MetaMask and add an account, then choose the import from file option.
 
@@ -502,6 +532,8 @@ The tool generates a `*_recovered.csv` file containing all original columns plus
 - `wif` - The derived key as a mainnet WIF, for ECDSA/secp256k1 rows only (the API has no Bitcoin testnet chain)
 
 The browser UI shows the same values in its HD table, and "Copy All HD Addresses" includes the `wif` column.
+
+The file holds private keys in plain text. Like the wallet v3 file, it is created new and readable by you only, written the same way (so outside Linux a tool killed outright while writing may leave a `dr-export-<random>.partial` file next to it, holding keys: delete it), and the tool says so, with the file's full path, before it writes it, with an extra warning when the folder looks like a downloads folder or a cloud-synced one (OneDrive, Dropbox, iCloud Drive, Google Drive and others; recognised by folder name only, so check where it is yourself). The tool writes nothing until you confirm, wherever the file goes; without a terminal to ask on it does not write the file, unless you pass `-confirm-plaintext` to agree in advance. Keep it on the recovery machine and delete it once the funds are moved. Cells copied from your input CSV (`address`, `xpub`, `path`) that could run as a spreadsheet formula get a leading apostrophe, so a spreadsheet shows them as text: a cell that starts with `=`, `+`, `-`, `@` (or their fullwidth forms), a tab, a carriage return or other whitespace, and a cell that holds a semicolon, tab or line break, which also become spaces (spreadsheets in some languages split cells at semicolons). No real address, xpub or path looks like that; derived keys and addresses are written unchanged.
 
 Using the derived keys:
 - **EVM**: import `privatekey` into MetaMask, as described in [Ethereum & Ethereum-Like Recovery](#ethereum--ethereum-like-recovery).

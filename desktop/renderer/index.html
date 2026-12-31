@@ -1,0 +1,81 @@
+<!doctype html>
+<!--
+  Copyright (C) 2021 io finnet group, inc.
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Full license text available in LICENSE file in repository root.
+
+  The desktop app's page. A plain working page for the app skeleton (BONY-3592); the PR #76 wizard
+  replaces it. It talks only to window.dr (preload.cjs) and loads nothing remote.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>io.finnet Disaster Recovery</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <header>
+      <h1>io.finnet Disaster Recovery</h1>
+      <p id="info" class="muted"></p>
+      <p id="unisolated" class="banner danger" hidden>
+        Development run without network isolation. Use test data only, never a real recovery phrase.
+      </p>
+    </header>
+
+    <main>
+      <div id="error" class="banner danger" role="alert" hidden></div>
+      <ul id="warnings" class="banner warning" hidden></ul>
+
+      <section>
+        <h2>1. Backup files</h2>
+        <div class="row">
+          <button id="add-inputs" type="button">Add backup files…</button>
+          <button id="add-key" type="button">Add ML-KEM key file…</button>
+          <span id="key-count" class="muted"></span>
+        </div>
+        <table id="inputs" hidden>
+          <thead><tr><th>File</th><th>Kind</th><th>Recovery phrase</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>2. Vaults</h2>
+        <div class="row">
+          <button id="verify" type="button">Check backups</button>
+          <button id="cancel" type="button" hidden>Cancel</button>
+        </div>
+        <table id="vaults" hidden>
+          <thead><tr><th>Vault</th><th>Threshold</th><th>Shares</th><th>Curves</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </section>
+
+      <section id="result" hidden>
+        <h2>3. Recovered keys</h2>
+        <dl id="public"></dl>
+        <div class="row">
+          <button type="button" data-reveal="ecdsa" data-format="hex">Show ECDSA key (hex)</button>
+          <button type="button" data-reveal="ecdsa" data-format="wif_mainnet">Show ECDSA key (WIF)</button>
+          <button type="button" data-reveal="eddsa" data-format="hex">Show EdDSA key (hex)</button>
+        </div>
+        <pre id="secret" hidden></pre>
+        <div class="row">
+          <input id="ks-password" type="password" autocomplete="off" placeholder="Keystore password" />
+          <button id="export" type="button">Export ECDSA key as wallet v3…</button>
+        </div>
+      </section>
+
+      <footer class="row">
+        <button id="reset" type="button">Start over</button>
+      </footer>
+    </main>
+
+    <script src="logic.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

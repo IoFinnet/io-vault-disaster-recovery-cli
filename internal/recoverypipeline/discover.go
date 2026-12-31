@@ -12,6 +12,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/tempdir"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ziputils"
 )
@@ -157,7 +158,7 @@ func discoverArtifacts(files []ui.VaultsDataFile, presentation ErrorPresentation
 
 	for _, file := range files {
 		if ziputils.IsBundleZip(file.File) {
-			tempDir, err := os.MkdirTemp("", "vault-recovery-bundle-")
+			tempDir, err := tempdir.MkdirTemp("bundle-")
 			if err != nil {
 				return nil, nil, warnings, cleanup, fmt.Errorf(
 					"⚠ unable to create a temporary directory for bundle `%s`: %s",

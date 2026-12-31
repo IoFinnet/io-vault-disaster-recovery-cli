@@ -27,3 +27,6 @@ key.txt
 .claude/worktrees/
 
 sandbox/
+
+# Desktop app: the sidecar built for a local run
+desktop/build/

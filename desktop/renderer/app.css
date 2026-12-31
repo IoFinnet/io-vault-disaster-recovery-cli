@@ -1,0 +1,46 @@
+/*
+ * Copyright (C) 2021 io finnet group, inc.
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ * Full license text available in LICENSE file in repository root.
+ */
+
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  font-size: 14px;
+}
+
+body {
+  margin: 0 auto;
+  max-width: 1000px;
+  padding: 16px 24px 48px;
+}
+
+h1 { font-size: 20px; margin: 0 0 4px; }
+h2 { font-size: 16px; margin: 24px 0 8px; }
+
+.muted { opacity: 0.7; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+
+.banner { padding: 8px 12px; border-radius: 6px; margin: 8px 0; }
+.banner.danger { background: #fde8e8; color: #8a1c1c; }
+.banner.warning { background: #fff4d6; color: #6b4a00; padding-left: 28px; }
+
+table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #8884; }
+
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
+dt { opacity: 0.7; }
+dd { margin: 0; font-family: ui-monospace, monospace; word-break: break-all; }
+
+pre { padding: 8px 12px; border-radius: 6px; background: #8882; white-space: pre-wrap; word-break: break-all; }
+
+button { padding: 6px 12px; }
+button:disabled { opacity: 0.5; }
+input[type='password'], input[type='number'] { padding: 5px 8px; }
+input.phrase { width: 100%; box-sizing: border-box; }
+
+@media (prefers-color-scheme: dark) {
+  .banner.danger { background: #4a1717; color: #ffd6d6; }
+  .banner.warning { background: #4a3a10; color: #ffeab0; }
+}

@@ -112,7 +112,7 @@ func (m *MnemonicsFormModel) Run() (*VaultsDataFiles, error) {
 			form = newForm(huh.NewGroup(input)).WithTheme(huh.ThemeBase16())
 		}
 
-		err := form.Run()
+		err := runPrompt(form)
 		if err != nil {
 			return nil, err
 		}
@@ -178,7 +178,7 @@ func (m *MnemonicsFormModel) ensurePrivateKeyFile(files VaultsDataFiles) error {
 			return nil
 		})
 	form := newForm(huh.NewGroup(field)).WithTheme(huh.ThemeBase16())
-	if err := form.Run(); err != nil {
+	if err := runPrompt(form); err != nil {
 		return err
 	}
 
@@ -258,7 +258,7 @@ func RunVaultPickerForm(vaultsData []VaultPickerItem) (string, error) {
 				Value(&chosenVaultId),
 		),
 	).WithTheme(huh.ThemeBase16())
-	err := form.Run()
+	err := runPrompt(form)
 	if err != nil {
 		return "", errors2.Wrapf(err, "unable to run form")
 	}
@@ -267,4 +267,29 @@ func RunVaultPickerForm(vaultsData []VaultPickerItem) (string, error) {
 		return "", errors2.Errorf("No vault selected")
 	}
 	return chosenVaultId, nil
+}
+
+// ConfirmPlaintextExport asks whether to write plain-text private keys to path. where, when not
+// empty, says the folder looks like a synced or shared one. The answer starts at no. An error (no
+// terminal to ask on, end of input, an interrupt) is returned as is; the caller treats it as a no.
+func ConfirmPlaintextExport(path, where string) (bool, error) {
+	confirmed := false
+	description := "Anyone who can read this file can move the funds. Keep it on this machine and delete it once the funds are moved."
+	if where != "" {
+		description = PlainTextf("It is in what looks like %s, which may be copied off this machine. %s", where, description)
+	}
+	form := newForm(
+		huh.NewGroup(
+			huh.NewConfirm().
+				Title(PlainTextf("Write plain-text private keys to %s?", path)).
+				Description(description).
+				Affirmative("Write it there").
+				Negative("Stop").
+				Value(&confirmed),
+		),
+	).WithTheme(huh.ThemeBase16())
+	if err := runPrompt(form); err != nil {
+		return false, err
+	}
+	return confirmed, nil
 }
