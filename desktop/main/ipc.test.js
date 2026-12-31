@@ -117,6 +117,7 @@ describe('ipc handlers', () => {
       const again = await call(CHANNELS.exportKeystore, recovered.result.ecdsa.handle, 'pw');
       assert.equal(again.ok, false);
       assert.equal(again.error.code, 'export_exists');
+      assert.match(again.error.message, /never replaces a file/);
 
       assert.deepEqual(await call(CHANNELS.reset), { ok: true, result: {} });
       const gone = await call(CHANNELS.reveal, recovered.result.ecdsa.handle, 'hex');
@@ -219,5 +220,27 @@ describe('ipc handlers', () => {
     const table = handlers(engine, fakeDialogs(), { version: 'x', isolated: false });
     const r = await settle(table[CHANNELS.verify], []);
     assert.equal(r.error.code, ENGINE_STOPPED);
+  });
+});
+
+describe('engine', () => {
+  it('applies a cancel sent while the sidecar starts to the request that started it', async () => {
+    let cancels = 0;
+    const fake = {
+      stopped: false,
+      hello: () => new Promise((resolve) => setTimeout(() => resolve({ version: 1 }), 50)),
+      cancel: async () => {
+        cancels++;
+        return { cancelled: true };
+      },
+      close: async () => {},
+      kill: () => {},
+    };
+    const engine = new Engine('unused', {}, () => fake);
+    const running = engine.run(async () => new Promise((resolve) => setTimeout(resolve, 100)));
+    const answer = await engine.cancel();
+    assert.deepEqual(answer, { cancelled: true });
+    assert.equal(cancels, 1);
+    await running;
   });
 });

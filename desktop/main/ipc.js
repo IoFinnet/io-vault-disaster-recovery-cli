@@ -9,6 +9,8 @@
 // Every handler resolves with {ok: true, result} or {ok: false, error: {code, message, warnings}},
 // because Electron passes only the message of a rejected invoke to the renderer.
 
+import { existsSync } from 'node:fs';
+
 import { MAX_REQUEST_BYTES, SidecarError, SidecarStopped } from '../sidecar/relay.js';
 
 /** Channel names, shared with preload.cjs. */
@@ -107,6 +109,11 @@ export function handlers(engine, dialogs, info) {
       requireString(password, 'password');
       const path = await dialogs.save({ title: 'Save the wallet v3 keystore', filters: KEYSTORE_FILTERS, defaultName: 'wallet.json' });
       if (!path) return null;
+      // The save dialog offers to replace an existing file, but the sidecar never does (SR-25):
+      // say so here rather than after the export is attempted.
+      if (existsSync(path)) {
+        throw new AppError('export_exists', 'That file already exists, and the app never replaces a file. Save under a new name.');
+      }
       return call((s) => s.exportKeystore(handle, path, new TextEncoder().encode(password)));
     },
 

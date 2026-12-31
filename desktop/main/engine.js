@@ -19,6 +19,7 @@ export class Engine {
   #starting = null;
   #queue = Promise.resolve();
   #closed = false;
+  #runs = 0; // requests queued or running
 
   /**
    * @param {string} sidecarPath the dr-sidecar executable
@@ -39,6 +40,7 @@ export class Engine {
    * @returns {Promise<T>}
    */
   run(fn) {
+    this.#runs++;
     const result = this.#queue.then(async () => {
       const sidecar = await this.sidecar();
       try {
@@ -53,6 +55,7 @@ export class Engine {
       () => {},
       () => {},
     );
+    this.#queue.finally(() => this.#runs--);
     return result;
   }
 
@@ -91,8 +94,17 @@ export class Engine {
    * Asks the sidecar to stop its current request; nothing to do when none runs. It bypasses the
    * queue: cancel is the one request the protocol lets through while another runs.
    */
-  cancel() {
-    if (!this.#sidecar || this.#sidecar.stopped) return Promise.resolve({ cancelled: false });
+  async cancel() {
+    // A cancel that arrives while the sidecar is still starting applies to the request waiting
+    // for it, once that is sent.
+    // It waits for that start rather than starting one itself, so it never takes the report of a
+    // stopped sidecar meant for the page.
+    if (!this.#sidecar && this.#runs > 0 && !this.#closed) {
+      await new Promise((resolve) => setImmediate(resolve)); // the queued request asks for the sidecar
+      if (this.#starting) await this.#starting.catch(() => {});
+      await new Promise((resolve) => setImmediate(resolve)); // and sends itself
+    }
+    if (!this.#sidecar || this.#sidecar.stopped) return { cancelled: false };
     return this.#sidecar.cancel();
   }
 

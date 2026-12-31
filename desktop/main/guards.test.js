@@ -87,3 +87,35 @@ describe('build flag', () => {
     assert.match(readFileSync(join(desktop, 'main', 'build.js'), 'utf8'), /DEVELOPMENT_BUILD = true;/, 'the source tree is untouched');
   });
 });
+
+describe('file URLs written differently', () => {
+  it('accepts the page however Chromium writes its path', () => {
+    const page = 'file:///C:/Program%20Files/DR/resources/app/renderer/index.html';
+    for (const url of [
+      'file:///c:/Program%20Files/DR/resources/app/renderer/index.html',
+      'file:///C:/Program Files/DR/resources/app/renderer/index.html',
+      'file:///C:/program%20files/dr/resources/app/renderer/index.html',
+    ]) {
+      const frame = { url };
+      assert.equal(isTrustedSender({ senderFrame: frame }, frame, page, 'win32'), true, url);
+    }
+    const cyrillic = 'file:///Users/%D0%B2%D0%BE%D0%B2%D0%B0/DR.app/renderer/index.html';
+    const frame = { url: 'file:///Users/вова/DR.app/renderer/index.html' };
+    assert.equal(isTrustedSender({ senderFrame: frame }, frame, cyrillic, 'darwin'), true);
+  });
+
+  it('still refuses another file, a query or a fragment', () => {
+    const page = 'file:///opt/dr/renderer/index.html';
+    for (const url of ['file:///opt/dr/renderer/Index.html', page + '?x=1', page + '#x']) {
+      const frame = { url };
+      assert.equal(isTrustedSender({ senderFrame: frame }, frame, page, 'linux'), false, url);
+    }
+  });
+
+  it('lets the page load its files written another way, and nothing outside', () => {
+    const dir = 'file:///C:/Program%20Files/DR/renderer/';
+    assert.equal(isAllowedRequest('file:///c:/Program Files/DR/renderer/app.js', dir, false, 'win32'), true);
+    assert.equal(isAllowedRequest('file:///c:/Program Files/DR/main/main.js', dir, false, 'win32'), false);
+    assert.equal(isAllowedRequest('file:///C:/Program%20Files/DR/renderer-evil/app.js', dir, false, 'win32'), false);
+  });
+});

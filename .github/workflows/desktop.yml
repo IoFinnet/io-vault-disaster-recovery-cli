@@ -1,6 +1,7 @@
-# Integration tests for the desktop app's relay to the Go sidecar (desktop/sidecar): they build the
-# sidecar with its stand-in backend and drive it over stdio on each desktop OS. No dependencies are
-# installed: the relay and its tests use Node.js built-ins only.
+# The desktop app's tests on each desktop OS: the relay and main-process tests (they build the
+# sidecar and drive it over stdio; no npm dependencies are installed, they use Node.js built-ins
+# only) and the sidecar's Go tests. The fail-closed job installs Electron (npm ci) and checks the
+# app refuses to start without network isolation.
 name: Desktop
 on:
   push:
