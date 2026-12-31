@@ -33,10 +33,10 @@ import (
 
 func main() {
 	code := run()
-	// A signal during a prompt ends the run through the normal path (so the deferred cleanup ran);
-	// exit as the signal would have.
+	// A signal during a prompt, or in browser UI mode, ends the run through the normal path (so
+	// the deferred cleanup ran); end the process as the signal would have.
 	if sig := ui.InterruptSignal(); sig != 0 {
-		code = 128 + sig
+		exitOnSignal(sig)
 	}
 	os.Exit(code)
 }
@@ -405,8 +405,8 @@ Flags:
 // cleanupOnSignal handles SIGINT, SIGTERM and SIGHUP at any point of a CLI run: it records the
 // signal with ui.Interrupt (which restores the terminal if a prompt is running, and keeps every
 // prompt from starting or returning an answer afterwards), removes any export being written (no new
-// one can start after that) and this run's temporary directory, then exits with 128 plus the signal
-// number, as the default handling would. It returns a function that stops listening.
+// one can start after that) and this run's temporary directory, then ends the process as the
+// signal would have (see exitOnSignal). It returns a function that stops listening.
 func cleanupOnSignal() func() {
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -428,7 +428,7 @@ func cleanupOnSignal() func() {
 					// Again: a prompt that was just starting may have made the terminal raw since.
 					restoreTerminal()
 				}
-				os.Exit(128 + num)
+				exitOnSignal(num)
 			case <-done:
 				return
 			}
@@ -489,7 +489,7 @@ func launchWebInterface(port int, noBrowser bool) {
 
 	// Wait for interrupt signal
 	sig := <-sigChan
-	// Exit with 128 plus the signal number once the deferred cleanup has run.
+	// End the process as the signal would have, once the deferred cleanup has run.
 	ui.Interrupt(signalNumber(sig))
 
 	fmt.Println("\nShutting down browser UI...")

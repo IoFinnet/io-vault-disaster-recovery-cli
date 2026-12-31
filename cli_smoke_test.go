@@ -25,7 +25,8 @@ const runCLIEnv = "RECOVERY_TOOL_RUN_CLI"
 func TestMain(m *testing.M) {
 	if os.Getenv(runCLIEnv) == "1" {
 		os.Args = append([]string{"recovery-tool"}, os.Args[1:]...)
-		os.Exit(run())
+		main() // exits
+		return
 	}
 	os.Exit(m.Run())
 }

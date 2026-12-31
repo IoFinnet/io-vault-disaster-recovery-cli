@@ -377,7 +377,11 @@ in every share used.
 ZIP files and Virtual Signer bundles are extracted into one temporary directory per run,
 `io-dr-<process id>-<random>` in the system temporary directory, readable by you only. What goes
 there is still encrypted (backup JSON and `.dr` files); decrypted shares and keys stay in memory.
-The directory is removed when the run ends, also on Ctrl-C, SIGTERM and when the terminal is closed (SIGHUP). A signal during a prompt stops the run there: nothing more is recovered or written. If the tool crashes or is killed, the
+The directory is removed when the run ends, also on SIGINT (Ctrl-C), SIGTERM and when the
+terminal is closed (SIGHUP). A signal during a prompt stops the run there: nothing more is
+recovered or written. After that cleanup the tool ends with the signal itself, as it would without
+the cleanup, so a calling script or supervisor sees what stopped it. (Ctrl-C typed at a prompt is
+a key press, not a signal: the run ends with "user aborted" and exit code 1.) If the tool crashes or is killed, the
 next run removes the directory it left (it checks that the process that made it is gone, or that
 the directory has not been touched for a day), and removes directories that versions before this
 one left (`vault-recovery-zip-<number>`, `-bundle-` and `-web-`) once they are a day old. It only
