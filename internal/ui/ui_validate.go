@@ -7,6 +7,7 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"log"
 	"os"
 	"path/filepath"
@@ -43,6 +44,9 @@ func commonValidateExportFilename(filename string) (string, error) {
 }
 
 func ValidateExportFilenameForCli(filename string) error {
+	if fileutils.IsNetworkPath(filename) {
+		return errors2.Errorf("⚠ export file `%s` is on a network share: save it on this computer", filename)
+	}
 	sanitized, err := commonValidateExportFilename(filename)
 	if err != nil {
 		return errors2.Errorf("⚠ %s", err)
@@ -104,6 +108,9 @@ func ValidateMnemonics(mnemonic string) error {
 // validatePrivateKeyFile checks that a private key path is an existing, readable file. The -keys
 // flag and the interactive key prompt share it, so both reject the same paths with the same error.
 func validatePrivateKeyFile(path string) error {
+	if fileutils.IsNetworkPath(path) {
+		return errors2.Errorf("private key file `%s` is on a network share: copy it to this computer first", path)
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return errors2.Errorf("unable to see private key file `%s` - does it exist?: %s", path, err)
@@ -145,6 +152,9 @@ func ValidateFiles(appConfig *config.AppConfig) error {
 	var totalBytes int64
 
 	for _, file := range files {
+		if fileutils.IsNetworkPath(file) {
+			return errors2.Errorf("⚠ `%s` is on a network share: copy it to this computer first", file)
+		}
 		// Verify file exists
 		info, err := os.Stat(file)
 		if err != nil {
