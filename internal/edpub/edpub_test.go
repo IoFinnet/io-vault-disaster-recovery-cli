@@ -89,9 +89,6 @@ func TestValidate_RejectsOtherEncodings(t *testing.T) {
 	negativeZero := littleEndian32(big.NewInt(1))
 	negativeZero[31] |= 0x80
 
-	// y = -1 is the point (0, -1) of order 2.
-	orderTwo := littleEndian32(new(big.Int).Sub(fieldPrime, big.NewInt(1)))
-
 	tests := []struct {
 		name string
 		pub  []byte
@@ -106,12 +103,53 @@ func TestValidate_RejectsOtherEncodings(t *testing.T) {
 		{"off the curve", offCurve(t), ErrNotOnCurve},
 		{"y + p", nonCanonical, ErrNonCanonical},
 		{"negative zero", negativeZero, ErrNonCanonical},
-		{"identity", littleEndian32(big.NewInt(1)), ErrSmallOrder},
-		{"order two", orderTwo, ErrSmallOrder},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			require.ErrorIs(t, Validate(tc.pub), tc.want)
+		})
+	}
+}
+
+// TestValidate_RejectsEverySmallOrderPoint covers all eight points of order dividing 8, by their
+// canonical encodings, and first checks that each has the order listed, so the table cannot hold
+// a point of the wrong order unnoticed.
+func TestValidate_RejectsEverySmallOrderPoint(t *testing.T) {
+	points := []struct {
+		name  string
+		enc   string
+		order int
+	}{
+		{"identity", "0100000000000000000000000000000000000000000000000000000000000000", 1},
+		{"order 2, y = -1", "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", 2},
+		{"order 4, y = 0", "0000000000000000000000000000000000000000000000000000000000000000", 4},
+		{"order 4, y = 0, x negative", "0000000000000000000000000000000000000000000000000000000000000080", 4},
+		{"order 8, first", "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05", 8},
+		{"order 8, first, x negative", "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85", 8},
+		{"order 8, second", "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a", 8},
+		{"order 8, second, x negative", "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa", 8},
+	}
+	identity := edwards25519.NewIdentityPoint()
+	// times returns n*p by repeated addition.
+	times := func(p *edwards25519.Point, n int) *edwards25519.Point {
+		out := edwards25519.NewIdentityPoint()
+		for range n {
+			out.Add(out, p)
+		}
+		return out
+	}
+	for _, tc := range points {
+		t.Run(tc.name, func(t *testing.T) {
+			enc := mustHex(t, tc.enc)
+			p, err := new(edwards25519.Point).SetBytes(enc)
+			require.NoError(t, err)
+			require.Equal(t, enc, p.Bytes(), "not a canonical encoding")
+			require.Equal(t, 1, times(p, tc.order).Equal(identity), "order does not divide %d", tc.order)
+			if tc.order > 1 {
+				require.Equal(t, 0, times(p, tc.order/2).Equal(identity), "order is less than %d", tc.order)
+			}
+
+			require.ErrorIs(t, Validate(enc), ErrSmallOrder)
 		})
 	}
 }
