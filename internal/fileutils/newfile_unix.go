@@ -19,13 +19,23 @@ func openOwnerOnly(path string, perm os.FileMode) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := f.Chmod(perm); err != nil {
-		f.Close()
-		os.Remove(path)
-		return nil, err
-	}
+	restoreOwnerBits(f, perm)
 	return f, nil
 }
+
+// restoreOwnerBits sets the mode to perm if it is not that already. Creating a file with mode perm
+// never grants group or other bits, whatever the umask, but a umask such as 0277 takes some of the
+// owner's away. Best effort: on a volume without Unix owners (FAT or exFAT mounted by root with
+// umask=000, some shared folders) the file belongs to the mount's user and chmod fails; the file
+// is written all the same, as the mount allows.
+func restoreOwnerBits(f *os.File, perm os.FileMode) {
+	if fi, err := f.Stat(); err == nil && fi.Mode().Perm() != perm {
+		_ = chmodFn(f, perm)
+	}
+}
+
+// chmodFn changes the mode of an open file; tests replace it.
+var chmodFn = (*os.File).Chmod
 
 // publishNoReplace gives the file at tmp the name final without replacing anything at final:
 // a no-replace rename where the system has one, else a hard link. It returns errNoAtomicPublish

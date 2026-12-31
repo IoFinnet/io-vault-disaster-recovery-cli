@@ -90,3 +90,33 @@ func TestPublishLinkEEXISTAfterSuccess(t *testing.T) {
 	require.Equal(t, "key material", string(got))
 	require.Equal(t, []string{"wallet.json"}, onlyEntries(t, dir))
 }
+
+// On a volume without Unix owners (FAT mounted by root with umask=000) chmod fails with EPERM;
+// the export is written all the same, by every publish path.
+func TestWriteToNewFileWhenChmodIsRefused(t *testing.T) {
+	dirs := map[bool]string{false: t.TempDir(), true: t.TempDir()}
+	prev := syscall.Umask(0o277) // so the mode differs and chmod is tried
+	t.Cleanup(func() { syscall.Umask(prev) })
+	tried := 0
+	chmodFn = func(f *os.File, _ os.FileMode) error {
+		tried++
+		return &os.PathError{Op: "chmod", Path: f.Name(), Err: syscall.EPERM}
+	}
+	t.Cleanup(func() { chmodFn = (*os.File).Chmod })
+	for name, force := range map[string]bool{"atomic publish": false, "direct write": true} {
+		t.Run(name, func(t *testing.T) {
+			if force {
+				forceNoAtomicPublish(t)
+			}
+			tried = 0
+			dir := dirs[force]
+			p := filepath.Join(dir, "wallet.json")
+			require.NoError(t, WriteToNewFile(p, []byte("key material"), PermissionOwnerRW))
+			require.NotZero(t, tried, "chmod was not tried")
+			got, err := os.ReadFile(p)
+			require.NoError(t, err)
+			require.Equal(t, "key material", string(got))
+			require.Equal(t, []string{"wallet.json"}, onlyEntries(t, dir))
+		})
+	}
+}
