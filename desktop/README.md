@@ -1,0 +1,65 @@
+# Desktop app
+
+The desktop recovery app: an Electron 45.6.1 shell around the Go recovery code, which runs as a
+separate process (the sidecar) and talks to the shell only over stdin and stdout. Why Electron and
+how the app must be isolated: [ADR 0001](../docs/adr/0001-desktop-runtime.md). The messages between
+the two: [docs/sidecar-protocol.md](../docs/sidecar-protocol.md).
+
+> [!WARNING]
+> Work in progress. The app does not check network isolation on any OS yet, so it refuses to
+> start (exit code 3). Do not use it for a real recovery: use the CLI on an offline machine.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `main/main.js` | Electron main process: isolation check, window, native dialogs, IPC |
+| `main/isolation.js` | The fail-closed start: exit 3 unless the OS blocks the network |
+| `main/engine.js` | Starts the sidecar on first use and again after it stopped |
+| `main/ipc.js` | One IPC channel per sidecar operation; file paths come only from native dialogs |
+| `main/preload.cjs` | Exposes those channels to the page as `window.dr` |
+| `renderer/` | The page. A plain working page for now; the PR #76 wizard replaces it |
+| `sidecar/relay.js` | The main process's end of the sidecar protocol |
+| `../cmd/dr-sidecar` | The sidecar: the recovery pipeline behind the protocol (`internal/sidecar/recovery`) |
+
+Recovered keys stay in the sidecar. The page gets public keys, addresses and handles; a private
+key reaches it only when the user asks to show it, and a keystore export is written by the sidecar
+straight to the file picked in the save dialog.
+
+## Run it locally
+
+Needs Node.js 22 or later and Go.
+
+```bash
+cd desktop
+npm ci
+npm start                            # builds the sidecar, then exits with code 3: no isolation check yet
+npm start -- --dev-unisolated        # development run without isolation, test data only
+```
+
+`--dev-unisolated` works only when the app runs from this source tree: not packaged, and its code
+not inside an `.asar` archive. A shipped app ignores it, also when started with a stock Electron.
+DevTools follow the same rule.
+
+## Tests
+
+```bash
+cd desktop
+npm test
+```
+
+The tests build the real sidecar and run the main process's handlers against the backups in
+`../test-files`, with the native dialogs replaced, plus the relay's tests against a stand-in
+sidecar. They do not start Electron. CI also starts the app on Linux and checks that it exits with
+code 3.
+
+## Still to do
+
+| Ticket | What |
+|---|---|
+| BONY-3616 | The isolation check per OS (Linux network namespace, macOS App Sandbox, Windows AppContainer) |
+| BONY-3617 | Electron lockdown: fuses, refusing debug switches, the rest of the hardening from the ADR |
+| BONY-3615, BONY-911 | Keep recovery phrases and revealed keys out of JavaScript, and move the phrase and password copies the recovery pipeline and the keystore library keep as Go strings to byte slices |
+| BONY-3614 | Sealed frontend build: `app.asar` with integrity checks |
+| BONY-3316 | The PR #76 wizard in place of the plain page |
+| BONY-4402 | Installers per OS |

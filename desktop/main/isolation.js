@@ -1,0 +1,77 @@
+// Copyright (C) 2021 io finnet group, inc.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Full license text available in LICENSE file in repository root.
+
+// The fail-closed start (ADR 0001, SR-1): the app checks that the operating system blocks its
+// network before it opens a window or starts the sidecar, and exits with EXIT_NOT_ISOLATED when it
+// cannot confirm it. Plain Node.js, so it runs under `node --test`.
+//
+// The check for each OS (Linux network namespace, macOS App Sandbox, Windows AppContainer) comes
+// with BONY-3616. Until then no platform passes, and only a development run from the source tree
+// started with DEV_UNISOLATED_FLAG goes on without isolation.
+
+/** Exit code when network isolation is not confirmed, as in docs/sidecar-protocol.md. */
+export const EXIT_NOT_ISOLATED = 3;
+
+/** Lets a development run from the source tree start without isolation. Shipped apps ignore it. */
+export const DEV_UNISOLATED_FLAG = '--dev-unisolated';
+
+/** How long a check may take before it counts as failed. */
+export const CHECK_TIMEOUT_MS = 30 * 1000;
+
+/**
+ * The isolation check for each platform, by `process.platform`. A check resolves with
+ * {isolated: true} or {isolated: false, reason}. Empty until BONY-3616.
+ *
+ * @type {Readonly<Record<string, () => Promise<{isolated: boolean, reason?: string}>>>}
+ */
+export const CHECKS = Object.freeze({});
+
+/**
+ * Runs the check for `platform`. Anything but an explicit {isolated: true} is a failure: a missing
+ * check, a check that throws, or one that answers something else.
+ *
+ * @returns {Promise<{isolated: true} | {isolated: false, reason: string}>}
+ */
+export async function checkIsolation(platform = process.platform, checks = CHECKS, timeoutMs = CHECK_TIMEOUT_MS) {
+  const check = Object.hasOwn(checks, platform) ? checks[platform] : undefined;
+  if (typeof check !== 'function') {
+    return { isolated: false, reason: `no network isolation check for ${platform} yet` };
+  }
+  let result;
+  let timer;
+  try {
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`no answer within ${timeoutMs} ms`)), timeoutMs);
+    });
+    result = await Promise.race([check(), timeout]);
+  } catch (err) {
+    return { isolated: false, reason: `the isolation check failed: ${err?.message ?? err}` };
+  } finally {
+    clearTimeout(timer);
+  }
+  if (result?.isolated === true) return { isolated: true };
+  return { isolated: false, reason: typeof result?.reason === 'string' ? result.reason : 'the network is not blocked' };
+}
+
+/**
+ * Whether the app runs from its source tree, for development: not packaged, and its code outside
+ * any .asar archive. Electron's isPackaged alone is not enough: it is false whenever the
+ * executable is named electron, so a shipped app.asar started with a stock Electron would pass.
+ *
+ * @param {{isPackaged: boolean, appPath: string}} app
+ */
+export function isSourceRun({ isPackaged, appPath }) {
+  if (isPackaged !== false || typeof appPath !== 'string') return false;
+  return !appPath.split(/[\\/]/).some((part) => part.toLowerCase().endsWith('.asar'));
+}
+
+/**
+ * Whether a run may go on without isolation: only a source run (isSourceRun) started with
+ * DEV_UNISOLATED_FLAG, for development with test data.
+ *
+ * @param {{isPackaged: boolean, appPath: string, argv: string[]}} app
+ */
+export function allowUnisolated({ isPackaged, appPath, argv }) {
+  return isSourceRun({ isPackaged, appPath }) && Array.isArray(argv) && argv.includes(DEV_UNISOLATED_FLAG);
+}
