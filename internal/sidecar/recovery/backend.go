@@ -462,6 +462,8 @@ func combinedError(err error) error {
 		return protocol.OpError(protocol.CodeInputLimit, "%s", msg)
 	case errors.Is(err, recoverypipeline.ErrAmbiguousRootRequestID), errors.Is(err, recoverypipeline.ErrRequestIDMismatch):
 		return protocol.OpError(protocol.CodeAmbiguousReshare, "%s", msg)
+	case recoverypipeline.IsNotEnoughShares(err):
+		return protocol.OpError(protocol.CodeNotEnoughShares, "%s", msg)
 	}
 	return protocol.OpError(protocol.CodeInternal, "%s", msg)
 }

@@ -62,3 +62,59 @@ func TestCheckUploadedTotal(t *testing.T) {
 	require.ErrorIs(t, err, limits.ErrExceeded)
 	require.Contains(t, err.Error(), "total size of the input files")
 }
+
+// uploadWithKey builds an upload of a backup file of backupSize bytes and a private key file,
+// the key first or last.
+func uploadWithKey(t *testing.T, keyFirst bool, backupSize int) *httptest.ResponseRecorder {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	addKey := func() {
+		fw, err := mw.CreateFormFile("privateKeyFile", "vs.pem")
+		require.NoError(t, err)
+		_, err = fw.Write([]byte("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"))
+		require.NoError(t, err)
+	}
+	if keyFirst {
+		addKey()
+	}
+	fw, err := mw.CreateFormFile("files", "backup.json")
+	require.NoError(t, err)
+	_, err = fw.Write(bytes.Repeat([]byte("a"), backupSize))
+	require.NoError(t, err)
+	if !keyFirst {
+		addKey()
+	}
+	require.NoError(t, mw.Close())
+	req := httptest.NewRequest("POST", "/api/recover", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	require.True(t, parseUpload(rec, req))
+	_, err = readPrivateKeysPEM(req)
+	if err != nil {
+		rec.Body.WriteString(err.Error())
+	}
+	return rec
+}
+
+// A private key never stays in a temporary file the form parser wrote. The parser keeps files in
+// memory until 10 MiB is used and writes the rest to disk: a key that comes after a backup file
+// filling almost all of it is removed and refused; one sent first is read from memory.
+func TestReadPrivateKeysPEM_RefusesAKeyWrittenToDisk(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp) // where the form parser writes what does not fit in memory
+	big := 10<<20 - 16      // leaves too little memory for the key that follows
+
+	rec := uploadWithKey(t, false, big)
+	require.Contains(t, rec.Body.String(), errKeyAfterFiles.Error())
+	left, err := filepath.Glob(filepath.Join(tmp, "multipart-*"))
+	require.NoError(t, err)
+	for _, f := range left {
+		raw, err := os.ReadFile(f)
+		require.NoError(t, err)
+		require.NotContains(t, string(raw), "PRIVATE KEY", "the key's temporary file was removed")
+	}
+
+	rec = uploadWithKey(t, true, big)
+	require.Empty(t, rec.Body.String(), "a key sent first is read")
+}

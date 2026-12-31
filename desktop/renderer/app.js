@@ -10,6 +10,7 @@
 
 (() => {
   const dr = window.dr;
+  const logic = window.drLogic;
   const $ = (id) => document.getElementById(id);
   let recovered = null; // the latest recover result: public data and handles
   let expiry = null; // timer that clears the result when its handles expire
@@ -44,9 +45,11 @@
   }
 
   // Calls the main process and shows its error, if any. Resolves with the result or undefined.
-  async function run(call, { cancellable = false } = {}) {
+  // op names the request; one that makes the sidecar drop its keys clears the shown result first.
+  async function run(call, { op, cancellable = false } = {}) {
     if (busy > 0) return undefined;
     showError(null);
+    if (logic.invalidatesResult(op)) clearResult();
     setBusy(true, cancellable);
     try {
       const r = await call();
@@ -99,7 +102,7 @@
           const phrase = field.value;
           field.value = '';
           if (!phrase.trim()) return;
-          if ((await run(() => dr.setMnemonic(input.id, phrase))) !== undefined) {
+          if ((await run(() => dr.setMnemonic(input.id, phrase), { op: 'setMnemonic' })) !== undefined) {
             status.textContent = 'phrase set';
             clearVaults();
           }
@@ -120,16 +123,14 @@
     for (const v of vaults) {
       const row = el('tr');
       const threshold = el('input', undefined, { type: 'number', min: '1', max: '1000', value: String(v.threshold || '') });
+      let edited = false;
+      threshold.addEventListener('input', () => (edited = true));
       const recover = el('button', 'Recover', { type: 'button' });
       recover.addEventListener('click', async () => {
-        // The threshold is sent whenever the field holds one, also when it is the value verify
-        // showed: a vault from a mobile backup without its own threshold needs it confirmed.
-        const t = Number(threshold.value);
-        const args = { vault: v.id };
-        if (Number.isInteger(t) && t >= 1 && t <= 1000) args.threshold = t;
+        const args = logic.recoverArgs(v.id, { value: threshold.value, edited });
         // No Cancel: the pipeline cannot stop a recovery halfway (the sidecar sees a cancel only
         // before the decode and before the reconstruction), so the button would promise too much.
-        const r = await run(() => dr.recover(args));
+        const r = await run(() => dr.recover(args), { op: 'recover' });
         if (r) showResult(r);
       });
       const thresholdCell = el('td');
@@ -175,7 +176,7 @@
     }
 
     $('add-inputs').addEventListener('click', async () => {
-      const r = await run(() => dr.pickInputs(), { cancellable: true });
+      const r = await run(() => dr.pickInputs(), { op: 'pickInputs', cancellable: true });
       if (r && r.inputs.length) {
         addInputRows(r.inputs);
         clearVaults();
@@ -183,7 +184,7 @@
     });
 
     $('add-key').addEventListener('click', async () => {
-      const r = await run(() => dr.pickKeyFile());
+      const r = await run(() => dr.pickKeyFile(), { op: 'pickKeyFile' });
       if (r) {
         keyFiles += 1;
         $('key-count').textContent = `${keyFiles} key file${keyFiles === 1 ? '' : 's'} added`;
@@ -192,7 +193,7 @@
     });
 
     $('verify').addEventListener('click', async () => {
-      const r = await run(() => dr.verify(), { cancellable: true });
+      const r = await run(() => dr.verify(), { op: 'verify', cancellable: true });
       if (r) showVaults(r.vaults);
     });
 
@@ -225,7 +226,7 @@
     });
 
     $('reset').addEventListener('click', async () => {
-      if ((await run(() => dr.reset())) !== undefined) clearAll();
+      if ((await run(() => dr.reset(), { op: 'reset' })) !== undefined) clearAll();
     });
   }
 
