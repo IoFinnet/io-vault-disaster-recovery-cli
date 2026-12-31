@@ -6,13 +6,14 @@
 // network before it opens a window or starts the sidecar, and exits with EXIT_NOT_ISOLATED when it
 // cannot confirm it. Plain Node.js, so it runs under `node --test`.
 //
-// Linux: checks/linux.js (the app is started by cmd/dr-launch). macOS: checks/darwin.js (the App
-// Sandbox, from the app's signature). Windows (AppContainer) has no check yet, so the app does not
-// start there; only a development run from the source tree started with DEV_UNISOLATED_FLAG goes
-// on without isolation.
+// Linux: checks/linux.js, and Windows: checks/win32.js (the app is started by cmd/dr-launch).
+// macOS: checks/darwin.js (the App Sandbox, from the app's signature). On any other platform the
+// app does not start; only a development run from the source tree started with DEV_UNISOLATED_FLAG
+// goes on without isolation.
 
 import { checkDarwin } from './checks/darwin.js';
 import { checkLinux } from './checks/linux.js';
+import { checkWin32 } from './checks/win32.js';
 
 /** Exit code when network isolation is not confirmed, as in docs/sidecar-protocol.md. */
 export const EXIT_NOT_ISOLATED = 3;
@@ -29,7 +30,7 @@ export const CHECK_TIMEOUT_MS = 30 * 1000;
  *
  * @type {Readonly<Record<string, () => Promise<{isolated: boolean, reason?: string}>>>}
  */
-export const CHECKS = Object.freeze({ darwin: checkDarwin, linux: checkLinux });
+export const CHECKS = Object.freeze({ darwin: checkDarwin, linux: checkLinux, win32: checkWin32 });
 
 /**
  * Runs the check for `platform`. Anything but an explicit {isolated: true} is a failure: a missing

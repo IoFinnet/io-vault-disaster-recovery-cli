@@ -9,8 +9,8 @@ BONY-3616).
 | OS | Mechanism | Status |
 |---|---|---|
 | Linux | network namespace + seccomp filter, set up by `cmd/dr-launch` | done |
-| macOS | App Sandbox without network entitlements | not yet: the app refuses to start |
-| Windows | AppContainer without network capabilities | not yet: the app refuses to start |
+| macOS | App Sandbox without network entitlements, from the app's signature | done |
+| Windows | AppContainer without network capabilities, set up by `cmd/dr-launch` | done |
 
 ## Linux
 
@@ -62,9 +62,55 @@ app with only stdin, stdout and stderr, and the namespace has no route anyway.
 
 **Evidence in CI** (`.github/workflows/desktop.yml`): the app started without the launcher exits
 with code 3 (`fail-closed`); started through the launcher with a release-built sidecar, it confirms
-its isolation, runs and quits cleanly (`isolated-start`). The `internal/netjail` tests run the
+its isolation, runs and quits cleanly (`isolated-start`). The same pair runs on macOS, unsigned and
+then bundled with the sandbox (`macos-sandbox`), and on Windows, directly and then through the
+launcher (`windows-appcontainer`). The `internal/netjail` tests run the
 check in a real namespace, with and without the filter. Tracing and packet-capture evidence on
 packaged builds is BONY-3624.
+
+## macOS
+
+**How the block is put in place.** The app is Electron's Mac App Store build, signed with the
+App Sandbox entitlement and no network entitlement (`desktop/macos/entitlements.plist`); its helper
+apps and the sidecar are signed with `com.apple.security.inherit`, so they run in the same
+sandbox. The kernel applies the sandbox when the app starts: nothing in the app can turn it off.
+`desktop/scripts/bundle-mac.sh` builds and signs the app (ad hoc for now; a Developer ID signature
+and notarisation are BONY-63, the installer BONY-4402).
+
+**How it is checked.** The main process (`desktop/main/checks/darwin.js`) and the sidecar
+(`netjail.Verify`) each connect to `127.0.0.1` and `::1`, and require the sandbox's `EPERM`.
+Outside the sandbox, or with a network entitlement, the connection fails with `ECONNREFUSED` or
+connects, and the app exits with code 3.
+
+**Limits:**
+
+- The sandbox lets only the process that showed an open or save panel use the file picked in it,
+  but the sidecar reads the backups and writes the exports. So the app has file exceptions for the
+  user's home folder and `/Volumes` (external drives), read and write; the sidecar inherits them.
+  They widen file access only; the network stays closed.
+- An app started from the source tree (`npm start`) is not signed, so not sandboxed: it refuses
+  to start unless `--dev-unisolated` is given.
+
+## Windows
+
+**How the block is put in place.** The app is started by `dr-launch` in an AppContainer
+(`IoFinnet.DRRecovery`) with no capability: no `internetClient`, no `privateNetwork`, so it reaches
+neither the internet, nor the local network, nor the loopback address. Every process Electron
+starts, the sidecar included, inherits it. The launcher also puts the app in a job that ends it if
+the launcher ends, and moves its temporary and application data folders into the AppContainer's
+own folder. If a step fails, it exits with code 3 and the app never starts.
+
+**How it is checked.** The main process (`desktop/main/checks/win32.js`) and the sidecar
+(`netjail.Verify`) each connect to `127.0.0.1` and `::1`, and require the AppContainer's
+`WSAEACCES`. Outside it the connection fails with `WSAECONNREFUSED` or connects.
+
+**Limits:**
+
+- An AppContainer sees only files it is given access to. The launcher grants it read access to the
+  app's own folders and read and write access to the user's Documents, Desktop and Downloads; it
+  sees no other user files. Backups elsewhere, or on an NTFS drive that does not grant access, must
+  be copied there first. FAT and exFAT drives have no access lists and are readable.
+- Those grants are added to the folders' access lists and stay there.
 
 ## Development runs
 

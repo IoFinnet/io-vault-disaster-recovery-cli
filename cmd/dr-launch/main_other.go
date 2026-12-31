@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Full license text available in LICENSE file in repository root.
 
-//go:build !linux
+//go:build !linux && !windows
 
-// Command dr-launch is Linux only: macOS isolates the app with the App Sandbox and Windows with an
-// AppContainer (BONY-3616).
+// Command dr-launch runs on Linux and Windows. macOS isolates the app with the App Sandbox, which
+// its signature turns on, so it needs no launcher.
 package main
 
 import (
@@ -14,6 +14,6 @@ import (
 )
 
 func main() {
-	fmt.Fprintln(os.Stderr, "dr-launch: Linux only")
+	fmt.Fprintln(os.Stderr, "dr-launch: not used on this system")
 	os.Exit(3)
 }
