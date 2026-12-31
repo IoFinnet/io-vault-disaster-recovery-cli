@@ -2,8 +2,9 @@
 # GitHub automatically requests this team's review on every pull request.
 * @IoFinnet/crypto-core
 
-# Go modules compiled into the recovery tool, the record of why each one is there, and the
-# workspace and vendor files that would override them (CI fails if those exist).
+# Go modules compiled into the recovery tool, the record of why each one is there, the
+# workspace and vendor files that would override them (CI fails if those exist), and the
+# checks of all that, including the list of versions allowed past the module age check.
 # Covered by the default above; listed so the rule stays if the default changes.
 /go.mod @IoFinnet/crypto-core
 /go.sum @IoFinnet/crypto-core
@@ -12,3 +13,7 @@
 /vendor/ @IoFinnet/crypto-core
 /docs/dependencies-go.md @IoFinnet/crypto-core
 /scripts/check-go-modules.sh @IoFinnet/crypto-core
+/scripts/check-module-age.sh @IoFinnet/crypto-core
+/scripts/check-module-age_test.sh @IoFinnet/crypto-core
+/.github/go-module-age-exceptions @IoFinnet/crypto-core
+/.github/workflows/go-modules.yml @IoFinnet/crypto-core
