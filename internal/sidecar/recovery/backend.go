@@ -279,13 +279,23 @@ func (b *Backend) AddKeyFile(_ context.Context, path string) (string, error) {
 }
 
 // Verify decrypts every input and lists the vaults found.
+//
+// The pipeline takes no context, so a cancel takes effect between inputs: each input is decoded
+// on its own first, with a check of ctx before each, then all of them together for the vault list.
+// Decoding twice costs little next to reading the files, and an error then names its input.
 func (b *Backend) Verify(ctx context.Context) ([]protocol.Vault, []protocol.Warning, error) {
 	if err := b.ready(); err != nil {
 		return nil, nil, err
 	}
+	if err := b.checkEach(ctx); err != nil {
+		return nil, nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	res, warnings, err := b.prepare(b.inputs, recoverypipeline.Options{})
 	if err != nil {
-		return nil, warnings, b.explain(ctx, err)
+		return nil, warnings, combinedError(err)
 	}
 	defer wipeShares(res)
 	vaults := make([]protocol.Vault, 0, len(res.OrderedVaults))
@@ -368,17 +378,26 @@ func (b *Backend) prepare(ins []*input, opts recoverypipeline.Options) (*recover
 // its own to find the one that failed, so the error can name it; when each decodes alone, the
 // failure is in how they combine.
 func (b *Backend) explain(ctx context.Context, err error) error {
-	for _, in := range b.inputs {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		res, _, inErr := b.prepare([]*input{in}, recoverypipeline.Options{})
-		wipeShares(res)
-		if inErr != nil {
-			return inputError(in, inErr)
-		}
+	if inErr := b.checkEach(ctx); inErr != nil {
+		return inErr
 	}
 	return combinedError(err)
+}
+
+// checkEach decodes every input on its own, checking ctx before each, and returns the first
+// input's error, ctx's error, or nil.
+func (b *Backend) checkEach(ctx context.Context) error {
+	for _, in := range b.inputs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		res, _, err := b.prepare([]*input{in}, recoverypipeline.Options{})
+		wipeShares(res)
+		if err != nil {
+			return inputError(in, err)
+		}
+	}
+	return nil
 }
 
 // Pipeline and decrypt messages that mean the phrase or key is wrong, as opposed to a damaged

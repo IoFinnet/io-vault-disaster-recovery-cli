@@ -19,6 +19,7 @@ import (
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/wif"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/ethereum/go-ethereum/accounts/keystore"
+	ecdsa_keygen "github.com/iofinnet/tss-lib/v3/tss/ecdsa/keygen"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -394,4 +395,51 @@ func TestSharesAreWipedAfterUse(t *testing.T) {
 			}
 		}
 	}
+}
+
+// cancelAfter is a context whose Err turns to Canceled after n calls, to cancel a request at a
+// known point between inputs.
+type cancelAfter struct {
+	context.Context
+	n int
+}
+
+func (c *cancelAfter) Err() error {
+	if c.n <= 0 {
+		return context.Canceled
+	}
+	c.n--
+	return nil
+}
+
+func TestVerifyStopsBetweenInputsWhenCancelled(t *testing.T) {
+	b := New()
+	t.Cleanup(b.Reset)
+	addJSONFixtures(t, b)
+	// Two inputs decode, then the cancel arrives: the third and the combined pass never start.
+	_, _, err := b.Verify(&cancelAfter{Context: context.Background(), n: 2})
+	assert.ErrorIs(t, err, context.Canceled)
+
+	_, _, err = b.Verify(context.Background())
+	require.NoError(t, err, "a cancelled verify leaves the session as it was")
+}
+
+func TestMobileVaultWithoutThresholdNeedsOne(t *testing.T) {
+	const vault = "mobile-v4-vault"
+	res := &recoverypipeline.Result{
+		Vaults:              recoverypipeline.ClearVaultMap{vault: {Name: "v4", Quroum: 2}},
+		SharesECDSA:         recoverypipeline.VaultAllSharesECDSA{vault: {&ecdsa_keygen.LocalPartySaveData{}}},
+		MobileVaults:        map[string]bool{vault: true},
+		MobileFileThreshold: map[string]bool{vault: false},
+	}
+	// The 2 above came from a .dr file for the same vault; a v4 mobile vault never borrows it.
+	_, err := reconstruct(res, vault, 0)
+	assert.Equal(t, protocol.CodeInternal, opCode(t, err))
+	assert.Contains(t, err.Error(), "enter the vault's threshold")
+
+	res.Vaults[vault].Quroum = 0
+	res.MobileVaults[vault] = false
+	_, err = reconstruct(res, vault, 0)
+	assert.Equal(t, protocol.CodeInternal, opCode(t, err))
+	assert.Contains(t, err.Error(), "has no threshold")
 }
