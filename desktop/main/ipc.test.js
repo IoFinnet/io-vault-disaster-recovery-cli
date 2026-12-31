@@ -41,7 +41,8 @@ before(
   () => {
     workDir = mkdtempSync(join(tmpdir(), 'dr-desktop-ipc-'));
     binary = join(workDir, process.platform === 'win32' ? 'dr-sidecar.exe' : 'dr-sidecar');
-    execFileSync('go', ['build', '-o', binary, './cmd/dr-sidecar'], { cwd: repoRoot, stdio: 'inherit' });
+    // A development build: the tests run outside the network jail.
+    execFileSync('go', ['build', '-tags', 'devunisolated', '-o', binary, './cmd/dr-sidecar'], { cwd: repoRoot, stdio: 'inherit' });
   },
   { timeout: 10 * 60 * 1000 },
 );

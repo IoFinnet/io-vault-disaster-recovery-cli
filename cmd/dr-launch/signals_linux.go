@@ -5,12 +5,20 @@
 package main
 
 import (
+	"os"
 	"os/signal"
 	"syscall"
 )
 
-// ignoreSignals keeps the launcher alive for Ctrl+C and the like while the app, in the same
-// process group, handles them and quits; the launcher then exits with the app's status.
-func ignoreSignals() {
-	signal.Ignore(syscall.SIGINT, syscall.SIGQUIT, syscall.SIGHUP)
+// forwardSignals passes SIGINT, SIGTERM and SIGHUP on to the app instead of ending the launcher.
+// Ctrl+C in a terminal reaches the app twice that way (from the terminal and from here); its quit
+// path runs once either way.
+func forwardSignals(app *os.Process) {
+	ch := make(chan os.Signal, 4)
+	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	go func() {
+		for sig := range ch {
+			_ = app.Signal(sig)
+		}
+	}()
 }

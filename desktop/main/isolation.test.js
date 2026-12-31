@@ -8,11 +8,11 @@ import assert from 'node:assert/strict';
 import { allowUnisolated, checkIsolation, CHECKS, DEV_UNISOLATED_FLAG, EXIT_NOT_ISOLATED } from './isolation.js';
 
 describe('checkIsolation', () => {
-  it('fails on a platform with no check, which until BONY-3616 is every platform', async () => {
-    assert.deepEqual(Object.keys(CHECKS), []);
-    const r = await checkIsolation('linux');
+  it('fails on a platform with no check: every one but Linux for now', async () => {
+    assert.deepEqual(Object.keys(CHECKS), ['linux']);
+    const r = await checkIsolation('darwin');
     assert.equal(r.isolated, false);
-    assert.match(r.reason, /no network isolation check for linux/);
+    assert.match(r.reason, /no network isolation check for darwin/);
     assert.equal(EXIT_NOT_ISOLATED, 3);
   });
 

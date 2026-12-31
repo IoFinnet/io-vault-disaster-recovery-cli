@@ -121,6 +121,15 @@ async function start() {
 
   // The sidecar gets no environment but its temp directory, which it can write in the sandbox.
   const engine = new Engine(sidecarPath(), { tempDir: app.getPath('temp') });
+  // The sidecar checks its own isolation and exits with code 3 without it: start it before any
+  // window, so the app refuses to start then too.
+  try {
+    await engine.sidecar();
+  } catch (err) {
+    process.stderr.write(`the recovery engine did not start (${err?.message ?? err}); exiting\n`);
+    app.exit(EXIT_NOT_ISOLATED);
+    return;
+  }
   const win = createWindow();
   registerIPC(engine, win, { version: app.getVersion(), isolated: isolation.isolated });
 

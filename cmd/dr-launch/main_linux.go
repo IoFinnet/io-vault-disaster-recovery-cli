@@ -63,9 +63,16 @@ func main() {
 		GidMappingsEnableSetgroups: false,
 		Pdeathsig:                  syscall.SIGKILL,
 	}
-	// Signals for the app reach it through the process group; the launcher only waits.
-	ignoreSignals()
-	err = cmd.Run()
+	if err := cmd.Start(); err != nil {
+		// The namespaces could not be created (user namespaces disabled, or an AppArmor policy
+		// that restricts them): never fall back to running without them.
+		fail(fmt.Errorf("cannot create the network namespace: %w", err))
+	}
+	// The app ends on a signal through its own quit path, which clears the sidecar's secrets.
+	// The launcher passes each signal on and waits: dying first would kill the app outright
+	// (Pdeathsig).
+	forwardSignals(cmd.Process)
+	err = cmd.Wait()
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
@@ -76,9 +83,7 @@ func main() {
 		}
 		os.Exit(exitErr.ExitCode())
 	default:
-		// The namespaces could not be created (user namespaces disabled, or an AppArmor policy
-		// that restricts them): never fall back to running without them.
-		fail(fmt.Errorf("cannot create the network namespace: %w", err))
+		fail(err)
 	}
 }
 
