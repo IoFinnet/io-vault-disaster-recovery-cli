@@ -251,6 +251,8 @@ def run_case(binary: Path, case: dict, expected: dict, use_pty: bool, conpty: Pa
                 if len(got_rows) != len(want_rows):
                     problems.append(f"HD rows: got {len(got_rows)}, want {len(want_rows)}")
         if case.get("keystore"):
+            # Cleartext address only: decrypting needs Keccak-256 and AES-CTR, which the standard
+            # library lacks. The Go tests decrypt the keystore and check the key.
             ks = json.loads((tmp / "wallet.json").read_text())
             if ks.get("address") != want["address"][2:].lower():
                 problems.append(f"keystore address {ks.get('address')!r}, want {want['address'][2:].lower()!r}")

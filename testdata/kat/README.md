@@ -62,8 +62,10 @@ The tool's Ed25519 HD derivation is non-hardened only: `I = HMAC-SHA512(chainCod
 32-byte public key. The Ed25519 xpub carries `0x00 ‖ pub` in place of the compressed key.
 
 The tool prints no Bitcoin or Tron address and no ECDSA public key, so those are not compared.
-The Ethereum address in an exported V3 keystore is compared with `ethereumAddress`. Bittensor was
-removed in v7 and is not covered.
+An exported V3 keystore is decrypted with the test password by the Go tests (CLI and browser API),
+and the key in it is compared with `ecdsa.privateKey`, its address with `ethereumAddress`.
+`run-binary.py` compares only the keystore's cleartext address: the Python standard library has
+no Keccak-256 or AES-CTR to decrypt it. Bittensor was removed in v7 and is not covered.
 
 ## Cases
 

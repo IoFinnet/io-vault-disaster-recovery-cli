@@ -33,10 +33,15 @@ import (
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/wif"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/xrpl"
 	"github.com/decred/dcrd/dcrec/edwards/v2"
+	"github.com/ethereum/go-ethereum/accounts/keystore"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 )
 
 var katDir = filepath.Join("testdata", "kat")
+
+// katKeystorePassword encrypts the V3 keystore a case exports. Test data only.
+const katKeystorePassword = "kat-test-only"
 
 type katInput struct {
 	Path     string `json:"path"`
@@ -192,6 +197,26 @@ func requireNoKeys(t *testing.T, e katExpected, out string) {
 
 func katPath(rel string) string { return filepath.Join(katDir, filepath.FromSlash(rel)) }
 
+// requireKeystore decrypts an exported V3 keystore with the test password and checks that it holds
+// the expected ECDSA key. The cleartext address in the file is filled from the address the tool
+// printed, so on its own it says nothing about the encrypted key.
+func requireKeystore(t *testing.T, path string, want katOutput) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	key, err := keystore.DecryptKey(raw, katKeystorePassword)
+	require.NoError(t, err, "the exported keystore does not decrypt with the test password")
+	require.Equal(t, want.ECDSAPrivateKey, hex.EncodeToString(crypto.FromECDSA(key.PrivateKey)),
+		"the exported keystore holds another key")
+	wantAddress := strings.ToLower(strings.TrimPrefix(want.Address, "0x"))
+	require.Equal(t, wantAddress, strings.ToLower(strings.TrimPrefix(key.Address.Hex(), "0x")))
+	var ks struct {
+		Address string `json:"address"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &ks))
+	require.Equal(t, wantAddress, ks.Address)
+}
+
 // copyHDCSV copies the case's HD CSV into a temp dir: the tool writes its output next to it.
 func copyHDCSV(t *testing.T, c katCase) string {
 	t.Helper()
@@ -297,7 +322,18 @@ func katRunCLI(t *testing.T, c katCase) (katOutput, string, error) {
 // "mnemonics" value each in the same order, which is how the server pairs them.
 func katRunAPI(t *testing.T, c katCase) (katOutput, web.RecoveryResult, int, string) {
 	t.Helper()
-	srv, err := web.NewServer(web.ServerConfig{})
+	// The server exports a keystore under its working directory; keep it out of the source tree.
+	var srv *web.Server
+	var err error
+	if c.Keystore {
+		wd, werr := os.Getwd()
+		require.NoError(t, werr)
+		t.Chdir(t.TempDir())
+		srv, err = web.NewServer(web.ServerConfig{})
+		t.Chdir(wd)
+	} else {
+		srv, err = web.NewServer(web.ServerConfig{})
+	}
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, srv.Stop()) })
 
@@ -343,6 +379,10 @@ func katRunAPI(t *testing.T, c katCase) (katOutput, web.RecoveryResult, int, str
 	}
 	if c.RequestID != "" {
 		require.NoError(t, mw.WriteField("requestIdOverride", c.RequestID))
+	}
+	if c.Keystore {
+		require.NoError(t, mw.WriteField("exportFile", "wallet.json"))
+		require.NoError(t, mw.WriteField("password", katKeystorePassword))
 	}
 	require.NoError(t, mw.Close())
 
@@ -478,6 +518,10 @@ func TestKAT(t *testing.T) {
 			cliCompare := cliOut
 			cliCompare.HD = withoutXpub(cliOut.HD)
 			require.Equal(t, cliCompare, apiOut, "CLI and API outputs differ")
+			if c.Keystore {
+				require.NotEmpty(t, apiRes.ExportedKsFile, "the API exported no keystore")
+				requireKeystore(t, apiRes.ExportedKsFile, want)
+			}
 			for _, code := range c.Expect.Warnings {
 				require.Contains(t, warningCodes(apiRes.Warnings...), code)
 			}
@@ -517,7 +561,7 @@ func TestKAT_CLIProcess(t *testing.T) {
 				args = append(args, "-addresses-csv", csvPath)
 			}
 			if c.Keystore {
-				args = append(args, "-export", filepath.Join(dir, "wallet.json"), "-password", "kat-test-only")
+				args = append(args, "-export", filepath.Join(dir, "wallet.json"), "-password", katKeystorePassword)
 			}
 			for _, in := range c.Inputs {
 				abs, err := filepath.Abs(katPath(in.Path))
@@ -544,13 +588,7 @@ func TestKAT_CLIProcess(t *testing.T) {
 				require.Contains(t, warningCodes(out), code)
 			}
 			if c.Keystore {
-				raw, err := os.ReadFile(filepath.Join(dir, "wallet.json"))
-				require.NoError(t, err)
-				var ks struct {
-					Address string `json:"address"`
-				}
-				require.NoError(t, json.Unmarshal(raw, &ks))
-				require.Equal(t, strings.ToLower(strings.TrimPrefix(want.Address, "0x")), ks.Address)
+				requireKeystore(t, filepath.Join(dir, "wallet.json"), want)
 			}
 		})
 	}
