@@ -254,7 +254,11 @@ jobs:
 
       - name: Install Electron
         working-directory: desktop
-        run: npm ci
+        # The electron package fetches its binary on first use; fetch it now, so the steps below
+        # can run electron.exe directly.
+        run: |
+          npm ci
+          node node_modules/electron/install.js
 
       - name: Build the release sidecar and the launcher
         run: |
