@@ -2,10 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Full license text available in LICENSE file in repository root.
 
-//go:build !windows
+//go:build !linux && !darwin && !freebsd && !windows
 
 package recovery
 
-// checkLocal accepts every path outside Windows: there a network share is mounted like any other
-// directory and cannot be told apart by its path. The session refuses `//server/share` paths.
-func checkLocal(string) error { return nil }
+import "errors"
+
+// isRemote cannot tell on this system, so every path counts as remote: the desktop app is not
+// built here, and a check that cannot be made refuses.
+func isRemote(string) (bool, error) {
+	return false, errors.New("no network filesystem check on this system")
+}

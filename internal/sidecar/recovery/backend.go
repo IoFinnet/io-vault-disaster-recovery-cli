@@ -345,9 +345,7 @@ func (b *Backend) ready() error {
 	for _, in := range b.inputs {
 		switch {
 		case in.NeedsMnemonic && in.mnemonic == nil:
-			// Protocol version 1 has no code for a missing phrase; wrong_mnemonic is the closest,
-			// and the text says what to do.
-			return protocol.OpError(protocol.CodeWrongMnemonic, "enter the recovery phrase for %s", in.Name)
+			return protocol.OpError(protocol.CodeMnemonicRequired, "enter the recovery phrase for %s", in.Name)
 		case !in.NeedsMnemonic && len(b.keyFiles) == 0:
 			return protocol.OpError(protocol.CodeKeyRequired, "%s needs an ML-KEM private key file", in.Name)
 		}
@@ -359,6 +357,14 @@ func (b *Backend) ready() error {
 func (b *Backend) prepare(ins []*input, opts recoverypipeline.Options) (*recoverypipeline.Result, []protocol.Warning, error) {
 	files := make([]ui.VaultsDataFile, len(ins))
 	for i, in := range ins {
+		// A picked file is read again on every call, so it is checked again: a link may have been
+		// pointed at a network share since it was added. Files extracted from a ZIP are in this
+		// run's private temporary directory.
+		if in.Source == "" {
+			if err := checkLocal(in.path); err != nil {
+				return nil, nil, err
+			}
+		}
 		files[i] = ui.VaultsDataFile{File: in.path, Mnemonics: string(in.mnemonic)}
 	}
 	opts.Presentation = presentation
@@ -417,6 +423,10 @@ var (
 
 // inputError classifies a failure to decode one input.
 func inputError(in *input, err error) error {
+	var perr *protocol.Error
+	if errors.As(err, &perr) {
+		return err // already classified, such as a file now on a network share
+	}
 	msg := message(err)
 	switch {
 	case errors.Is(err, limits.ErrExceeded):
@@ -442,6 +452,10 @@ func containsAny(s string, subs []string) bool {
 
 // combinedError classifies a failure that only shows when the inputs are decoded together.
 func combinedError(err error) error {
+	var perr *protocol.Error
+	if errors.As(err, &perr) {
+		return err
+	}
 	msg := message(err)
 	switch {
 	case errors.Is(err, limits.ErrExceeded):

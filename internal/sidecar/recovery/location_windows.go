@@ -7,24 +7,23 @@ package recovery
 import (
 	"path/filepath"
 
-	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/sidecar/protocol"
 	"golang.org/x/sys/windows"
 )
 
-// checkLocal refuses a path on a mapped network drive. The session already refuses UNC and device
-// paths (docs/sidecar-protocol.md); a drive letter can still point at a share.
-func checkLocal(path string) error {
+// isRemote reports whether a resolved path is not on a local drive: a share (a UNC path, which a
+// link can resolve to) or a drive letter mapped to one.
+func isRemote(path string) (bool, error) {
 	vol := filepath.VolumeName(path)
-	if vol == "" {
-		return protocol.OpError(protocol.CodeBadPath, "%s is not on a local drive", filepath.Base(path))
+	if vol == "" || len(vol) != 2 || vol[1] != ':' {
+		return true, nil
 	}
 	root, err := windows.UTF16PtrFromString(vol + `\`)
 	if err != nil {
-		return protocol.OpError(protocol.CodeBadPath, "%s is not on a local drive", filepath.Base(path))
+		return false, err
 	}
 	switch windows.GetDriveType(root) {
 	case windows.DRIVE_FIXED, windows.DRIVE_REMOVABLE, windows.DRIVE_CDROM, windows.DRIVE_RAMDISK:
-		return nil
+		return false, nil
 	}
-	return protocol.OpError(protocol.CodeBadPath, "%s is on a network drive: copy it to this computer first", filepath.Base(path))
+	return true, nil
 }
