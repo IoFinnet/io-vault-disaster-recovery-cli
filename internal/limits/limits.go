@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/secret"
 )
 
 const (
@@ -160,6 +162,48 @@ func ReadAll(r io.Reader, limit int64, what string) ([]byte, error) {
 		return nil, Exceeded(what, limit, "")
 	}
 	return data, nil
+}
+
+// ReadFileSecret is ReadFile for a file that holds secret data; see ReadAllSecret.
+func ReadFileSecret(path string, limit int64, what string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Mode().IsRegular() && info.Size() > limit {
+		return nil, Exceeded(what, limit, "")
+	}
+	return ReadAllSecret(f, limit, what)
+}
+
+// ReadAllSecret is ReadAll for secret data. io.ReadAll grows its buffer by copying and leaves
+// every outgrown buffer behind uncleared; this one clears each buffer it outgrows, and clears
+// what it read when it returns an error, so the returned slice is the only copy left. The caller
+// clears that.
+func ReadAllSecret(r io.Reader, limit int64, what string) ([]byte, error) {
+	buf := make([]byte, 0, min(512, limit+1))
+	for {
+		if len(buf) == cap(buf) {
+			if int64(len(buf)) > limit {
+				secret.Wipe(buf)
+				return nil, Exceeded(what, limit, "")
+			}
+			grown := make([]byte, len(buf), min(2*int64(cap(buf)), limit+1))
+			copy(grown, buf)
+			secret.Wipe(buf)
+			buf = grown
+		}
+		n, err := r.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if err == io.EOF {
+			return buf, nil
+		}
+		if err != nil {
+			secret.Wipe(buf[:cap(buf)])
+			return nil, err
+		}
+	}
 }
 
 // CheckJSONDepth refuses a JSON document nested deeper than MaxJSONDepth. It scans the bytes

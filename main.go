@@ -68,11 +68,12 @@ func (f *keyPathsFlag) Set(value string) error {
 }
 
 // readPrivateKeys stops at the first unreadable path, naming it in the error. The keys read up to
-// that point are still returned, so the caller's clearKeys defer covers them.
+// that point are still returned, so the caller's clearKeys defer covers them. ReadFileSecret
+// leaves no other copy of a key behind.
 func readPrivateKeys(paths []string) ([][]byte, error) {
 	keys := make([][]byte, 0, len(paths))
 	for _, path := range paths {
-		key, err := limits.ReadFile(path, limits.MaxPEMBytes, fmt.Sprintf("private key file `%s`", path))
+		key, err := limits.ReadFileSecret(path, limits.MaxPEMBytes, fmt.Sprintf("private key file `%s`", path))
 		if errors.Is(err, limits.ErrExceeded) {
 			return keys, fmt.Errorf("⚠ %w", err)
 		}

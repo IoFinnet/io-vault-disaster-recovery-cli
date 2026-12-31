@@ -11,10 +11,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/secret"
 )
 
 // AES-256-GCM fixed field sizes shared by every era of our encrypted vault exports.
@@ -74,15 +76,30 @@ const deflateCommonJSONDict = `null` +
 
 // InflateSaveDataJSON decompresses TSS save data in JSON format using the DEFLATE algorithm using a custom dictionary.
 // The output is capped at limits.MaxInflatedShareBytes, so a crafted share cannot inflate
-// without bound.
+// without bound. The output is a share, so no other copy of it is left behind: the read clears
+// the buffers it outgrows, the reader's window is overwritten, and on an error nothing is
+// returned and what was inflated is cleared. The caller clears the returned slice.
 func InflateSaveDataJSON(compressed []byte) ([]byte, error) {
-	reader := flate.NewReaderDict(bytes.NewReader(compressed), []byte(deflateCommonJSONDict))
-	decompressed, err := limits.ReadAll(reader, limits.MaxInflatedShareBytes, "a decompressed share")
+	return inflate(flate.NewReaderDict(bytes.NewReader(compressed), []byte(deflateCommonJSONDict)))
+}
+
+// zeroWindow is as long as a DEFLATE window. Read only.
+var zeroWindow = make([]byte, 32*1024)
+
+func inflate(reader io.ReadCloser) ([]byte, error) {
+	// The reader keeps the last 32 KiB it inflated as its window, a whole share or the end of
+	// one. Resetting it with a dictionary of zeros as long as the window overwrites that copy.
+	defer reader.(flate.Resetter).Reset(bytes.NewReader(nil), zeroWindow)
+	decompressed, err := limits.ReadAllSecret(reader, limits.MaxInflatedShareBytes, "a decompressed share")
 	if errors.Is(err, limits.ErrExceeded) {
 		return nil, err
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to read from flate reader: %v", err)
 	}
-	return decompressed, reader.Close()
+	if err := reader.Close(); err != nil {
+		secret.Wipe(decompressed)
+		return nil, err
+	}
+	return decompressed, nil
 }

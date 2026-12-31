@@ -891,7 +891,7 @@ func inflateSharesForCurve[T SaveData](shares []string, justListingVaults bool, 
 			inflated, err := data.InflateSaveDataJSON(deflated)
 			wipe(deflated)
 			if err != nil {
-				return nil, err // InflateSaveDataJSON returns no data with an error
+				return nil, err // InflateSaveDataJSON returns no data with an error and clears what it read
 			}
 			if err := limits.CheckJSONDepth(inflated, "share"); err != nil {
 				wipe(inflated)
