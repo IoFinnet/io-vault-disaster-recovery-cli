@@ -418,6 +418,13 @@ The tool is able to export a wallet v3 JSON file for import into MetaMask. Set t
 
 The file is created new, readable by you only (mode 600, or an access list for your account alone on Windows). The tool never writes over an existing file or a link at that path, and if writing fails it leaves no partial file. On Linux the data is written to a file with no name, which gets its name only once it is complete: if the tool is killed while writing, the system discards it. Elsewhere (macOS, Windows, and Linux drives without unnamed files, such as FAT, exFAT and network drives) the data is in `dr-export-<random>.partial` in the same folder while it writes, which is then renamed. Ctrl-C, SIGTERM and SIGHUP remove that file, but if the tool is killed outright (SIGKILL, a crash, a power cut) at that moment, it may remain and may hold the key: delete it. Where the drive cannot rename without replacing (exFAT on macOS, FAT on FreeBSD, some network and FUSE drives), the file is written directly instead, still new and removed again if writing fails. FAT and exFAT drives, including most USB sticks, have no owner permissions at all: on them anyone who can read the drive can read the file.
 
+Two known exceptions, kept on purpose so that exports work on macOS, Windows and USB sticks:
+
+- outside Linux's unnamed files, a tool killed outright while writing can leave the `.partial` file above, holding the key, outside the temporary directory that the next run cleans up;
+- on a drive written directly, a tool killed outright while writing can leave an incomplete file under its final name. Open the export (or check its size) before you rely on it, and write it again under a new name if it is broken.
+
+Refusing those destinations instead would refuse exports on macOS and Windows and to most USB sticks.
+
 To import it, open your MetaMask and add an account, then choose the import from file option.
 
 ![MetaMask Screenshot](https://github.com/IoFinnet/io-vault-disaster-recovery-cli/assets/1255926/c7be2913-5f63-4bec-b5ff-09c0559d05b3)

@@ -688,8 +688,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Create form data with files, mnemonics, and the private key (if any .dr file needs one)
         const formData = new FormData();
-        appendFilesAndMnemonicsToFormData(formData);
+        // The key first: the server keeps the first 10 MiB of an upload in memory and refuses a
+        // key that came after enough backup files to be written to a temporary file.
         appendPrivateKeyToFormData(formData);
+        appendFilesAndMnemonicsToFormData(formData);
 
         // Send the API request
         fetch('/api/list-vaults', {
@@ -788,8 +790,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Create form data with files, mnemonics, the private key, and options
         const formData = new FormData();
-        appendFilesAndMnemonicsToFormData(formData);
+        // The key first: the server keeps the first 10 MiB of an upload in memory and refuses a
+        // key that came after enough backup files to be written to a temporary file.
         appendPrivateKeyToFormData(formData);
+        appendFilesAndMnemonicsToFormData(formData);
 
         // Add vault ID and advanced options
         formData.append('vaultId', selectedVaultId);
