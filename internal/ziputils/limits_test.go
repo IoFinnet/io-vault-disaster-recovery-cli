@@ -154,7 +154,7 @@ func TestCheckEntryPath(t *testing.T) {
 		_, err := CheckEntryPath(ok)
 		require.NoError(t, err, ok)
 	}
-	for _, bad := range []string{"../a.json", "/a.json", `a\b.json`, "a/../../b.json"} {
+	for _, bad := range []string{"../a.json", "/a.json", `a\b.json`, "a/../../b.json", "C:a.json", "c:/a.json", "Z:x/a.dr"} {
 		_, err := CheckEntryPath(bad)
 		require.Error(t, err, bad)
 	}
