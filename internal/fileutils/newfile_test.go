@@ -51,7 +51,7 @@ func TestWriteToNewFileRefusesWhatExists(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "adir"), 0o700))
 
 	targets := map[string]string{"file": existing, "directory": filepath.Join(dir, "adir")}
-	if runtime.GOOS != "windows" {
+	if canSymlink(t) {
 		dangling := filepath.Join(dir, "dangling")
 		require.NoError(t, os.Symlink(filepath.Join(dir, "nowhere"), dangling))
 		toFile := filepath.Join(dir, "tofile")
@@ -68,10 +68,23 @@ func TestWriteToNewFileRefusesWhatExists(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "keep me", string(got))
 	require.Equal(t, before, onlyEntries(t, dir), "a temporary file was left behind")
-	if runtime.GOOS != "windows" {
-		_, err := os.Lstat(filepath.Join(dir, "nowhere"))
-		require.ErrorIs(t, err, os.ErrNotExist, "the write followed the dangling link")
+	_, err = os.Lstat(filepath.Join(dir, "nowhere"))
+	require.ErrorIs(t, err, os.ErrNotExist, "the write followed the dangling link")
+}
+
+// canSymlink reports whether this user can create symbolic links. On Windows that takes
+// Developer Mode or administrator rights (CI runs as administrator); elsewhere it always works.
+func canSymlink(t *testing.T) bool {
+	t.Helper()
+	dir := t.TempDir()
+	err := os.Symlink(filepath.Join(dir, "target"), filepath.Join(dir, "link"))
+	if err != nil && runtime.GOOS != "windows" {
+		require.NoError(t, err)
 	}
+	if err != nil {
+		t.Logf("cannot create symbolic links here, the link cases are skipped: %v", err)
+	}
+	return err == nil
 }
 
 func TestWriteToNewFileRefusesWiderModes(t *testing.T) {
@@ -101,12 +114,14 @@ func TestWriteToNewFileLosesARaceSafely(t *testing.T) {
 	require.NoError(t, os.WriteFile(planted, []byte("attacker"), 0o600))
 	cases := map[string]func() error{
 		"file": func() error { return os.WriteFile(p, []byte("attacker"), 0o600) },
+		"link": func() error { return os.Symlink(planted, p) },
 	}
-	if runtime.GOOS != "windows" {
-		cases["link"] = func() error { return os.Symlink(planted, p) }
-	}
+	links := canSymlink(t)
 	for name, plant := range cases {
 		t.Run(name, func(t *testing.T) {
+			if name == "link" && !links {
+				t.Skip("this user cannot create symbolic links")
+			}
 			_ = os.Remove(p)
 			writeHook = func(*os.File) error { return plant() }
 			t.Cleanup(func() { writeHook = nil })
@@ -117,6 +132,14 @@ func TestWriteToNewFileLosesARaceSafely(t *testing.T) {
 			got, err = os.ReadFile(planted)
 			require.NoError(t, err)
 			require.Equal(t, "attacker", string(got), "the planted file was written through")
+			if name == "link" {
+				fi, err := os.Lstat(p)
+				require.NoError(t, err)
+				require.NotZero(t, fi.Mode()&os.ModeSymlink, "the link was replaced")
+				dest, err := os.Readlink(p)
+				require.NoError(t, err)
+				require.Equal(t, planted, dest, "the link was changed")
+			}
 			for _, n := range onlyEntries(t, dir) {
 				require.NotContains(t, n, PartialSuffix, "a temporary file was left behind")
 			}
