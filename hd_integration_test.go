@@ -6,6 +6,8 @@ package main
 
 import (
 	"encoding/hex"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -316,6 +318,7 @@ func TestHDAddressRecovery_WarnsBeforeWriting(t *testing.T) {
 	outputCSV := filepath.Join(dir, "addresses_recovered.csv")
 	require.NoError(t, os.WriteFile(outputCSV, []byte("keep me"), 0o600))
 
+	stubConfirm(t, true, nil)
 	var err error
 	out := captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil) })
 	require.ErrorIs(t, err, fileutils.ErrExists)
@@ -325,4 +328,82 @@ func TestHDAddressRecovery_WarnsBeforeWriting(t *testing.T) {
 	got, rerr := os.ReadFile(outputCSV)
 	require.NoError(t, rerr)
 	require.Equal(t, "keep me", string(got))
+}
+
+// stubConfirm answers the synced-folder question with ok and err for the rest of the test, and
+// counts the questions.
+func stubConfirm(t *testing.T, ok bool, err error) *int {
+	t.Helper()
+	asked := 0
+	saved := confirmPlaintextExport
+	confirmPlaintextExport = func(path, where string) (bool, error) {
+		asked++
+		return ok, err
+	}
+	t.Cleanup(func() { confirmPlaintextExport = saved })
+	return &asked
+}
+
+// writeSyncedHDInput writes an addresses CSV into a folder named like a Dropbox one and returns it.
+func writeSyncedHDInput(t *testing.T) (dir, inputCSV string) {
+	t.Helper()
+	dir = filepath.Join(t.TempDir(), "Dropbox")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	inputCSV = filepath.Join(dir, "addresses.csv")
+	xpub := generateTestXpub(t, testMasterECDSASK, "secp256k1")
+	require.NoError(t, os.WriteFile(inputCSV, []byte("address,xpub,path,algorithm,curve,flags\n"+
+		"eth_derived,"+xpub+",m/44/60/0/0/0,ECDSA,secp256k1,0\n"), 0o600))
+	return dir, inputCSV
+}
+
+// Plain-text keys go to a synced folder only after a yes. A no, or an error from the question
+// (no terminal, end of input), leaves the folder as it was.
+func TestHDAddressRecovery_AsksBeforeWritingToASyncedFolder(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ok  bool
+		err error
+	}{
+		"no":           {false, nil},
+		"end of input": {false, io.EOF},
+		"no terminal":  {false, errors.New("could not open a new TTY")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, inputCSV := writeSyncedHDInput(t)
+			asked := stubConfirm(t, tc.ok, tc.err)
+			var err error
+			out := captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil) })
+			require.ErrorIs(t, err, errPlaintextDeclined)
+			require.Equal(t, 1, *asked)
+			require.Contains(t, out, "what looks like a Dropbox folder")
+			entries, rerr := os.ReadDir(dir)
+			require.NoError(t, rerr)
+			require.Len(t, entries, 1, "only the input CSV is in the folder")
+			require.Equal(t, "addresses.csv", entries[0].Name())
+		})
+	}
+
+	t.Run("yes", func(t *testing.T) {
+		dir, inputCSV := writeSyncedHDInput(t)
+		asked := stubConfirm(t, true, nil)
+		var err error
+		captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil) })
+		require.NoError(t, err)
+		require.Equal(t, 1, *asked)
+		require.FileExists(t, filepath.Join(dir, "addresses_recovered.csv"))
+	})
+}
+
+// A folder that does not look synced or shared is written without a question, as before.
+func TestHDAddressRecovery_DoesNotAskForAnOrdinaryFolder(t *testing.T) {
+	dir := t.TempDir()
+	inputCSV := filepath.Join(dir, "addresses.csv")
+	xpub := generateTestXpub(t, testMasterECDSASK, "secp256k1")
+	require.NoError(t, os.WriteFile(inputCSV, []byte("address,xpub,path,algorithm,curve,flags\n"+
+		"eth_derived,"+xpub+",m/44/60/0/0/0,ECDSA,secp256k1,0\n"), 0o600))
+	asked := stubConfirm(t, false, nil)
+	var err error
+	captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil) })
+	require.NoError(t, err)
+	require.Zero(t, *asked)
+	require.FileExists(t, filepath.Join(dir, "addresses_recovered.csv"))
 }

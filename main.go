@@ -516,6 +516,13 @@ func launchWebInterface(port int, noBrowser bool) {
 	}
 }
 
+// errPlaintextDeclined is returned when the HD output CSV would go to a synced or shared folder
+// and the user did not agree to that.
+var errPlaintextDeclined = errors.New("output CSV not written: move the addresses CSV to a folder that is not synced or shared, or confirm the location")
+
+// confirmPlaintextExport asks before plain-text keys are written to a risky folder; tests replace it.
+var confirmPlaintextExport = ui.ConfirmPlaintextExport
+
 // processHDAddressRecovery handles the HD address recovery workflow
 func processHDAddressRecovery(csvPath string, ecdsaSK, eddsaSK []byte) error {
 	fmt.Printf("\n%s%sHD Address Recovery%s\n", ui.AnsiCodes["bold"], ui.AnsiCodes["cyan"], ui.AnsiCodes["reset"])
@@ -551,6 +558,10 @@ func processHDAddressRecovery(csvPath string, ecdsaSK, eddsaSK []byte) error {
 	fmt.Println(ui.PlainTextf("⚠ %s will hold the derived private keys in plain text. Keep it on this machine, move the funds, then delete it.", shownPath))
 	if what, risky := fileutils.RiskyLocation(outputPath); risky {
 		fmt.Println(ui.PlainTextf("⚠ It is in what looks like %s, which may be copied off this machine. Move it to a folder that is not synced or shared.", what))
+		// Nothing is created there without a yes. No terminal to ask on, or end of input, is a no.
+		if ok, err := confirmPlaintextExport(shownPath, what); err != nil || !ok {
+			return errPlaintextDeclined
+		}
 	}
 	if err := hd.WriteCSV(outputPath, derivedRecords); err != nil {
 		return err // already says "failed to write output CSV"
