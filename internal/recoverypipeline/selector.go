@@ -4,6 +4,7 @@
 package recoverypipeline
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -258,6 +259,13 @@ type notEnoughSharesError struct {
 
 func (e *notEnoughSharesError) Error() string { return e.err.Error() }
 func (e *notEnoughSharesError) Unwrap() error { return e.err }
+
+// IsNotEnoughShares reports whether err is, or wraps, a reshare selection that found fewer
+// shares than its threshold, so a frontend can tell it apart from other failures.
+func IsNotEnoughShares(err error) bool {
+	var short *notEnoughSharesError
+	return errors.As(err, &short)
+}
 
 // rejectOnRequestIDDisagreement hard-errors if vID's chosen request id disagrees with one already
 // recorded for it, since mixing shares from two reshares would silently produce a wrong key.

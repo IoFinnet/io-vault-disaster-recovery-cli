@@ -443,3 +443,24 @@ func TestMobileVaultWithoutThresholdNeedsOne(t *testing.T) {
 	assert.Equal(t, protocol.CodeThresholdRequired, opCode(t, err))
 	assert.Contains(t, err.Error(), "has no threshold")
 }
+
+// One share of a two-share .dr round, with no request id given: the pipeline's reshare selection
+// fails before reconstruction, and the answer is not_enough_shares, not internal.
+func TestIncompleteDRRound(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s := vsbundletest.NewScenario(t, 1)
+	paths := writeDRShares(t, dir, s, s.Current)
+
+	b := New()
+	t.Cleanup(b.Reset)
+	_, _, err := b.AddInputs(ctx, paths[:1])
+	require.NoError(t, err)
+	keyPath := filepath.Join(dir, "vs.pem")
+	require.NoError(t, os.WriteFile(keyPath, s.KeyPEM, 0o600))
+	_, err = b.AddKeyFile(ctx, keyPath)
+	require.NoError(t, err)
+
+	_, _, err = b.Recover(ctx, protocol.RecoverArgs{Vault: s.VaultID})
+	assert.Equal(t, protocol.CodeNotEnoughShares, opCode(t, err))
+}
