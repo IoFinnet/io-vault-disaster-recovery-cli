@@ -7,6 +7,7 @@
 // such as --dev-unisolated. Run scripts/build-sidecar.mjs first (npm start does).
 
 import { spawn } from 'node:child_process';
+import { constants } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,4 +21,5 @@ const [command, commandArgs] =
 const child = spawn(command, commandArgs, { stdio: 'inherit' });
 // Signals go on to the app, which quits through its own path; this script waits for it.
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal));
-child.on('exit', (code, signal) => process.exit(code ?? 128 + (signal === 'SIGTERM' ? 15 : signal === 'SIGINT' ? 2 : 1)));
+// A child ended by a signal exits as a shell reports it: 128 plus the signal's number.
+child.on('exit', (code, signal) => process.exit(code ?? 128 + (constants.signals[signal] ?? 0)));
