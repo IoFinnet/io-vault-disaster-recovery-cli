@@ -265,7 +265,8 @@ func TestRunTool_WrongThresholdReturnsNoKeys(t *testing.T) {
 }
 
 // The recovery handler clears the keys it received from runTool, the key text it wrote into the
-// response, and the response buffers, once the response is written.
+// response, and the response buffers, once the response is written. Then, and only then, it
+// returns the freed heap to the OS.
 func TestHandleRecovery_ClearsKeys(t *testing.T) {
 	v := newDRVault(t, 2, 2, 3, 2)
 	var files []formFile
@@ -276,6 +277,10 @@ func TestHandleRecovery_ClearsKeys(t *testing.T) {
 
 	srv := newTestServer(t)
 	r := recordAllWipes(t)
+	origFree := freeOSMemory
+	freed, wipedBeforeFree := 0, 0
+	freeOSMemory = func() { freed++; wipedBeforeFree = len(r.bufs); origFree() }
+	t.Cleanup(func() { freeOSMemory = origFree })
 	rec := postForm(t, srv, "/api/recover", files, map[string]string{"vaultId": v.id})
 	var res RecoveryResult
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &res), rec.Body.String())
@@ -296,6 +301,8 @@ func TestHandleRecovery_ClearsKeys(t *testing.T) {
 	for i, x := range v.shareValues {
 		require.True(t, hasInt(r.shares, x), "share %d was not cleared", i)
 	}
+	require.Equal(t, 1, freed, "the freed heap was not returned to the OS")
+	require.Equal(t, len(r.bufs), wipedBeforeFree, "a buffer was cleared after the freed heap was returned to the OS")
 }
 
 // The response carries each key once. A result that already holds key text is refused rather

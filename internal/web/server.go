@@ -381,6 +381,10 @@ func writeErrorWithWarnings(w http.ResponseWriter, status int, message string, w
 	}
 }
 
+// freeOSMemory is debug.FreeOSMemory. Tests swap it to check that handleRecovery calls it after
+// the clearing; tests that do must not run in parallel.
+var freeOSMemory = debug.FreeOSMemory
+
 // handleRecovery handles the recovery API endpoint
 func (s *Server) handleRecovery(w http.ResponseWriter, r *http.Request) {
 	// The server keeps running after a recovery. Deferred first, this runs last, after the
@@ -388,7 +392,7 @@ func (s *Server) handleRecovery(w http.ResponseWriter, r *http.Request) {
 	// encoder and form buffers) goes back to the OS instead of staying mapped in the process. Best
 	// effort: memory still reachable, such as the parsed form until the request ends, or reused
 	// before this runs, is not affected.
-	defer debug.FreeOSMemory()
+	defer freeOSMemory()
 
 	// Parse the multipart form data
 	if !parseUpload(w, r) {
