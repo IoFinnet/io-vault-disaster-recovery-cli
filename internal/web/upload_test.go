@@ -103,7 +103,7 @@ func uploadWithKey(t *testing.T, keyFirst bool, backupSize int) *httptest.Respon
 func TestReadPrivateKeysPEM_RefusesAKeyWrittenToDisk(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp) // where the form parser writes what does not fit in memory
-	big := 10<<20 - 16 // leaves too little memory for the key that follows
+	big := 10<<20 - 16      // leaves too little memory for the key that follows
 
 	rec := uploadWithKey(t, false, big)
 	require.Contains(t, rec.Body.String(), errKeyAfterFiles.Error())
