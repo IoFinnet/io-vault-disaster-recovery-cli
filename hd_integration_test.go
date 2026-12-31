@@ -6,10 +6,14 @@ package main
 
 import (
 	"encoding/hex"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/hd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -299,4 +303,119 @@ func TestHDIntegration_OutputPath(t *testing.T) {
 			assert.Equal(t, tc.expected, result)
 		})
 	}
+}
+
+// The plain-text warnings, with the full output path, come before the CSV is created: with the
+// output name already taken (so nothing is written) they are shown all the same, and the error
+// says once that the CSV was not written.
+func TestHDAddressRecovery_WarnsBeforeWriting(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "Dropbox")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	inputCSV := filepath.Join(dir, "addresses.csv")
+	xpub := generateTestXpub(t, testMasterECDSASK, "secp256k1")
+	require.NoError(t, os.WriteFile(inputCSV, []byte("address,xpub,path,algorithm,curve,flags\n"+
+		"eth_derived,"+xpub+",m/44/60/0/0/0,ECDSA,secp256k1,0\n"), 0o600))
+	outputCSV := filepath.Join(dir, "addresses_recovered.csv")
+	require.NoError(t, os.WriteFile(outputCSV, []byte("keep me"), 0o600))
+
+	var err error
+	out := captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil, true) })
+	require.ErrorIs(t, err, fileutils.ErrExists)
+	require.Equal(t, 1, strings.Count(err.Error(), "failed to write output CSV"), err.Error())
+	require.Contains(t, out, outputCSV+" will hold the derived private keys in plain text")
+	require.Contains(t, out, "what looks like a Dropbox folder")
+	got, rerr := os.ReadFile(outputCSV)
+	require.NoError(t, rerr)
+	require.Equal(t, "keep me", string(got))
+}
+
+// stubConfirm answers the synced-folder question with ok and err for the rest of the test, and
+// counts the questions.
+func stubConfirm(t *testing.T, ok bool, err error) *int {
+	t.Helper()
+	asked := 0
+	saved := confirmPlaintextExport
+	confirmPlaintextExport = func(path, where string) (bool, error) {
+		asked++
+		return ok, err
+	}
+	t.Cleanup(func() { confirmPlaintextExport = saved })
+	return &asked
+}
+
+// writeSyncedHDInput writes an addresses CSV into a folder named like a Dropbox one and returns it.
+func writeSyncedHDInput(t *testing.T) (dir, inputCSV string) {
+	t.Helper()
+	dir = filepath.Join(t.TempDir(), "Dropbox")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	inputCSV = filepath.Join(dir, "addresses.csv")
+	xpub := generateTestXpub(t, testMasterECDSASK, "secp256k1")
+	require.NoError(t, os.WriteFile(inputCSV, []byte("address,xpub,path,algorithm,curve,flags\n"+
+		"eth_derived,"+xpub+",m/44/60/0/0/0,ECDSA,secp256k1,0\n"), 0o600))
+	return dir, inputCSV
+}
+
+// Plain-text keys go to a synced folder only after a yes. A no, or an error from the question
+// (no terminal, end of input), leaves the folder as it was.
+func TestHDAddressRecovery_AsksBeforeWritingToASyncedFolder(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ok  bool
+		err error
+	}{
+		"no":           {false, nil},
+		"end of input": {false, io.EOF},
+		"no terminal":  {false, errors.New("could not open a new TTY")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, inputCSV := writeSyncedHDInput(t)
+			asked := stubConfirm(t, tc.ok, tc.err)
+			var err error
+			out := captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil, false) })
+			require.ErrorIs(t, err, errPlaintextDeclined)
+			require.Equal(t, 1, *asked)
+			require.Contains(t, out, "what looks like a Dropbox folder")
+			entries, rerr := os.ReadDir(dir)
+			require.NoError(t, rerr)
+			require.Len(t, entries, 1, "only the input CSV is in the folder")
+			require.Equal(t, "addresses.csv", entries[0].Name())
+		})
+	}
+
+	t.Run("yes", func(t *testing.T) {
+		dir, inputCSV := writeSyncedHDInput(t)
+		asked := stubConfirm(t, true, nil)
+		var err error
+		captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil, false) })
+		require.NoError(t, err)
+		require.Equal(t, 1, *asked)
+		require.FileExists(t, filepath.Join(dir, "addresses_recovered.csv"))
+	})
+}
+
+// Every plain-text output is asked for, also in an ordinary folder; -confirm-plaintext answers in
+// advance, and nothing is asked then.
+func TestHDAddressRecovery_AsksInAnOrdinaryFolderToo(t *testing.T) {
+	write := func(t *testing.T) (string, string) {
+		dir := t.TempDir()
+		inputCSV := filepath.Join(dir, "addresses.csv")
+		xpub := generateTestXpub(t, testMasterECDSASK, "secp256k1")
+		require.NoError(t, os.WriteFile(inputCSV, []byte("address,xpub,path,algorithm,curve,flags\n"+
+			"eth_derived,"+xpub+",m/44/60/0/0/0,ECDSA,secp256k1,0\n"), 0o600))
+		return dir, inputCSV
+	}
+
+	dir, inputCSV := write(t)
+	asked := stubConfirm(t, false, nil)
+	var err error
+	captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil, false) })
+	require.ErrorIs(t, err, errPlaintextDeclined)
+	require.Equal(t, 1, *asked)
+	require.NoFileExists(t, filepath.Join(dir, "addresses_recovered.csv"))
+
+	dir, inputCSV = write(t)
+	asked = stubConfirm(t, false, nil)
+	captureStdout(t, func() { err = processHDAddressRecovery(inputCSV, testMasterECDSASK, nil, true) })
+	require.NoError(t, err)
+	require.Zero(t, *asked)
+	require.FileExists(t, filepath.Join(dir, "addresses_recovered.csv"))
 }

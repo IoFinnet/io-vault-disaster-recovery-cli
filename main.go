@@ -14,12 +14,15 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/config"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/hd"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/recoverypipeline"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/solana"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/tempdir"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/ui"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/web"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/wif"
@@ -29,7 +32,13 @@ import (
 )
 
 func main() {
-	os.Exit(run())
+	code := run()
+	// A signal during a prompt, or in browser UI mode, ends the run through the normal path (so
+	// the deferred cleanup ran); end the process as the signal would have.
+	if sig := ui.InterruptSignal(); sig != 0 {
+		exitOnSignal(sig)
+	}
+	os.Exit(code)
 }
 
 // keyPathsFlag collects private key PEM paths from repeated flags and from comma-separated values.
@@ -103,6 +112,8 @@ func run() int {
 	addressesCSV := flag.String("addresses-csv", "", "(Optional) CSV file with HD addresses to derive child keys for. "+
 		"Input columns: address,xpub,path,algorithm,curve,flags. "+
 		"Output CSV will be written with _recovered suffix containing derived publickey, privatekey and wif (Bitcoin WIF, ECDSA/secp256k1 rows only).")
+	confirmPlaintext := flag.Bool("confirm-plaintext", false, "(Optional) With -addresses-csv: write the output CSV, which holds private keys in plain text, without asking first. "+
+		"Without it the tool asks, and writes nothing when there is no terminal to ask on.")
 
 	// Web mode flags
 	webMode := flag.Bool("web", false, "Launch in browser UI mode")
@@ -114,6 +125,26 @@ func run() int {
 
 	// Display banner
 	fmt.Print(ui.Banner())
+
+	// Every temporary directory of this run lives in one private directory, removed on the way
+	// out. A run that crashed or was killed left its own; remove those first.
+	removed, sweepErrs := tempdir.SweepStale()
+	if len(removed) == 1 {
+		fmt.Println("Removed a temporary directory left by an earlier run.")
+	} else if len(removed) > 1 {
+		fmt.Println(ui.PlainTextf("Removed %d temporary directories left by earlier runs.", len(removed)))
+	}
+	for _, err := range sweepErrs {
+		fmt.Println(ui.PlainTextf("⚠ could not remove a temporary directory left by an earlier run: %v", err))
+	}
+	// Remove the directory while still listening for signals: a signal meanwhile removes it too.
+	stopSignals := func() {}
+	defer func() {
+		if err := tempdir.Cleanup(); err != nil {
+			fmt.Println(ui.PlainTextf("⚠ failed to remove the temporary directory: %v", err))
+		}
+		stopSignals()
+	}()
 
 	// If no files provided, check if we should launch web mode
 	if len(files) < 1 && !*webMode {
@@ -142,6 +173,10 @@ func run() int {
 		launchWebInterface(*webPort, *noBrowser)
 		return 0
 	}
+
+	// A signal would end the process without the deferred cleanup: remove a half-written export
+	// and the temporary directory first. (Browser UI mode has its own handler above.)
+	stopSignals = cleanupOnSignal()
 
 	// Validate files for CLI mode
 	if len(files) < 1 {
@@ -335,7 +370,7 @@ func run() int {
 
 	// HD Address Recovery if CSV file provided
 	if *addressesCSV != "" {
-		if err := processHDAddressRecovery(*addressesCSV, ecSK, edSK); err != nil {
+		if err := processHDAddressRecovery(*addressesCSV, ecSK, edSK, *confirmPlaintext); err != nil {
 			fmt.Println(ui.ErrorBox(err))
 			return 1
 		}
@@ -369,6 +404,70 @@ A bundle zip must have manifest.json at its root; see the README.
 Flags:
 `
 
+// cleanupOnSignal handles SIGINT, SIGTERM and SIGHUP at any point of a CLI run: it records the
+// signal with ui.Interrupt (which restores the terminal if a prompt is running, and keeps every
+// prompt from starting or returning an answer afterwards), removes any export being written (no new
+// one can start after that) and this run's temporary directory, then ends the process as the
+// signal would have (see exitOnSignal). It returns a function that stops listening.
+func cleanupOnSignal() func() {
+	ch := make(chan os.Signal, 1)
+	notifyHandled(ch)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case sig := <-ch:
+				num := signalNumber(sig)
+				// Records the signal; if a prompt is running, puts the terminal back and keeps
+				// the prompt from ever returning.
+				restoreTerminal := ui.Interrupt(num)
+				fileutils.RemovePartials()
+				// The main goroutine may still be writing into the directory; try again briefly.
+				for i := 0; i < 3 && tempdir.Cleanup() != nil; i++ {
+					time.Sleep(50 * time.Millisecond)
+				}
+				if restoreTerminal != nil {
+					// Again: a prompt that was just starting may have made the terminal raw since.
+					restoreTerminal()
+				}
+				exitOnSignal(num)
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() {
+		signal.Stop(ch)
+		close(done)
+	}
+}
+
+// notifyHandled relays SIGINT, SIGTERM and SIGHUP to ch, except a signal the tool was started
+// with ignored: under nohup SIGHUP stays ignored, as it was before the tool handled signals.
+func notifyHandled(ch chan<- os.Signal) {
+	var sigs []os.Signal
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+		if !signal.Ignored(sig) {
+			sigs = append(sigs, sig)
+		}
+	}
+	// With no signal listed, Notify would relay every signal.
+	if len(sigs) > 0 {
+		signal.Notify(ch, sigs...)
+	}
+}
+
+// signalNumber gives the conventional number of a signal this tool handles.
+func signalNumber(sig os.Signal) int {
+	switch sig {
+	case syscall.SIGTERM:
+		return 15
+	case syscall.SIGHUP:
+		return 1
+	}
+	return 2
+}
+
 // launchWebInterface starts the http server and optionally opens the browser
 func launchWebInterface(port int, noBrowser bool) {
 	fmt.Println("Starting browser UI mode...")
@@ -382,7 +481,7 @@ func launchWebInterface(port int, noBrowser bool) {
 
 	// Set up a clean shutdown
 	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+	notifyHandled(sigChan)
 
 	// Start the server
 	url, err := server.Start()
@@ -406,16 +505,29 @@ func launchWebInterface(port int, noBrowser bool) {
 	fmt.Println("Browser interface is running. Press Ctrl+C to stop.")
 
 	// Wait for interrupt signal
-	<-sigChan
+	sig := <-sigChan
+	// End the process as the signal would have, once the deferred cleanup has run.
+	ui.Interrupt(signalNumber(sig))
 
 	fmt.Println("\nShutting down browser UI...")
+	// A wallet export a request is still writing would be cut off: remove its partial file. No
+	// new export can start after this.
+	fileutils.RemovePartials()
 	if err := server.Stop(); err != nil {
 		fmt.Println(ui.PlainTextf("Error shutting down server: %v", err))
 	}
 }
 
+// errPlaintextDeclined is returned when the user did not agree to the HD output CSV, which holds
+// private keys in plain text.
+var errPlaintextDeclined = errors.New("output CSV not written: it holds private keys in plain text and was not confirmed (answer yes, or pass -confirm-plaintext)")
+
+// confirmPlaintextExport asks before plain-text keys are written; tests replace it.
+var confirmPlaintextExport = ui.ConfirmPlaintextExport
+
 // processHDAddressRecovery handles the HD address recovery workflow
-func processHDAddressRecovery(csvPath string, ecdsaSK, eddsaSK []byte) error {
+// confirmed is -confirm-plaintext: the user agreed in advance to the plain-text output.
+func processHDAddressRecovery(csvPath string, ecdsaSK, eddsaSK []byte, confirmed bool) error {
 	fmt.Printf("\n%s%sHD Address Recovery%s\n", ui.AnsiCodes["bold"], ui.AnsiCodes["cyan"], ui.AnsiCodes["reset"])
 	fmt.Printf("Processing CSV: %s\n", csvPath)
 
@@ -439,10 +551,29 @@ func processHDAddressRecovery(csvPath string, ecdsaSK, eddsaSK []byte) error {
 		return err
 	}
 
-	// Write output CSV
+	// The output CSV holds private keys in plain text: say so before anything is written, say
+	// louder when it is going to a folder that is likely to be copied off the machine, and write
+	// nothing without a yes (or -confirm-plaintext). No terminal to ask on, or end of input, is a no.
 	outputPath := hd.DeriveOutputPath(csvPath)
+	shownPath := outputPath
+	if abs, err := filepath.Abs(outputPath); err == nil {
+		shownPath = abs
+	}
+	fmt.Println(ui.PlainTextf("⚠ %s will hold the derived private keys in plain text. Keep it on this machine, move the funds, then delete it.", shownPath))
+	what, risky := fileutils.RiskyLocation(outputPath)
+	if risky {
+		fmt.Println(ui.PlainTextf("⚠ It is in what looks like %s, which may be copied off this machine. Move it to a folder that is not synced or shared.", what))
+	}
+	if !confirmed {
+		if !risky {
+			what = ""
+		}
+		if ok, err := confirmPlaintextExport(shownPath, what); err != nil || !ok {
+			return errPlaintextDeclined
+		}
+	}
 	if err := hd.WriteCSV(outputPath, derivedRecords); err != nil {
-		return fmt.Errorf("failed to write output CSV: %w", err)
+		return err // already says "failed to write output CSV"
 	}
 
 	fmt.Printf("%s%sSuccess!%s Recovered %d HD-derived keys to: %s\n",

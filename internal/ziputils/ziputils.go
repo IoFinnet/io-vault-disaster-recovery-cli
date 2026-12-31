@@ -17,6 +17,7 @@ import (
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/tempdir"
 	errors2 "github.com/pkg/errors"
 )
 
@@ -75,13 +76,19 @@ func IsNestedArchive(name string) bool {
 
 // CheckEntryPath refuses an entry name that could escape the extraction directory: an absolute
 // path, a ".." element, a Windows drive or reserved name, or a backslash (a separator on
-// Windows). It returns the cleaned name.
+// Windows). It returns the cleaned name. The drive check is made on every OS (filepath.IsLocal
+// knows drives only on Windows), so an archive is judged the same wherever it is opened.
 func CheckEntryPath(name string) (string, error) {
 	cleaned := path.Clean(name)
-	if strings.Contains(name, `\`) || !filepath.IsLocal(cleaned) {
+	if strings.Contains(name, `\`) || !filepath.IsLocal(cleaned) || hasDrivePrefix(cleaned) {
 		return "", fmt.Errorf("entry %q has an unsafe path", name)
 	}
 	return cleaned, nil
+}
+
+// hasDrivePrefix reports whether name starts like a Windows drive ("C:", "c:x").
+func hasDrivePrefix(name string) bool {
+	return len(name) >= 2 && name[1] == ':' && (name[0]|0x20 >= 'a' && name[0]|0x20 <= 'z')
 }
 
 // IsBundleZip reports whether zipPath is a Virtual Signer bundle: a .zip archive
@@ -167,6 +174,7 @@ func ProcessZipFile(zipPath string) ([]string, error) {
 	// metadata (macOS __MACOSX/._* and .DS_Store) is skipped.
 	var payload []*zip.File
 	var declaredTotal uint64
+	paths := make(map[string]string) // cleaned, lower-cased entry path -> its name
 	for _, f := range reader.File {
 		if f.FileInfo().IsDir() || IsIgnoredZipEntry(f.Name) {
 			continue
@@ -177,9 +185,17 @@ func ProcessZipFile(zipPath string) ([]string, error) {
 		if !allowedZipExtensions[strings.ToLower(path.Ext(f.Name))] {
 			return nil, errors2.Errorf("ZIP file `%s` contains non-JSON files - only .json and .dr files are supported", zipName)
 		}
-		if _, err := CheckEntryPath(f.Name); err != nil {
+		cleaned, err := CheckEntryPath(f.Name)
+		if err != nil {
 			return nil, errors2.Errorf("ZIP file `%s`: %s - refusing the archive", zipName, err)
 		}
+		// Two entries at the same path (case aside, as on Windows and macOS): which one is meant is
+		// ambiguous, so the archive is refused before anything is extracted. The same file in two
+		// different folders is still accepted below.
+		if prev, ok := paths[strings.ToLower(cleaned)]; ok {
+			return nil, errors2.Errorf("ZIP file `%s` has two entries at the same path (`%s` and `%s`) - refusing the archive", zipName, prev, f.Name)
+		}
+		paths[strings.ToLower(cleaned)] = f.Name
 		if !f.Mode().IsRegular() {
 			return nil, errors2.Errorf("ZIP file `%s`: entry %q is a link or special file - refusing the archive", zipName, f.Name)
 		}
@@ -196,7 +212,7 @@ func ProcessZipFile(zipPath string) ([]string, error) {
 		return nil, errors2.Errorf("ZIP file `%s` does not contain any JSON files", zipName)
 	}
 
-	tempDir, err := os.MkdirTemp("", "vault-recovery-zip-")
+	tempDir, err := tempdir.MkdirTemp("zip-")
 	if err != nil {
 		return nil, errors2.Errorf("unable to create temporary directory: %s", err)
 	}

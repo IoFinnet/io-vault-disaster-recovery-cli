@@ -43,4 +43,8 @@ jobs:
           go-version-file: go.mod
       - name: Run CLI smoke tests
         run: go test -run TestCLI_ -count=1 -v .
+      # Owner-only exports (DACLs), the no-replace rename and the temporary directory sweep have
+      # Windows-only code paths.
+      - name: Run file handling tests
+        run: go test -count=1 -v ./internal/fileutils/ ./internal/tempdir/
 
