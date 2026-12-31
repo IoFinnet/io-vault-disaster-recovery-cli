@@ -17,7 +17,10 @@ import electron from 'electron';
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = [desktop, ...process.argv.slice(2)];
 const launcher = { linux: 'dr-launch', win32: 'dr-launch.exe' }[process.platform];
-const [command, commandArgs] = launcher ? [join(desktop, 'build', launcher), [electron, ...args]] : [electron, args];
+// In a Windows AppContainer, Node in Electron cannot open the NUL device it opens at start-up;
+// --no-stdio-init skips that (the launcher gives the app pipes for stdin, stdout and stderr).
+const appArgs = process.platform === 'win32' ? ['--no-stdio-init', ...args] : args;
+const [command, commandArgs] = launcher ? [join(desktop, 'build', launcher), [electron, ...appArgs]] : [electron, args];
 
 const child = spawn(command, commandArgs, { stdio: 'inherit' });
 // Signals go on to the app, which quits through its own path; this script waits for it.

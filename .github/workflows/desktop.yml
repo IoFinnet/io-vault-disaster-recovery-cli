@@ -314,7 +314,7 @@ jobs:
           JS
           cp "$RUNNER_TEMP/check.mjs" ./check-run.mjs
           set +e
-          ./build/dr-launch.exe ./node_modules/electron/dist/electron.exe ./check-run.mjs "file:///$(cygpath -m "$PWD")/main/checks/win32.js" > check.log 2>&1
+          ./build/dr-launch.exe ./node_modules/electron/dist/electron.exe --no-stdio-init ./check-run.mjs "file:///$(cygpath -m "$PWD")/main/checks/win32.js" > check.log 2>&1
           echo "exit $?" >> check.log
           set -e
           cat check.log
