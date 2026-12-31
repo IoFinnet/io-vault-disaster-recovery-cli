@@ -13,7 +13,12 @@ JavaScript: `desktop/sidecar` (the relay used by the main process).
 
 - The main process starts the sidecar with stdin and stdout as pipes, without a shell. No secret
   is passed as an argument or an environment variable (SR-28). The environment is empty, except
-  `SystemRoot` on Windows, which a Windows process needs to start.
+  `SystemRoot` on Windows, which a Windows process needs to start, and the directory for the
+  sidecar's temporary files (extracted archives): `TMPDIR`, or `TMP` and `TEMP` on Windows. The
+  main process sets it to an absolute path of a directory the sidecar can write and only the user
+  can read, such as the app's own temp directory (inside the macOS App Sandbox, the container's).
+  Without it Go's temp directory is `/tmp` on Linux and macOS, which the sidecar cannot write
+  inside the App Sandbox, and the Windows directory on Windows, which a user cannot write.
 - stdin carries requests from the main process. stdout carries responses. Nothing else is
   written to stdout: at start the sidecar points `os.Stdout` at stderr and, on Unix, moves the
   real stdout to a new descriptor and makes fd 1 a copy of stderr, so a stray write from a library,

@@ -11,6 +11,7 @@
 // the Electron main process and under `node --test`.
 
 import { spawn } from 'node:child_process';
+import { isAbsolute } from 'node:path';
 
 export const PROTOCOL_VERSION = 1;
 export const MAX_REQUEST_BYTES = 64 * 1024;
@@ -95,27 +96,46 @@ export class SidecarStopped extends Error {
 
 /**
  * The environment the sidecar gets by default: nothing, except what Windows needs to start a
- * process. No secret ever goes in the environment or in `args` (SR-28).
+ * process and, when given, the directory for the sidecar's temporary files. No secret ever goes
+ * in the environment or in `args` (SR-28).
+ *
+ * Without `tempDir` Go's temp directory is /tmp on Linux and macOS, which the sidecar cannot write
+ * inside the macOS App Sandbox, and the Windows directory on Windows, which a user cannot write.
+ *
+ * @param {string} [tempDir] absolute path of a directory the sidecar can write and only the user
+ *   can read; passed as TMPDIR, or as TMP and TEMP on Windows
  */
-export function defaultEnv() {
-  if (process.platform !== 'win32') return {};
-  return { SystemRoot: process.env.SystemRoot ?? 'C:\\Windows' };
+export function defaultEnv(tempDir) {
+  const win = process.platform === 'win32';
+  const env = win ? { SystemRoot: process.env.SystemRoot ?? 'C:\\Windows' } : {};
+  if (tempDir !== undefined) {
+    checkPath(tempDir, 'tempDir');
+    if (!isAbsolute(tempDir)) throw new RangeError('tempDir must be an absolute path');
+    if (win) {
+      env.TMP = tempDir;
+      env.TEMP = tempDir;
+    } else {
+      env.TMPDIR = tempDir;
+    }
+  }
+  return env;
 }
 
 /**
  * Starts the sidecar executable at `path` with stdin and stdout as pipes, without a shell. stderr
- * carries developer diagnostics only and is drained so the sidecar never blocks on it.
+ * carries developer diagnostics only and is drained so the sidecar never blocks on it. The
+ * environment is `env` if given, else defaultEnv(tempDir).
  *
  * @param {string} path
- * @param {{args?: string[], env?: Record<string, string>, onStderr?: (chunk: Buffer) => void,
- *          timeouts?: {long: number, short: number}}} [options]
+ * @param {{args?: string[], env?: Record<string, string>, tempDir?: string,
+ *          onStderr?: (chunk: Buffer) => void, timeouts?: {long: number, short: number}}} [options]
  */
 export function startSidecar(path, options = {}) {
   const child = spawn(path, options.args ?? [], {
     stdio: ['pipe', 'pipe', 'pipe'],
     shell: false,
     windowsHide: true,
-    env: options.env ?? defaultEnv(),
+    env: options.env ?? defaultEnv(options.tempDir),
   });
   child.stderr.on('data', options.onStderr ?? (() => {}));
   return new Sidecar(child, options.timeouts ?? TIMEOUTS);

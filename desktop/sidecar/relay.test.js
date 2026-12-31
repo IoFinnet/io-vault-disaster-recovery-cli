@@ -287,6 +287,12 @@ describe('relay with the Go sidecar', () => {
     await assert.rejects(s.verify(), /closed/);
   });
 
+  it('starts with a temp directory in its environment', async () => {
+    const s = startSidecar(binary, { tempDir: workDir });
+    assert.equal((await s.hello()).version, 1);
+    assert.deepEqual(await s.close(), { code: 0, signal: null });
+  });
+
   it('settles when the sidecar cannot be started', async () => {
     const s = startSidecar(join(workDir, 'does-not-exist'));
     await assert.rejects(s.hello(), SidecarStopped);
@@ -393,6 +399,18 @@ describe('defaultEnv', () => {
   it('passes nothing but SystemRoot on Windows', () => {
     const env = defaultEnv();
     assert.deepEqual(Object.keys(env), isWindows ? ['SystemRoot'] : []);
+  });
+
+  it('passes the temp directory it is given, and nothing else', () => {
+    const dir = isWindows ? 'C:\\Users\\u\\AppData\\Local\\Temp' : '/home/u/tmp';
+    const env = defaultEnv(dir);
+    assert.deepEqual(env, isWindows ? { SystemRoot: env.SystemRoot, TMP: dir, TEMP: dir } : { TMPDIR: dir });
+  });
+
+  it('refuses a temp directory that is not an absolute path', () => {
+    for (const dir of ['', 'tmp', '/tmp\n', 1]) {
+      assert.throws(() => defaultEnv(dir), Error, JSON.stringify(dir));
+    }
   });
 });
 
