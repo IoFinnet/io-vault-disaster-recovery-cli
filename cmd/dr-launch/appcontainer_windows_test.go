@@ -43,3 +43,19 @@ func TestAppDirs(t *testing.T) {
 		}
 	}
 }
+
+func TestAncestors(t *testing.T) {
+	got := ancestors(`C:\Users\u\Documents`)
+	want := []string{`C:\Users\u`, `C:\Users`, `C:\`}
+	if len(got) != len(want) {
+		t.Fatalf("ancestors = %q, want %q", got, want)
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			t.Fatalf("ancestors = %q, want %q", got, want)
+		}
+	}
+	if got := ancestors(`C:\`); len(got) != 1 || got[0] != `C:\` {
+		t.Fatalf("ancestors of a root = %q", got)
+	}
+}

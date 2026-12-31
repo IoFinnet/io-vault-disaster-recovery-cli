@@ -71,9 +71,13 @@ func containerFolder(sid *windows.SID) (string, error) {
 	return windows.UTF16PtrToString(path), nil
 }
 
-// grant adds an inheritable access entry for sid to the folder's access list, keeping the
-// entries already there.
+// grant adds an access entry for sid to the folder's access list, inherited by what is in the
+// folder, keeping the entries already there.
 func grant(folder string, sid *windows.SID, mask windows.ACCESS_MASK) error {
+	return grantEntry(folder, sid, mask, windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT)
+}
+
+func grantEntry(folder string, sid *windows.SID, mask windows.ACCESS_MASK, inheritance uint32) error {
 	sd, err := windows.GetNamedSecurityInfo(folder, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return err
@@ -85,7 +89,7 @@ func grant(folder string, sid *windows.SID, mask windows.ACCESS_MASK) error {
 	acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
 		AccessPermissions: mask,
 		AccessMode:        windows.GRANT_ACCESS,
-		Inheritance:       windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+		Inheritance:       inheritance,
 		Trustee: windows.TRUSTEE{
 			TrusteeForm:  windows.TRUSTEE_IS_SID,
 			TrusteeType:  windows.TRUSTEE_IS_WELL_KNOWN_GROUP,
@@ -118,7 +122,8 @@ func runInAppContainer(program string, args []string) (uint32, error) {
 	// AppContainer already (ALL APPLICATION PACKAGES), and a user cannot change that folder's access
 	// list, so a refusal there is not an error: if the files cannot be read, the app fails to start.
 	read := windows.ACCESS_MASK(windows.GENERIC_READ | windows.GENERIC_EXECUTE)
-	for _, dir := range appDirs(program, args) {
+	dirs := appDirs(program, args)
+	for _, dir := range dirs {
 		if err := grant(dir, sid, read); err != nil && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 			return 0, fmt.Errorf("cannot let the AppContainer read %s: %w", dir, err)
 		}
@@ -126,6 +131,12 @@ func runInAppContainer(program string, args []string) (uint32, error) {
 	if err := grantUserFolders(folder, sid); err != nil {
 		return 0, err
 	}
+	if home, err := os.UserHomeDir(); err == nil {
+		for _, name := range userFolders {
+			dirs = append(dirs, filepath.Join(home, name))
+		}
+	}
+	grantAncestorAttributes(dirs, sid)
 
 	env, err := containerEnv(folder)
 	if err != nil {
@@ -159,6 +170,34 @@ func grantUserFolders(folder string, sid *windows.SID) error {
 		}
 	}
 	return os.WriteFile(marker, nil, 0o600)
+}
+
+// grantAncestorAttributes lets the AppContainer read the attributes, and only those, of the
+// folders above dirs, up to the drive's root: Node resolves a path one folder at a time from the
+// root, and stops at the first it may not look at. Best effort, as for the app's folders: where the
+// user may not change the access list, the folder stays as it is.
+func grantAncestorAttributes(dirs []string, sid *windows.SID) {
+	attrs := windows.ACCESS_MASK(windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE)
+	done := map[string]bool{}
+	for _, dir := range dirs {
+		for _, a := range ancestors(dir) {
+			if key := strings.ToLower(a); !done[key] {
+				done[key] = true
+				_ = grantEntry(a, sid, attrs, windows.NO_INHERITANCE)
+			}
+		}
+	}
+}
+
+// ancestors are the folders above dir, its drive's root last.
+func ancestors(dir string) []string {
+	var out []string
+	for d := filepath.Dir(filepath.Clean(dir)); ; d = filepath.Dir(d) {
+		out = append(out, d)
+		if filepath.Dir(d) == d {
+			return out
+		}
+	}
 }
 
 // appDirs are the folders the program's files are in: the program's own, and the app Electron is

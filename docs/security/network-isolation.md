@@ -115,6 +115,9 @@ a closed loopback port with a reset even from an AppContainer.
   app's own folders and read and write access to the user's Documents, Desktop and Downloads; it
   sees no other user files. Backups elsewhere, or on an NTFS drive that does not grant access, must
   be copied there first. FAT and exFAT drives have no access lists and are readable.
+- Node looks up a path one folder at a time from the drive's root, so the launcher also lets the
+  AppContainer read the attributes, not the contents, of each folder above those, where the user
+  may change its access list.
 - Those grants are added to the folders' access lists and stay there.
 
 ## Development runs
