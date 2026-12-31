@@ -320,6 +320,11 @@ func (b *Backend) Recover(ctx context.Context, args protocol.RecoverArgs) (*side
 	if err := b.ready(); err != nil {
 		return nil, nil, err
 	}
+	// The pipeline takes no context: a cancel is seen before the decode and before the
+	// reconstruction, not during either. The app offers no Cancel for recover for that reason.
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	res, warnings, err := b.prepare(b.inputs, recoverypipeline.Options{VaultID: args.Vault, RequestIDOverride: args.RequestID})
 	if err != nil {
 		return nil, warnings, b.explain(ctx, err)

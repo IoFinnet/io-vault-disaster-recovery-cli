@@ -3,8 +3,9 @@
 // Full license text available in LICENSE file in repository root.
 
 // Command dr-sidecar is the recovery engine of the desktop app. The Electron main process starts
-// it and talks to it over stdin and stdout only (docs/sidecar-protocol.md). It takes no flags and
-// reads no environment: everything it needs comes through the protocol.
+// it and talks to it over stdin and stdout only (docs/sidecar-protocol.md). It takes no flags, and
+// from the environment it reads only its temporary directory (TMPDIR, or TMP and TEMP on Windows),
+// which the main process sets: everything else comes through the protocol.
 package main
 
 import (

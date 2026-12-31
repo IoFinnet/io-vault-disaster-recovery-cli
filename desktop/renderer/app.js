@@ -127,7 +127,9 @@
         const t = Number(threshold.value);
         const args = { vault: v.id };
         if (Number.isInteger(t) && t >= 1 && t <= 1000) args.threshold = t;
-        const r = await run(() => dr.recover(args), { cancellable: true });
+        // No Cancel: the pipeline cannot stop a recovery halfway (the sidecar sees a cancel only
+        // before the decode and before the reconstruction), so the button would promise too much.
+        const r = await run(() => dr.recover(args));
         if (r) showResult(r);
       });
       const thresholdCell = el('td');
