@@ -50,3 +50,49 @@ jobs:
       - name: Relay integration tests
         working-directory: desktop
         run: npm test
+
+  fail-closed:
+    # The app must exit with code 3, before any window, when it cannot confirm network isolation.
+    # No OS has an isolation check yet (BONY-3616), so here it must always refuse to start. The
+    # sidecar is not built: the app must not need it to refuse.
+    name: App refuses to start without isolation (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22.24.0
+          package-manager-cache: false
+
+      - name: Install Electron
+        working-directory: desktop
+        run: npm ci
+
+      # Ubuntu 24.04 stops Chromium's sandbox from starting for an app without an AppArmor profile
+      # (see the ADR). The installer that ships the profile is BONY-4402; until then the runner
+      # lifts the restriction so Electron reaches the app's own code.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Start the app and expect exit code 3
+        working-directory: desktop
+        run: |
+          set +e
+          xvfb-run -a ./node_modules/.bin/electron . > app.log 2>&1
+          code=$?
+          set -e
+          cat app.log
+          if [ "$code" -ne 3 ]; then
+            echo "expected exit code 3, got $code"
+            exit 1
+          fi
+          grep -q 'network isolation not confirmed' app.log
