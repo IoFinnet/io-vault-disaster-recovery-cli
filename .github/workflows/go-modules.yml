@@ -9,7 +9,8 @@
 # never reports on other pull requests and blocks them.
 #
 # It also runs once a week, so a new advisory fails the check without waiting for a pull
-# request, and warns when the tss-lib repository has moved past the pinned commit.
+# request, and warns when the tss-lib repository has moved past the pinned commit. A failed
+# weekly run, or a pin that is behind, opens an issue (the last job).
 name: Go modules
 on:
   push:
@@ -32,6 +33,9 @@ jobs:
     name: Run govulncheck
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      tss-pinned: ${{ steps.tss.outputs.pinned }}
+      tss-head: ${{ steps.tss.outputs.head }}
 
     env:
       # Fail instead of editing go.mod or go.sum, and never build from a vendor directory.
@@ -153,16 +157,83 @@ jobs:
           exit "$status"
 
       # tss-lib is pinned by commit and updated by hand (docs/dependencies-go.md). On the weekly
-      # run, point out when its repository has moved on, without failing the check.
+      # run, point out when its repository has moved on, without failing the check. It runs
+      # after a failed step too, so a failing check does not hide a pin that is behind.
       - name: tss-lib upstream has new commits
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        id: tss
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         run: |
           pinned="$(go mod edit -json | jq -r '.Replace[] | select(.Old.Path == "github.com/iofinnet/tss-lib/v3") | .New.Version')"
-          head="$(git ls-remote https://github.com/IoFinnet/threshlib HEAD | cut -f1)"
+          # A failed lookup must reach the warning below, not end the step (bash -e, pipefail).
+          head="$(git ls-remote https://github.com/IoFinnet/threshlib HEAD | cut -f1)" || true
           if [ -z "$head" ]; then
             echo "::warning::Could not read the HEAD commit of github.com/IoFinnet/threshlib."
           elif [ "${pinned##*-}" != "${head:0:12}" ]; then
             echo "::warning::tss-lib is pinned to $pinned, the threshlib default branch is at $head. Review the new commits and update the pin by hand."
+            echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+            echo "head=$head" >> "$GITHUB_OUTPUT"
           else
             echo "tss-lib pin $pinned is the threshlib default branch HEAD."
+          fi
+
+  # A failed scheduled run only emails whoever last edited the schedule, and the warning above
+  # is easy to miss on a green run, so both open an issue.
+  report-weekly:
+    name: Report the weekly run
+    needs: go-modules
+    if: ${{ !cancelled() && github.event_name == 'schedule' && (needs.go-modules.result == 'failure' || needs.go-modules.outputs.tss-head != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+        with:
+          egress-policy: audit
+
+      - name: Open or update the tracking issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULT: ${{ needs.go-modules.result }}
+          TSS_PINNED: ${{ needs.go-modules.outputs.tss-pinned }}
+          TSS_HEAD: ${{ needs.go-modules.outputs.tss-head }}
+          LABEL: dependencies
+        run: |
+          set -euo pipefail
+
+          gh label create "$LABEL" --color 0366D6 --description "Dependency updates and checks" >/dev/null 2>&1 || true
+
+          open_issue() { # title
+            gh issue list --state open --label "$LABEL" --search "in:title "$1""               --json number,title --jq "map(select(.title == "$1")) | .[0].number // empty"
+          }
+
+          if [ "$RESULT" = "failure" ]; then
+            title="Weekly Go module check failed"
+            body="The weekly run of the Go modules workflow failed: ${RUN_URL}"
+            existing="$(open_issue "$title")"
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" --body "$body"
+            else
+              gh issue create --title "$title" --label "$LABEL" --body "$body"
+            fi
+          fi
+
+          # One report per threshlib HEAD: a HEAD already reported, in an open or a closed issue,
+          # is not reported again, so closing the issue declines those commits until the next one.
+          if [ -n "$TSS_HEAD" ]; then
+            title="tss-lib pin is behind threshlib"
+            seen="$(gh issue list --state all --label "$LABEL" --search "$TSS_HEAD" --json number --jq '.[0].number // empty')"
+            if [ -z "$seen" ]; then
+              body="tss-lib is pinned to ${TSS_PINNED}; the threshlib default branch is at ${TSS_HEAD} (${RUN_URL}). Read the new commits and, when they are wanted, move the pin in its own pull request (docs/dependencies-go.md, tss-lib pin). Close this issue when the pin is moved or the commits are not wanted."
+              existing="$(open_issue "$title")"
+              if [ -n "$existing" ]; then
+                gh issue comment "$existing" --body "$body"
+              else
+                gh issue create --title "$title" --label "$LABEL" --body "$body"
+              fi
+            fi
           fi

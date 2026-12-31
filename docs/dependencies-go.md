@@ -134,7 +134,7 @@ What remains is two groups: the terminal UI (charmbracelet and its helpers, abou
 
 The `Go modules` workflow downloads that version straight from the git repository (`GOPROXY=direct`, an empty module cache) and checks that Go reports this commit and this `h1:` hash, and that `go.sum` has the same hash. So the code the build uses from the module proxy is exactly the tree of that commit. When tss-lib is updated, update this table in the same pull request; the check fails until it matches.
 
-Updates to tss-lib are not proposed by Dependabot. The weekly run of the `Go modules` workflow compares the pin with the HEAD of the threshlib default branch and shows a warning when they differ; it does not fail. The crypto-core team, which owns `go.mod` in CODEOWNERS, looks at that warning at least once a month, reads the new commits, and moves the pin in its own pull request when they are wanted.
+Updates to tss-lib are not proposed by Dependabot. The weekly run of the `Go modules` workflow compares the pin with the HEAD of the threshlib default branch and, when they differ, shows a warning and opens an issue labelled `dependencies` (once per new HEAD; it does not fail). The crypto-core team, which owns `go.mod` in CODEOWNERS, reads the new commits, moves the pin in its own pull request when they are wanted, and closes the issue. A failed weekly run opens an issue too, or comments on the open one.
 
 ## How modules are pinned and verified
 
