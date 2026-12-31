@@ -565,14 +565,13 @@ func readPrivateKeysPEM(r *http.Request) ([][]byte, error) {
 				return nil, fmt.Errorf("failed to open private key file: %w", err)
 			}
 			defer file.Close()
-			// One buffer of the size the form parser recorded, so no growing copies of the key are
-			// left behind the way io.ReadAll leaves them. The caller clears it (clearKeys).
-			if files[0].Size < 0 || files[0].Size > limits.MaxPEMBytes {
-				return nil, limits.Exceeded("the private key file", limits.MaxPEMBytes, "")
+			// ReadAllSecret clears the buffers it outgrows, which io.ReadAll leaves behind with
+			// parts of the key in them. The caller clears the result (clearKeys).
+			data, err := limits.ReadAllSecret(file, limits.MaxPEMBytes, "the private key file")
+			if errors.Is(err, limits.ErrExceeded) {
+				return nil, err
 			}
-			data := make([]byte, files[0].Size)
-			if _, err := io.ReadFull(file, data); err != nil {
-				wipe(data)
+			if err != nil {
 				return nil, fmt.Errorf("failed to read private key file: %w", err)
 			}
 			return [][]byte{data}, nil

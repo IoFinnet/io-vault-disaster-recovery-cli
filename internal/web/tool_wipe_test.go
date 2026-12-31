@@ -212,9 +212,9 @@ func TestRunTool_ExportClearsKeyCopy(t *testing.T) {
 	require.True(t, r.encryptedKeyWiped(t, padded(v.ecSecret)), "the wallet export's key copy was not cleared")
 }
 
-// The uploaded key file is read into one buffer of the size the form parser recorded. When the
-// file turns out shorter, the part read so far is cleared before the error is returned.
-func TestReadPrivateKeysPEM_ShortReadClearsBuffer(t *testing.T) {
+// The uploaded key file is read to its end, whatever size the form parser recorded for it. The
+// read itself clears the buffers it outgrows; limits.ReadAllSecret's tests cover that.
+func TestReadPrivateKeysPEM_ReadsTheFileNotTheRecordedSize(t *testing.T) {
 	pem := []byte("-----BEGIN TEST KEY-----\nc2VjcmV0IGtleSBtYXRlcmlhbA==\n-----END TEST KEY-----\n")
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
@@ -228,11 +228,9 @@ func TestReadPrivateKeysPEM_ShortReadClearsBuffer(t *testing.T) {
 	require.NoError(t, req.ParseMultipartForm(1<<20))
 	req.MultipartForm.File["privateKeyFile"][0].Size += 16
 
-	r := recordAllWipes(t)
 	keys, err := readPrivateKeysPEM(req)
-	require.ErrorContains(t, err, "failed to read private key file")
-	require.Nil(t, keys)
-	require.True(t, r.wiped(t, append(bytes.Clone(pem), make([]byte, 16)...)), "the partly read key was not cleared")
+	require.NoError(t, err)
+	require.Equal(t, [][]byte{pem}, keys)
 }
 
 func TestRunTool_WrongThresholdReturnsNoKeys(t *testing.T) {
