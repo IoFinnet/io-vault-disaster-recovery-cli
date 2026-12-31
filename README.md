@@ -80,7 +80,7 @@ If you prefer the convenience of downloading a pre-built binary for your platfor
 - **Windows**: x86-64 (amd64)
 - **Mac**: ARM64 (Apple Silicon)
 
-Each of these is run on the known-answer test set on its own operating system before a release is published. For FreeBSD, or any other platform, build from source (see above): `make build-freebsd` builds both FreeBSD variants. Releases up to v7.0.2 also carried FreeBSD binaries, which were never run before publishing.
+Each of these is run on the known-answer test set on its own operating system before a release is published. For FreeBSD, or any other platform, build from source (see above): `make build-freebsd` builds both FreeBSD variants. Earlier releases also carried FreeBSD binaries, which were never run before publishing.
 
 All binaries are compressed in versioned `.tar.gz` archives with maximum compression to reduce download size (approximately 50% smaller). The binaries in these archives already have executable permissions set, so no additional `chmod` commands are needed after extraction.
 
