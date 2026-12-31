@@ -19,6 +19,12 @@ import (
 // secret), and ctx.Err() when the context was cancelled before the work was done. Any other error
 // is answered as internal with a fixed text: its own text is neither sent nor logged.
 //
+// Panics: the session recovers a panic in a Backend or Key method (internal, then exit code 1). It
+// cannot recover one on a goroutine the backend starts itself: the Go runtime would end the
+// process with exit code 2, print the panic value to stderr and clear nothing. Every goroutine the
+// backend starts recovers its own panics and hands them back as an error of the call it serves,
+// with a fixed text, since a panic value may quote its input.
+//
 // Limits the backend enforces, as input_limit errors: 4,096 inputs and 16 key files per session,
 // and the input file limits of package limits.
 //

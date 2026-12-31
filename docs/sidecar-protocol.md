@@ -18,8 +18,10 @@ JavaScript: `desktop/sidecar` (the relay used by the main process).
   written to stdout: at start the sidecar points `os.Stdout` at stderr and, on Unix, moves the
   real stdout to a new descriptor and makes fd 1 a copy of stderr, so a stray write from a library,
   cgo or a child process lands on stderr.
-- stderr carries diagnostic lines for developers. They never contain a secret. The main process
-  may drop them.
+- stderr carries diagnostic lines for developers. The sidecar's own lines never contain a
+  secret. A crash the session cannot catch (see [Shutdown](#shutdown)) also prints Go's crash
+  report there, which may quote the data being worked on, so the main process does not write
+  stderr to disk or show it to the user. The relay drops it unless it is given a handler for it.
 - The sidecar opens no socket and no listener.
 
 ## Framing
@@ -177,6 +179,13 @@ The keys go with the process's memory.
   (panic) inside the recovery engine, which is answered `internal` first (an ordinary `internal`
   error leaves the session running); 2 protocol error; 3 is reserved for the
   network isolation check (SR-1).
+- The session catches a panic only on the goroutines it runs (its loop and the request's). A
+  panic on a goroutine the recovery engine starts itself, or a fatal error of the Go runtime,
+  ends the process at once with Go's own exit code 2, without an answer and without clearing
+  anything. The engine therefore recovers panics on every goroutine it starts and reports them as
+  an error of the request. Exit code 2 alone does not mean a protocol error: the main process
+  knows one by the error response it read, and kills the sidecar right after it, so it often sees
+  the kill rather than the code.
 
 ## Errors
 
