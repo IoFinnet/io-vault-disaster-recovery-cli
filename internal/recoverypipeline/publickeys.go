@@ -8,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"fmt"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/reconstruct"
 	"github.com/iofinnet/tss-lib/v3/crypto"
 	"github.com/iofinnet/tss-lib/v3/tss"
 	ecdsa_keygen "github.com/iofinnet/tss-lib/v3/tss/ecdsa/keygen"
@@ -55,7 +56,8 @@ func checkSharePublicKeys[T any](shares []*T, pub func(*T) *crypto.ECPoint, curv
 
 // VerifyRecoveredKeys errors unless the public keys derived from the recovered secrets equal the
 // public key in every share of vaultID that was used. eddsaPK is nil when the vault has no EdDSA
-// key. A frontend must call it before it shows or exports any key.
+// key. MasterKeys runs it on every key it rebuilds, so a frontend that gets its keys from
+// MasterKeys does not call it again.
 func (r *Result) VerifyRecoveredKeys(vaultID string, ecdsaPK, eddsaPK *crypto.ECPoint) error {
 	if err := verifyRecovered(r.SharesECDSA[vaultID], ecdsaPub, ecdsaPK, "ECDSA", r.origins); err != nil {
 		return err
@@ -64,6 +66,22 @@ func (r *Result) VerifyRecoveredKeys(vaultID string, ecdsaPK, eddsaPK *crypto.EC
 		return verifyRecovered(r.SharesEdDSA[vaultID], eddsaPub, eddsaPK, "EdDSA", r.origins)
 	}
 	return nil
+}
+
+// MasterKeys rebuilds the master private keys of vaultID from its selected shares with a
+// threshold of quorum signers and checks them with VerifyRecoveredKeys, against the public key in
+// every share used. It is the one way a frontend gets keys. The keys are the caller's to clear
+// (Keys.Wipe); on an error they are cleared here and none are returned. The shares stay in r and
+// are cleared by r.Wipe.
+func (r *Result) MasterKeys(vaultID string, quorum int) (reconstruct.Keys, error) {
+	var eddsaShares []*eddsa_keygen.LocalPartySaveData
+	if r.HasEdDSA[vaultID] {
+		eddsaShares = r.SharesEdDSA[vaultID]
+	}
+	return reconstruct.MasterKeys(r.SharesECDSA[vaultID], eddsaShares, quorum,
+		func(ecdsaPK, eddsaPK *crypto.ECPoint) error {
+			return r.VerifyRecoveredKeys(vaultID, ecdsaPK, eddsaPK)
+		})
 }
 
 func verifyRecovered[T any](shares []*T, pub func(*T) *crypto.ECPoint, recovered *crypto.ECPoint, algo string, origins shareOrigins) error {

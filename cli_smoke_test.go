@@ -24,10 +24,20 @@ import (
 // real CLI as a subprocess with redirected stdin and capture what a user would see.
 const runCLIEnv = "RECOVERY_TOOL_RUN_CLI"
 
+// afterRun, when set by a test file for this platform, runs in the CLI subprocess after run()
+// returns and may print what the process looks like then.
+var afterRun func()
+
 func TestMain(m *testing.M) {
 	if os.Getenv(runCLIEnv) == "1" {
 		os.Args = append([]string{"recovery-tool"}, os.Args[1:]...)
-		os.Exit(run())
+		recordKeyWipes()
+		code := run()
+		reportKeyWipes()
+		if afterRun != nil {
+			afterRun()
+		}
+		os.Exit(code)
 	}
 	os.Exit(m.Run())
 }
@@ -35,6 +45,12 @@ func TestMain(m *testing.M) {
 // runCLI starts the CLI with args and stdin redirected from an empty file, which is not a
 // console. It returns the combined output and the exit code.
 func runCLI(t *testing.T, dir string, args ...string) (string, int) {
+	t.Helper()
+	return runCLIWithEnv(t, dir, nil, args...)
+}
+
+// runCLIWithEnv is runCLI with extra environment variables for the subprocess.
+func runCLIWithEnv(t *testing.T, dir string, env []string, args ...string) (string, int) {
 	t.Helper()
 	exe, err := os.Executable()
 	require.NoError(t, err)
@@ -45,7 +61,7 @@ func runCLI(t *testing.T, dir string, args ...string) (string, int) {
 
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), runCLIEnv+"=1")
+	cmd.Env = append(append(os.Environ(), runCLIEnv+"=1"), env...)
 	cmd.Stdin = stdin
 	out, err := cmd.CombinedOutput()
 

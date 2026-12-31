@@ -13,6 +13,13 @@ import (
 	"fmt"
 
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/limits"
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/secret"
+)
+
+// wipe and wipeInt clear a secret buffer or integer. Tests swap them to see what was cleared.
+var (
+	wipe    = secret.Wipe
+	wipeInt = secret.WipeInt
 )
 
 // kemCapsuleSize is the fixed size in bytes of an ML-KEM-768 ciphertext capsule (NIST standard).
@@ -59,6 +66,11 @@ func parseMLKEM768PrivateKeyPKCS8(der []byte) ([]byte, error) {
 
 // DecryptFile decrypts a Virtual Signer ".dr" file's raw bytes using the ML-KEM-768 private key PEM.
 // Wire format: [1088-byte ML-KEM ciphertext][AES-256-GCM nonce(12) + ciphertext + tag].
+//
+// The decoded key DER, the key seed and the ML-KEM shared secret are cleared before it returns.
+// The returned plaintext holds the decrypted shares; the caller owns it and must clear it.
+// crypto/mlkem and crypto/aes keep their own expanded copies of the keys, which this code cannot
+// reach.
 func DecryptFile(pemBytes, raw []byte) ([]byte, error) {
 	if len(pemBytes) > limits.MaxPEMBytes {
 		return nil, limits.Exceeded("the private key PEM", limits.MaxPEMBytes, "")
@@ -67,10 +79,12 @@ func DecryptFile(pemBytes, raw []byte) ([]byte, error) {
 	if block == nil {
 		return nil, fmt.Errorf("failed to parse private key PEM")
 	}
+	defer wipe(block.Bytes)
 	seed, err := parseMLKEM768PrivateKeyPKCS8(block.Bytes)
 	if err != nil {
 		return nil, fmt.Errorf("invalid ML-KEM-768 private key PEM: %w", err)
 	}
+	defer wipe(seed)
 	decapsulationKey, err := mlkem.NewDecapsulationKey768(seed)
 	if err != nil {
 		return nil, fmt.Errorf("invalid ML-KEM-768 private key: %w", err)
@@ -84,6 +98,7 @@ func DecryptFile(pemBytes, raw []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ML-KEM decapsulation failed (wrong private key or corrupted file): %w", err)
 	}
+	defer wipe(sharedSecret)
 
 	blk, err := aes.NewCipher(sharedSecret)
 	if err != nil {

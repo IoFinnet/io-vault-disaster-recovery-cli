@@ -135,7 +135,7 @@ func FuzzLegacyVault(f *testing.F) {
 		if len(shares) > 64 {
 			shares = shares[:64]
 		}
-		ec, err := inflateSharesForCurve[ecdsa_keygen.LocalPartySaveData](shares, true)
+		ec, err := inflateSharesForCurve[ecdsa_keygen.LocalPartySaveData](shares, true, "test shares")
 		if err == nil {
 			for _, s := range ec {
 				if s == nil {
@@ -145,7 +145,7 @@ func FuzzLegacyVault(f *testing.F) {
 			_, _, _, _ = dedupShares(ec, nil, nil)
 			_ = checkSharePublicKeys(ec, ecdsaPub, tss.S256(), "ECDSA", nil)
 		}
-		if ed, err := inflateSharesForCurve[eddsa_keygen.LocalPartySaveData](shares, true); err == nil {
+		if ed, err := inflateSharesForCurve[eddsa_keygen.LocalPartySaveData](shares, true, "test shares"); err == nil {
 			_, _, _, _ = dedupShares(nil, ed, nil)
 			_ = checkSharePublicKeys(ed, eddsaPub, tss.Edwards(), "EdDSA", nil)
 		}
