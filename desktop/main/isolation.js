@@ -55,14 +55,16 @@ export async function checkIsolation(platform = process.platform, checks = CHECK
 }
 
 /**
- * Whether the app runs from its source tree, for development: not packaged, and its code outside
- * any .asar archive. Electron's isPackaged alone is not enough: it is false whenever the
- * executable is named electron, so a shipped app.asar started with a stock Electron would pass.
+ * Whether the app runs from its source tree, for development: a development build (build.js), not
+ * packaged, and its code outside any .asar archive. The build flag is what a release turns off
+ * (scripts/release-build.mjs); the other two keep a development build that was packaged by
+ * mistake from counting. Electron's isPackaged alone would not do: it is false whenever the
+ * executable is named electron.
  *
- * @param {{isPackaged: boolean, appPath: string}} app
+ * @param {{developmentBuild: boolean, isPackaged: boolean, appPath: string}} app
  */
-export function isSourceRun({ isPackaged, appPath }) {
-  if (isPackaged !== false || typeof appPath !== 'string') return false;
+export function isSourceRun({ developmentBuild, isPackaged, appPath }) {
+  if (developmentBuild !== true || isPackaged !== false || typeof appPath !== 'string') return false;
   return !appPath.split(/[\\/]/).some((part) => part.toLowerCase().endsWith('.asar'));
 }
 
@@ -70,8 +72,8 @@ export function isSourceRun({ isPackaged, appPath }) {
  * Whether a run may go on without isolation: only a source run (isSourceRun) started with
  * DEV_UNISOLATED_FLAG, for development with test data.
  *
- * @param {{isPackaged: boolean, appPath: string, argv: string[]}} app
+ * @param {{developmentBuild: boolean, isPackaged: boolean, appPath: string, argv: string[]}} app
  */
-export function allowUnisolated({ isPackaged, appPath, argv }) {
-  return isSourceRun({ isPackaged, appPath }) && Array.isArray(argv) && argv.includes(DEV_UNISOLATED_FLAG);
+export function allowUnisolated({ developmentBuild, isPackaged, appPath, argv }) {
+  return isSourceRun({ developmentBuild, isPackaged, appPath }) && Array.isArray(argv) && argv.includes(DEV_UNISOLATED_FLAG);
 }

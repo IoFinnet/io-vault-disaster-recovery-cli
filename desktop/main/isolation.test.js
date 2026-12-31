@@ -48,15 +48,21 @@ describe('checkIsolation', () => {
 describe('allowUnisolated', () => {
   it('lets only an unpackaged app with the flag run without isolation', () => {
     const src = '/home/dev/repo/desktop';
-    assert.equal(allowUnisolated({ isPackaged: false, appPath: src, argv: ['electron', '.', DEV_UNISOLATED_FLAG] }), true);
-    assert.equal(allowUnisolated({ isPackaged: true, appPath: src, argv: ['app', DEV_UNISOLATED_FLAG] }), false);
-    assert.equal(allowUnisolated({ isPackaged: false, appPath: src, argv: ['electron', '.'] }), false);
-    assert.equal(allowUnisolated({ isPackaged: undefined, appPath: src, argv: [DEV_UNISOLATED_FLAG] }), false);
+    assert.equal(allowUnisolated({ developmentBuild: true, isPackaged: false, appPath: src, argv: ['electron', '.', DEV_UNISOLATED_FLAG] }), true);
+    assert.equal(allowUnisolated({ developmentBuild: true, isPackaged: true, appPath: src, argv: ['app', DEV_UNISOLATED_FLAG] }), false);
+    assert.equal(allowUnisolated({ developmentBuild: true, isPackaged: false, appPath: src, argv: ['electron', '.'] }), false);
+    assert.equal(allowUnisolated({ developmentBuild: true, isPackaged: undefined, appPath: src, argv: [DEV_UNISOLATED_FLAG] }), false);
+  });
+
+  it('refuses a release build, wherever it runs from', () => {
+    const src = '/home/dev/repo/desktop';
+    assert.equal(allowUnisolated({ developmentBuild: false, isPackaged: false, appPath: src, argv: [DEV_UNISOLATED_FLAG] }), false);
+    assert.equal(allowUnisolated({ isPackaged: false, appPath: src, argv: [DEV_UNISOLATED_FLAG] }), false);
   });
 
   it('refuses a shipped app.asar started with a stock Electron', () => {
     for (const appPath of ['/opt/dr/resources/app.asar', 'C:\\Program Files\\DR\\resources\\APP.ASAR', '/x/app.asar/sub']) {
-      assert.equal(allowUnisolated({ isPackaged: false, appPath, argv: [DEV_UNISOLATED_FLAG] }), false, appPath);
+      assert.equal(allowUnisolated({ developmentBuild: true, isPackaged: false, appPath, argv: [DEV_UNISOLATED_FLAG] }), false, appPath);
     }
   });
 });

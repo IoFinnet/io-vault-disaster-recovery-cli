@@ -61,7 +61,8 @@ function fakeDialogs() {
 }
 
 function setup() {
-  const engine = new Engine(binary);
+  // The sidecar's temporary files go in the test's own directory.
+  const engine = new Engine(binary, { tempDir: workDir });
   const dialogs = fakeDialogs();
   const table = handlers(engine, dialogs, { version: 'test', isolated: false });
   const call = (channel, ...args) => settle(table[channel], args);

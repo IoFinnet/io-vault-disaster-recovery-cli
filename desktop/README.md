@@ -15,6 +15,8 @@ the two: [docs/sidecar-protocol.md](../docs/sidecar-protocol.md).
 |---|---|
 | `main/main.js` | Electron main process: isolation check, window, native dialogs, IPC |
 | `main/isolation.js` | The fail-closed start: exit 3 unless the OS blocks the network |
+| `main/guards.js` | Which frame may use IPC, which URLs the page may load |
+| `main/build.js` | `DEVELOPMENT_BUILD`: true in the source tree, set to false for a release by `scripts/release-build.mjs` |
 | `main/engine.js` | Starts the sidecar on first use and again after it stopped |
 | `main/ipc.js` | One IPC channel per sidecar operation; file paths come only from native dialogs |
 | `main/preload.cjs` | Exposes those channels to the page as `window.dr` |
@@ -37,9 +39,10 @@ npm start                            # builds the sidecar, then exits with code 
 npm start -- --dev-unisolated        # development run without isolation, test data only
 ```
 
-`--dev-unisolated` works only when the app runs from this source tree: not packaged, and its code
-not inside an `.asar` archive. A shipped app ignores it, also when started with a stock Electron.
-DevTools follow the same rule.
+`--dev-unisolated` works only in a development build run from this source tree: `DEVELOPMENT_BUILD`
+in `main/build.js` is true, the app is not packaged, and its code is not inside an `.asar` archive.
+The packaging step runs `scripts/release-build.mjs` on the copy it seals, which sets the flag to
+false, so a shipped app has no way to turn it on. DevTools follow the same rule.
 
 ## Tests
 

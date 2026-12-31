@@ -13,6 +13,7 @@ import { SidecarStopped, startSidecar } from '../sidecar/relay.js';
 
 export class Engine {
   #path;
+  #options;
   #start;
   #sidecar = null;
   #starting = null;
@@ -21,10 +22,12 @@ export class Engine {
 
   /**
    * @param {string} sidecarPath the dr-sidecar executable
-   * @param {(path: string) => import('../sidecar/relay.js').Sidecar} [start]
+   * @param {{tempDir?: string}} [options] passed to start, see startSidecar
+   * @param {(path: string, options: object) => import('../sidecar/relay.js').Sidecar} [start]
    */
-  constructor(sidecarPath, start = startSidecar) {
+  constructor(sidecarPath, options = {}, start = startSidecar) {
     this.#path = sidecarPath;
+    this.#options = options;
     this.#start = start;
   }
 
@@ -69,7 +72,7 @@ export class Engine {
   }
 
   async #begin() {
-    const sidecar = this.#start(this.#path);
+    const sidecar = this.#start(this.#path, this.#options);
     try {
       await sidecar.hello();
     } catch (err) {

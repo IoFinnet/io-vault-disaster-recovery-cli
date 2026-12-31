@@ -15,7 +15,9 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, session } from 'electron';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { DEVELOPMENT_BUILD } from './build.js';
 import { Engine } from './engine.js';
+import { isAllowedRequest, isTrustedSender } from './guards.js';
 import { CHANNELS, handlers, settle } from './ipc.js';
 import { allowUnisolated, checkIsolation, EXIT_NOT_ISOLATED, isSourceRun } from './isolation.js';
 
@@ -24,7 +26,7 @@ const pagePath = join(here, '..', 'renderer', 'index.html');
 const pageURL = pathToFileURL(pagePath).href;
 const rendererDir = pathToFileURL(join(here, '..', 'renderer')).href + '/';
 // DevTools and the development flag only for a run from the source tree, see isSourceRun.
-const sourceRun = isSourceRun({ isPackaged: app.isPackaged, appPath: app.getAppPath() });
+const sourceRun = isSourceRun({ developmentBuild: DEVELOPMENT_BUILD, isPackaged: app.isPackaged, appPath: app.getAppPath() });
 
 function sidecarPath() {
   const exe = process.platform === 'win32' ? 'dr-sidecar.exe' : 'dr-sidecar';
@@ -54,10 +56,8 @@ function dialogsFor(win) {
  * also lets DevTools load its own pages (DevTools are off in a shipped app).
  */
 function lockSession() {
-  const allowDevTools = sourceRun;
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
-    const allowed = details.url.startsWith(rendererDir) || (allowDevTools && details.url.startsWith('devtools://'));
-    callback({ cancel: !allowed });
+    callback({ cancel: !isAllowedRequest(details.url, rendererDir, sourceRun) });
   });
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
@@ -90,7 +90,7 @@ function registerIPC(engine, win, info) {
   for (const channel of Object.values(CHANNELS)) {
     ipcMain.handle(channel, (event, ...args) => {
       // Only the bundled page, in its top frame, may ask.
-      if (event.senderFrame?.url !== pageURL || event.senderFrame !== win.webContents.mainFrame) {
+      if (!isTrustedSender(event, win.webContents.mainFrame, pageURL)) {
         return { ok: false, error: { code: 'bad_request', message: 'Request refused.', warnings: [] } };
       }
       return settle(table[channel], args);
@@ -102,7 +102,7 @@ async function start() {
   // Fail closed: no window, no sidecar and no secret before isolation is confirmed (SR-1).
   const isolation = await checkIsolation();
   if (!isolation.isolated) {
-    if (!allowUnisolated({ isPackaged: app.isPackaged, appPath: app.getAppPath(), argv: process.argv })) {
+    if (!allowUnisolated({ developmentBuild: DEVELOPMENT_BUILD, isPackaged: app.isPackaged, appPath: app.getAppPath(), argv: process.argv })) {
       process.stderr.write(`network isolation not confirmed: ${isolation.reason}; exiting\n`);
       app.exit(EXIT_NOT_ISOLATED);
       return;
@@ -119,7 +119,8 @@ async function start() {
   }
   lockSession();
 
-  const engine = new Engine(sidecarPath());
+  // The sidecar gets no environment but its temp directory, which it can write in the sandbox.
+  const engine = new Engine(sidecarPath(), { tempDir: app.getPath('temp') });
   const win = createWindow();
   registerIPC(engine, win, { version: app.getVersion(), isolated: isolation.isolated });
 
