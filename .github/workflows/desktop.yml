@@ -320,6 +320,7 @@ jobs:
           fi
           taskkill //T //F //IM electron.exe > /dev/null 2>&1 || true
           cat contained.log
+          find "$LOCALAPPDATA/Packages/iofinnet.drrecovery" -name start.log -exec cat {} \; 2>/dev/null || true
           if [ "$alive" = no ]; then
             echo "the app exited early, code $code"
             exit 1

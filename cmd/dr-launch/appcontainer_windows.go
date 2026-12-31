@@ -173,14 +173,14 @@ func appDirs(program string, args []string) []string {
 	return dirs
 }
 
-// containerEnv is this process's environment with the temporary and application data folders
-// moved into the AppContainer's own folder, where it can write.
+// containerEnv is this process's environment with the temporary and roaming data folders moved
+// into the AppContainer's own folder, where it can write. LOCALAPPDATA stays: Windows derives an
+// AppContainer's own paths from it.
 func containerEnv(folder string) ([]string, error) {
 	set := map[string]string{
-		"TEMP":         filepath.Join(folder, "Temp"),
-		"TMP":          filepath.Join(folder, "Temp"),
-		"APPDATA":      filepath.Join(folder, "Roaming"),
-		"LOCALAPPDATA": filepath.Join(folder, "Local"),
+		"TEMP":    filepath.Join(folder, "Temp"),
+		"TMP":     filepath.Join(folder, "Temp"),
+		"APPDATA": filepath.Join(folder, "Roaming"),
 	}
 	for _, dir := range set {
 		if err := os.MkdirAll(dir, 0o700); err != nil {

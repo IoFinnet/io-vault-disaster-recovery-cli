@@ -12,6 +12,7 @@
 // and packaging (BONY-4402).
 
 import { app, BrowserWindow, dialog, ipcMain, Menu, session } from 'electron';
+import { appendFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -98,13 +99,28 @@ function registerIPC(engine, win, info) {
   }
 }
 
+/**
+ * Exits with EXIT_NOT_ISOLATED, saying why on stderr and in start.log in the app's data folder:
+ * an app started from a desktop shortcut, or in a Windows AppContainer, has no console to show
+ * stderr. The reason names no secret: none has been entered yet.
+ */
+function refuseToStart(reason) {
+  const line = `${new Date().toISOString()} ${reason}; exiting\n`;
+  process.stderr.write(line);
+  try {
+    appendFileSync(join(app.getPath('userData'), 'start.log'), line, { mode: 0o600 });
+  } catch {
+    // stderr has it
+  }
+  app.exit(EXIT_NOT_ISOLATED);
+}
+
 async function start() {
   // Fail closed: no window, no sidecar and no secret before isolation is confirmed (SR-1).
   const isolation = await checkIsolation();
   if (!isolation.isolated) {
     if (!allowUnisolated({ developmentBuild: DEVELOPMENT_BUILD, isPackaged: app.isPackaged, appPath: app.getAppPath(), argv: process.argv })) {
-      process.stderr.write(`network isolation not confirmed: ${isolation.reason}; exiting\n`);
-      app.exit(EXIT_NOT_ISOLATED);
+      refuseToStart(`network isolation not confirmed: ${isolation.reason}`);
       return;
     }
     process.stderr.write('DEVELOPMENT RUN WITHOUT NETWORK ISOLATION: use test data only\n');
@@ -126,8 +142,7 @@ async function start() {
   try {
     await engine.sidecar();
   } catch (err) {
-    process.stderr.write(`the recovery engine did not start (${err?.message ?? err}); exiting\n`);
-    app.exit(EXIT_NOT_ISOLATED);
+    refuseToStart(`the recovery engine did not start (${err?.message ?? err})`);
     return;
   }
   const win = createWindow();
