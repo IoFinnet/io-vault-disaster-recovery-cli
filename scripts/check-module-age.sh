@@ -71,7 +71,12 @@ while read -r mod ver; do
 		status=1
 		continue
 	fi
-	if (($(date -u -d "$published" +%s) > cutoff)); then
+	published_s=$(date -u -d "$published" +%s 2>/dev/null) || {
+		echo "::error::$proxy gave a time for $mod $ver that is not a date: $published"
+		status=1
+		continue
+	}
+	if ((published_s > cutoff)); then
 		too_new "$mod" "$ver" "its proxy time is $published"
 	elif excepted "$mod" "$ver"; then
 		# Listed and reviewed already, so the index is not read for it, and an index outage does
@@ -104,9 +109,12 @@ scan_slice() { # start end
 			return
 		fi
 		n=$((n + 1))
-		# A page that is not valid JSON lines fails the slice: skipping it could skip the version.
-		if ! jq -r '"\"\(.Path)\" \"\(.Version)\" \(.Timestamp)"' "$tmp/page.$1" >"$tmp/parsed.$1" 2>/dev/null; then
-			echo "$since (a page that is not valid JSON)" >"$tmp/failed.$1"
+		# A page with a line that is not an index record (JSON with a non-empty Path, Version and
+		# Timestamp) fails the slice: skipping it could skip the version.
+		if ! jq -r 'if ([.Path, .Version, .Timestamp] | all(type == "string" and . != ""))
+			then "\"\(.Path)\" \"\(.Version)\" \(.Timestamp)" else error("not an index record") end' \
+			"$tmp/page.$1" >"$tmp/parsed.$1" 2>/dev/null; then
+			echo "$since (a page that is not valid index JSON)" >"$tmp/failed.$1"
 			return
 		fi
 		# grep exits 1 when nothing matches, which is fine; anything above 1 is an error.

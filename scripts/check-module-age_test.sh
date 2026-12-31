@@ -20,6 +20,9 @@ mkdir -p "$work/srv/example.com/old/@v" "$work/srv/example.com/retagged/@v" "$wo
 echo "{\"Version\":\"v1.0.0\",\"Time\":\"$(iso $((now - 30 * day)))\"}" >"$work/srv/example.com/old/@v/v1.0.0.info"
 echo "{\"Version\":\"v1.1.0\",\"Time\":\"$(iso $((now - 30 * day)))\"}" >"$work/srv/example.com/retagged/@v/v1.1.0.info"
 echo "{\"Version\":\"v0.2.0\",\"Time\":\"$(iso $((now - 2 * day)))\"}" >"$work/srv/example.com/young/@v/v0.2.0.info"
+# A proxy time that is not a date.
+mkdir -p "$work/srv/example.com/baddate/@v"
+echo '{"Version":"v1.0.0","Time":"not-a-date"}' >"$work/srv/example.com/baddate/@v/v1.0.0.info"
 # The index lists only what first appeared in the last week: "retagged" is a tag pushed a day
 # ago on the 30-day-old commit.
 cat >"$work/srv/index" <<JSON
@@ -42,6 +45,8 @@ printf '%s\n' '{"Path":"example.com/broken",' \
 # The same pages with valid JSON: the retagged version is then found on the second page.
 cp "$work/srv/paged" "$work/srv/goodpaged"
 grep -v broken "$work/srv/paged@$t1" >"$work/srv/goodpaged@$t1"
+# Valid JSON that is not an index record.
+printf '%s\n' '{}' 'null' >"$work/srv/norecord"
 cat >"$work/server.py" <<'PY'
 import http.server, os, sys, urllib.parse
 class H(http.server.SimpleHTTPRequestHandler):
@@ -79,6 +84,8 @@ run 1 "example.com/retagged v1.1.0 h1:x="
 grep -q "first lists it" "$work/out"
 run 1 "example.com/young v0.2.0 h1:x="
 grep -q "proxy time" "$work/out"
+run 1 "example.com/baddate v1.0.0 h1:x="
+grep -q "not a date" "$work/out"
 run 0 "example.com/retagged v1.1.0 h1:x=" "example.com/retagged v1.1.0 fixes an advisory"
 run 0 "example.com/young v0.2.0 h1:x=" "example.com/young v0.2.0 fixes an advisory"
 # An exception line without a reason does not count.
@@ -91,7 +98,9 @@ run 0 "example.com/old v1.0.0 h1:x=" "example.com/old v1.0.0 fixes an advisory" 
 # the check instead of ending the scan early and passing the retagged version.
 paged_env=(INDEX_PAGE_LIMIT=$page_limit INDEX_SLICE_SECS=$((7 * day)))
 run 1 "example.com/retagged v1.1.0 h1:x=" "" "http://127.0.0.1:$port/paged" "${paged_env[@]}"
-grep -q "not valid JSON" "$work/out"
+grep -q "not valid index JSON" "$work/out"
+run 1 "example.com/old v1.0.0 h1:x=" "" "http://127.0.0.1:$port/norecord" "${paged_env[@]}"
+grep -q "not valid index JSON" "$work/out"
 run 1 "example.com/retagged v1.1.0 h1:x=" "" "http://127.0.0.1:$port/goodpaged" "${paged_env[@]}"
 grep -q "first lists it" "$work/out"
 run 0 "example.com/old v1.0.0 h1:x=" "" "http://127.0.0.1:$port/goodpaged" "${paged_env[@]}"
