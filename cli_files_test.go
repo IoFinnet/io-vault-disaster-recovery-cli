@@ -80,8 +80,9 @@ func TestCLI_LeavesNoSecretOnDisk(t *testing.T) {
 	zipPath, privPEM, secret := oneVaultBundle(t, work, nil)
 	require.NoError(t, os.WriteFile(filepath.Join(work, "vs_priv.pem"), privPEM, 0o600))
 
-	stale := filepath.Join(tmp, tempdir.Prefix+strconv.Itoa(exitedPID(t))+"-feedface")
+	stale := filepath.Join(tmp, tempdir.Prefix+strconv.Itoa(exitedPID(t))+"-00000000feedface")
 	require.NoError(t, os.MkdirAll(filepath.Join(stale, "zip-1"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(stale, tempdir.MarkerName), nil, 0o600))
 	const canary = "CANARY-LEFT-BY-A-CRASHED-RUN"
 	require.NoError(t, os.WriteFile(filepath.Join(stale, "zip-1", "share.json"), []byte(canary), 0o600))
 

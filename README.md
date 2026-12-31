@@ -380,7 +380,10 @@ there is still encrypted (backup JSON and `.dr` files); decrypted shares and key
 The directory is removed when the run ends, also on Ctrl-C, SIGTERM and when the terminal is closed (SIGHUP). A signal during a prompt stops the run there: nothing more is recovered or written. If the tool crashes or is killed, the
 next run removes the directory it left (it checks that the process that made it is gone, or that
 the directory has not been touched for a day), and removes directories that versions before this
-one left (`vault-recovery-*`) once they are a day old. It only touches your own directories. The
+one left (`vault-recovery-zip-<number>`, `-bundle-` and `-web-`) once they are a day old. It only
+touches your own directories with exactly those names, and a run's directory only if it holds the
+marker file the tool puts there (`.io-dr-session`), so a folder of yours with a similar name is
+left alone. The
 process check only sees processes on the same machine and in the same container: if several
 containers or machines share one temporary directory under the same user, give each run its own
 `TMPDIR`.

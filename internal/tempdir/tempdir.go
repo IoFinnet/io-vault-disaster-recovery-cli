@@ -7,9 +7,10 @@
 // goes inside it, so one removal clears them all, and a run that crashed or was killed leaves a
 // single directory that the next run recognises and removes.
 //
-// The directory is <os.TempDir()>/io-dr-<pid>-<random>: readable by the owner only (0700, and on
-// Windows a protected DACL for the current user), named after the process that owns it, so a
-// later run can tell whether that process is still running.
+// The directory is <os.TempDir()>/io-dr-<pid>-<16 hex digits>: readable by the owner only (0700,
+// and on Windows a protected DACL for the current user), named after the process that owns it, so
+// a later run can tell whether that process is still running. It holds a marker file, so a later
+// run removes only a directory this tool made, never one that merely looks like it.
 package tempdir
 
 import (
@@ -19,8 +20,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -28,9 +29,17 @@ import (
 // Prefix starts the name of every session directory.
 const Prefix = "io-dr-"
 
-// legacyPrefixes name the temporary directories earlier versions made directly in the system
-// temporary directory, with no owner process in the name.
-var legacyPrefixes = []string{"vault-recovery-zip-", "vault-recovery-bundle-", "vault-recovery-web-"}
+// MarkerName is the file Root puts in every session directory. SweepStale removes the contents of
+// a session directory only when the marker is there.
+const MarkerName = ".io-dr-session"
+
+var (
+	// sessionName matches the exact names Root makes: Prefix, a process id and 16 hex digits.
+	sessionName = regexp.MustCompile(`^` + regexp.QuoteMeta(Prefix) + `([1-9][0-9]*)-[0-9a-f]{16}$`)
+	// legacyName matches the temporary directories earlier versions made directly in the system
+	// temporary directory with os.MkdirTemp, which adds a decimal number to the prefix.
+	legacyName = regexp.MustCompile(`^vault-recovery-(zip|bundle|web)-[0-9]+$`)
+)
 
 // legacyAge is how old such a directory must be before a run removes it: no run takes that long.
 const legacyAge = 24 * time.Hour
@@ -69,6 +78,10 @@ func Root() (string, error) {
 	if err := mkdirPrivate(dir); err != nil {
 		return "", fmt.Errorf("cannot create the temporary directory: %w", err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, MarkerName), nil, 0o600); err != nil {
+		_ = os.Remove(dir)
+		return "", fmt.Errorf("cannot create the temporary directory: %w", err)
+	}
 	roots[b] = dir
 	go keepFresh(dir)
 	return dir, nil
@@ -104,9 +117,11 @@ func Cleanup() error {
 
 // SweepStale removes what earlier runs left behind: session directories whose process is no
 // longer running, and directories from earlier versions that are at least a day old. Only
-// directories owned by the current user are touched. A session directory is also removed once it
-// is a day old, whatever its process id says: the id may have been reused by another process. It
-// returns the names it removed and the errors it met; neither stops the run.
+// directories owned by the current user, with exactly the names this tool gives them, are touched,
+// and a session directory only if it holds the marker (or is empty: the run was killed before it
+// wrote the marker). A session directory is also removed once it is a day old, whatever its
+// process id says: the id may have been reused by another process. It returns the names it removed
+// and the errors it met; neither stops the run.
 func SweepStale() (removed []string, errs []error) {
 	dir := base()
 	entries, err := os.ReadDir(dir)
@@ -120,23 +135,31 @@ func SweepStale() (removed []string, errs []error) {
 		}
 		name := e.Name()
 		path := filepath.Join(dir, name)
-		stale := false
+		stale, session := false, false
 		switch {
-		case strings.HasPrefix(name, Prefix):
+		case sessionName.MatchString(name):
 			pid, ok := sessionPID(name)
 			if !ok || pid == os.Getpid() {
 				break
 			}
+			session = true
 			stale = !processRunning(pid)
 			if info, err := e.Info(); !stale && err == nil {
 				stale = now.Sub(info.ModTime()) >= legacyAge
 			}
-		case hasLegacyPrefix(name):
+		case legacyName.MatchString(name):
 			if info, err := e.Info(); err == nil {
 				stale = now.Sub(info.ModTime()) >= legacyAge
 			}
 		}
 		if !stale || !ownedByMe(path) {
+			continue
+		}
+		if session && !hasMarker(path) {
+			// Not made by this tool, unless it is empty; os.Remove leaves a non-empty one alone.
+			if err := os.Remove(path); err == nil {
+				removed = append(removed, name)
+			}
 			continue
 		}
 		if err := os.RemoveAll(path); err != nil {
@@ -146,6 +169,12 @@ func SweepStale() (removed []string, errs []error) {
 		removed = append(removed, name)
 	}
 	return removed, errs
+}
+
+// hasMarker reports whether dir holds the marker Root writes, as a regular file.
+func hasMarker(dir string) bool {
+	info, err := os.Lstat(filepath.Join(dir, MarkerName))
+	return err == nil && info.Mode().IsRegular()
 }
 
 // keepFresh updates the directory's modification time every 10 minutes while the run lasts, so
@@ -161,25 +190,16 @@ func keepFresh(dir string) {
 	}
 }
 
-// sessionPID reads the process id from a session directory's name.
+// sessionPID reads the process id from a session directory's name, which must be exactly one
+// that Root makes.
 func sessionPID(name string) (int, bool) {
-	rest := strings.TrimPrefix(name, Prefix)
-	pidText, _, found := strings.Cut(rest, "-")
-	if !found {
+	m := sessionName.FindStringSubmatch(name)
+	if m == nil {
 		return 0, false
 	}
-	pid, err := strconv.Atoi(pidText)
+	pid, err := strconv.Atoi(m[1])
 	if err != nil || pid <= 0 {
 		return 0, false
 	}
 	return pid, true
-}
-
-func hasLegacyPrefix(name string) bool {
-	for _, p := range legacyPrefixes {
-		if strings.HasPrefix(name, p) {
-			return true
-		}
-	}
-	return false
 }

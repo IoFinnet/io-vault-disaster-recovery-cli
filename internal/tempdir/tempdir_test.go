@@ -81,45 +81,79 @@ func TestRootIsPrivateAndCleanedUp(t *testing.T) {
 
 func TestSweepStale(t *testing.T) {
 	b := useBase(t)
-	mk := func(name string, age time.Duration) string {
+	mk := func(name string, age time.Duration, marker bool) string {
 		p := filepath.Join(b, name)
 		require.NoError(t, os.MkdirAll(filepath.Join(p, "inner"), 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(p, "inner", "canary"), []byte("CANARY"), 0o600))
+		if marker {
+			require.NoError(t, os.WriteFile(filepath.Join(p, MarkerName), nil, 0o600))
+		}
 		if age > 0 {
 			old := time.Now().Add(-age)
 			require.NoError(t, os.Chtimes(p, old, old))
 		}
 		return p
 	}
-	dead := mk(Prefix+strconv.Itoa(deadPID(t))+"-aaaa", 0)
-	mine := mk(Prefix+strconv.Itoa(os.Getpid())+"-bbbb", 0)
-	parent := mk(Prefix+strconv.Itoa(os.Getppid())+"-cccc", 0)
+	session := func(pid int, suffix string) string {
+		return Prefix + strconv.Itoa(pid) + "-" + suffix
+	}
+	dead := deadPID(t)
+	stale := mk(session(dead, "00000000000000aa"), 0, true)
+	mine := mk(session(os.Getpid(), "00000000000000bb"), 0, true)
+	parent := mk(session(os.Getppid(), "00000000000000cc"), 0, true)
 	// A live process id on a day-old directory: the id was reused, the run is long gone.
-	reused := mk(Prefix+strconv.Itoa(os.Getppid())+"-dddd", 48*time.Hour)
-	oldLegacy := mk("vault-recovery-zip-123", 48*time.Hour)
-	newLegacy := mk("vault-recovery-bundle-456", time.Minute)
-	other := mk("something-else", 48*time.Hour)
-	badName := mk(Prefix+"notapid", 48*time.Hour)
+	reused := mk(session(os.Getppid(), "00000000000000dd"), 48*time.Hour, true)
+	oldLegacy := mk("vault-recovery-zip-123", 48*time.Hour, false)
+	newLegacy := mk("vault-recovery-bundle-456", time.Minute, false)
+	// Directories that only look like the tool's, with something in them: never touched.
+	lookalikes := []string{
+		mk("something-else", 48*time.Hour, false),
+		mk(Prefix+"notapid", 48*time.Hour, false),
+		mk(session(dead, "notes"), 48*time.Hour, true),
+		mk(session(dead, "00000000000000AA"), 48*time.Hour, true),
+		mk(session(dead, "00000000000000ee")+"-x", 48*time.Hour, true),
+		mk("vault-recovery-zip-backups", 48*time.Hour, false),
+		mk("vault-recovery-web-export-old", 48*time.Hour, false),
+		mk("vault-recovery-zip-123-copy", 48*time.Hour, false),
+		// The exact name, but no marker: not made by this tool.
+		mk(session(dead, "00000000000000ff"), 48*time.Hour, false),
+	}
+	// The exact name, no marker and empty: a run killed before it wrote the marker.
+	empty := filepath.Join(b, session(dead, "0000000000000011"))
+	require.NoError(t, os.Mkdir(empty, 0o700))
 
 	removed, errs := SweepStale()
 	require.Empty(t, errs)
-	require.ElementsMatch(t, []string{filepath.Base(dead), filepath.Base(oldLegacy), filepath.Base(reused)}, removed)
-	for _, p := range []string{dead, oldLegacy, reused} {
+	require.ElementsMatch(t, []string{filepath.Base(stale), filepath.Base(oldLegacy), filepath.Base(reused), filepath.Base(empty)}, removed)
+	for _, p := range []string{stale, oldLegacy, reused, empty} {
 		_, err := os.Stat(p)
 		require.ErrorIs(t, err, os.ErrNotExist, p)
 	}
-	for _, p := range []string{mine, parent, newLegacy, other, badName} {
-		_, err := os.Stat(p)
+	for _, p := range append([]string{mine, parent, newLegacy}, lookalikes...) {
+		got, err := os.ReadFile(filepath.Join(p, "inner", "canary"))
 		require.NoError(t, err, "%s was removed", p)
+		require.Equal(t, "CANARY", string(got), p)
 	}
+}
+
+// The directory Root makes is one SweepStale recognises: its exact name and the marker.
+func TestRootIsRecognisedBySweep(t *testing.T) {
+	useBase(t)
+	r, err := Root()
+	require.NoError(t, err)
+	require.True(t, sessionName.MatchString(filepath.Base(r)), filepath.Base(r))
+	require.True(t, hasMarker(r))
 }
 
 func TestSessionPID(t *testing.T) {
 	for name, want := range map[string]int{
-		Prefix + "42-abcd": 42,
-		Prefix + "42":      0,
-		Prefix + "x-abcd":  0,
-		Prefix + "-1-abcd": 0,
+		Prefix + "42-0123456789abcdef":   42,
+		Prefix + "42":                    0,
+		Prefix + "42-abcd":               0,
+		Prefix + "42-0123456789abcdef-x": 0,
+		Prefix + "x-0123456789abcdef":    0,
+		Prefix + "-1-0123456789abcdef":   0,
+		Prefix + "042-0123456789abcdef":  0,
 	} {
 		got, ok := sessionPID(name)
 		require.Equal(t, want, got, name)
