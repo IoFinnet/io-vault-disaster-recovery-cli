@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math/big"
 
+	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/edpub"
 	"golang.org/x/crypto/ripemd160"
 )
 
@@ -16,33 +17,34 @@ import (
 const (
 	AccountIDPrefix  byte = 0x00
 	FamilySeedPrefix byte = 0x21 // 's' in XRPL's base58 encoding
+	Ed25519KeyPrefix byte = 0xED // marks a 33-byte XRPL public key as Ed25519
 )
 
 // XRPL specific base58 alphabet that starts with 'r' instead of '1'
 const xrplBase58Alphabet = "rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz"
 
-// DeriveXRPLAddress derives an XRPL address from a public key
-// Following the standard XRPL address derivation process exactly as in the Node.js implementation:
-// 1. Prepend ED25519 prefix (0xED) if not already present
-// 2. SHA-256 hash of the public key
+// DeriveXRPLAddress derives the XRPL classic address of an Ed25519 public key.
+//
+// pubKey must be the canonical 32-byte encoding of an Ed25519 point (see edpub.Validate). Any
+// other input, including a key that already carries XRPL's 0xED prefix or a secp256k1 key, is
+// rejected: the address is a hash of the exact bytes, so accepting a second encoding of the same
+// key would print a different address for it.
+//
+// The derivation follows the XRPL account ID rules:
+// 1. Prepend the Ed25519 key type prefix 0xED
+// 2. SHA-256 hash of the prefixed key
 // 3. RIPEMD-160 hash of the result
 // 4. Add prefix 0x00 (AccountID prefix)
 // 5. Calculate checksum (first 4 bytes of double SHA-256)
 // 6. Append checksum
 // 7. Base58 encode the result using XRPL's alphabet
 func DeriveXRPLAddress(pubKey []byte) (string, error) {
-	if len(pubKey) == 0 {
-		return "", fmt.Errorf("empty public key")
+	if err := edpub.Validate(pubKey); err != nil {
+		return "", fmt.Errorf("cannot derive an XRPL address: %w", err)
 	}
 
-	// Step 1: Ensure the public key has the ED25519 prefix (0xED)
-	var formattedPubKey []byte
-	if len(pubKey) == 32 {
-		// For the test cases, we need to add ED25519 prefix
-		formattedPubKey = append([]byte{0xED}, pubKey...)
-	} else {
-		formattedPubKey = pubKey
-	}
+	// Step 1: XRPL marks an Ed25519 key with the 0xED prefix
+	formattedPubKey := append([]byte{Ed25519KeyPrefix}, pubKey...)
 
 	// Step 2: SHA-256 hash
 	sha256Hash := sha256.Sum256(formattedPubKey)

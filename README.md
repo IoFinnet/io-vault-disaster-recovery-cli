@@ -47,6 +47,8 @@ make build-freebsd        # builds both FreeBSD variants
 
 The resulting executable(s) will be in the `bin/` folder. Windows may display a security warning when running the executable.
 
+To check a build against the known-answer test set (synthetic backups with independently computed keys and addresses), see [testdata/kat](testdata/kat/README.md).
+
 ### Tests and fuzzing
 
 Run the tests with `make test`. Every input parser also has a Go fuzz target (`func FuzzXxx`);
@@ -75,9 +77,10 @@ that happens, re-enable the Fuzz workflow from the Actions tab.
 If you prefer the convenience of downloading a pre-built binary for your platform, head to the [Releases area](https://github.com/IoFinnet/io-vault-disaster-recovery-cli/releases). We have pre-built binaries for:
 
 - **Linux**: x86-64 (amd64) and ARM64 (aarch64)
-- **FreeBSD**: x86-64 (amd64) and ARM64 (aarch64)
 - **Windows**: x86-64 (amd64)
 - **Mac**: ARM64 (Apple Silicon)
+
+Each of these is run on the known-answer test set on its own operating system before a release is published. For FreeBSD, or any other platform, build from source (see above): `make build-freebsd` builds both FreeBSD variants. Earlier releases also carried FreeBSD binaries, which were never run before publishing.
 
 All binaries are compressed in versioned `.tar.gz` archives with maximum compression to reduce download size (approximately 50% smaller). The binaries in these archives already have executable permissions set, so no additional `chmod` commands are needed after extraction.
 
@@ -175,8 +178,7 @@ them with loose JSON/`.dr` files, or with Virtual Signer bundle zips.
 Replace `mac` with one of the following depending on your computer's OS and architecture:
 - `linux-amd64` - For Linux on x86-64 processors
 - `linux-arm64` - For Linux on ARM64 processors (e.g., Raspberry Pi 4, AWS Graviton)
-- `freebsd-amd64` - For FreeBSD on x86-64 processors
-- `freebsd-arm64` - For FreeBSD on ARM64 processors
+- `freebsd-amd64` / `freebsd-arm64` - For FreeBSD, when built from source (`make build-freebsd`)
 - `.exe` - For Windows (just use `recovery-tool.exe`)
 
 > [!NOTE]
