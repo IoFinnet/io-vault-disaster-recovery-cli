@@ -161,16 +161,23 @@ func grantUserFolders(folder string, sid *windows.SID) error {
 	return os.WriteFile(marker, nil, 0o600)
 }
 
-// appDirs are the folders the program's files are in: the program's own, and the app folder
-// Electron is given as its first argument, if any.
+// appDirs are the folders the program's files are in: the program's own, and the app Electron is
+// given as its first argument that is not a flag: that folder, or a script's folder.
 func appDirs(program string, args []string) []string {
 	dirs := []string{filepath.Dir(program)}
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		if abs, err := filepath.Abs(args[0]); err == nil {
-			if info, err := os.Stat(abs); err == nil && info.IsDir() {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if abs, err := filepath.Abs(arg); err == nil {
+			if info, err := os.Stat(abs); err == nil {
+				if !info.IsDir() {
+					abs = filepath.Dir(abs)
+				}
 				dirs = append(dirs, abs)
 			}
 		}
+		break
 	}
 	return dirs
 }

@@ -260,6 +260,9 @@ jobs:
           npm ci
           node node_modules/electron/install.js
 
+      - name: Test the launcher
+        run: go test ./cmd/dr-launch/
+
       - name: Build the release sidecar and the launcher
         run: |
           CGO_ENABLED=0 go build -trimpath -o desktop/build/dr-sidecar.exe ./cmd/dr-sidecar
