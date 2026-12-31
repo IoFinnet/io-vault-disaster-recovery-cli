@@ -409,7 +409,7 @@ Flags:
 // signal would have (see exitOnSignal). It returns a function that stops listening.
 func cleanupOnSignal() func() {
 	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	notifyHandled(ch)
 	done := make(chan struct{})
 	go func() {
 		for {
@@ -440,6 +440,21 @@ func cleanupOnSignal() func() {
 	}
 }
 
+// notifyHandled relays SIGINT, SIGTERM and SIGHUP to ch, except a signal the tool was started
+// with ignored: under nohup SIGHUP stays ignored, as it was before the tool handled signals.
+func notifyHandled(ch chan<- os.Signal) {
+	var sigs []os.Signal
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+		if !signal.Ignored(sig) {
+			sigs = append(sigs, sig)
+		}
+	}
+	// With no signal listed, Notify would relay every signal.
+	if len(sigs) > 0 {
+		signal.Notify(ch, sigs...)
+	}
+}
+
 // signalNumber gives the conventional number of a signal this tool handles.
 func signalNumber(sig os.Signal) int {
 	switch sig {
@@ -464,7 +479,7 @@ func launchWebInterface(port int, noBrowser bool) {
 
 	// Set up a clean shutdown
 	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	notifyHandled(sigChan)
 
 	// Start the server
 	url, err := server.Start()

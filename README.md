@@ -380,7 +380,8 @@ there is still encrypted (backup JSON and `.dr` files); decrypted shares and key
 The directory is removed when the run ends, also on SIGINT (Ctrl-C), SIGTERM and when the
 terminal is closed (SIGHUP). A signal during a prompt stops the run there: nothing more is
 recovered or written. After that cleanup the tool ends with the signal itself, as it would without
-the cleanup, so a calling script or supervisor sees what stopped it. (Ctrl-C typed at a prompt is
+the cleanup, so a calling script or supervisor sees what stopped it. A signal the tool was started
+with ignored stays ignored: under `nohup` closing the terminal does not stop it. (Ctrl-C typed at a prompt is
 a key press, not a signal: the run ends with "user aborted" and exit code 1.) If the tool crashes or is killed, the
 next run removes the directory it left (it checks that the process that made it is gone, or that
 the directory has not been touched for a day), and removes directories that versions before this

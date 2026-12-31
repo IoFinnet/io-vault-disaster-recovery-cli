@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -164,6 +165,42 @@ func TestCLI_SignalCleansUpAndEndsWithTheSignal(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ignoreSIGHUP makes the next process this test starts begin with SIGHUP ignored, as nohup does.
+func ignoreSIGHUP(t *testing.T) {
+	signal.Ignore(syscall.SIGHUP)
+	t.Cleanup(func() { signal.Reset(syscall.SIGHUP) })
+}
+
+// requireStillRunning checks that the CLI has not ended within a short while.
+func (r *signalRun) requireStillRunning(t *testing.T, after string) {
+	t.Helper()
+	select {
+	case <-r.done:
+		t.Fatalf("the CLI ended after %s", after)
+	case <-time.After(500 * time.Millisecond):
+	}
+}
+
+// Under nohup SIGHUP stays ignored, in the command line and in browser UI mode.
+func TestCLI_IgnoredSIGHUPStaysIgnored(t *testing.T) {
+	t.Run("command line", func(t *testing.T) {
+		ignoreSIGHUP(t)
+		r, _ := startBlockedRecovery(t)
+		require.NoError(t, r.cmd.Process.Signal(syscall.SIGHUP))
+		r.requireStillRunning(t, "an ignored SIGHUP")
+		require.NoError(t, r.cmd.Process.Signal(syscall.SIGTERM))
+		r.requireKilledBy(t, syscall.SIGTERM)
+	})
+	t.Run("browser UI", func(t *testing.T) {
+		ignoreSIGHUP(t)
+		r := startBrowserUI(t)
+		require.NoError(t, r.cmd.Process.Signal(syscall.SIGHUP))
+		r.requireStillRunning(t, "an ignored SIGHUP")
+		require.NoError(t, r.cmd.Process.Signal(syscall.SIGTERM))
+		r.requireKilledBy(t, syscall.SIGTERM)
+	})
 }
 
 // In browser UI mode Ctrl-C stops the server, removes the temporary directory and ends the
