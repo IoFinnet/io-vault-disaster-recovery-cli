@@ -20,12 +20,17 @@ const (
 	tokenIsAppContainer = 29
 )
 
+// probeAddr is a documentation address (RFC 5737, TEST-NET-1): never routed on the internet. In an
+// AppContainer with no capability Windows refuses a connection to it at once with WSAEACCES.
+// Outside one the connection attempt is not refused, and at most one packet goes to an address
+// that leads nowhere. (A loopback connection cannot be the probe here: Windows answers one to a
+// closed port with a reset even from an AppContainer.)
+const probeAddr = "192.0.2.1:9"
+
 // Verify reports whether this process runs in an AppContainer with no capability, as
 // cmd/dr-launch starts the app, and whether Windows enforces it: its token must say so, and a
-// connection to the loopback address must be refused with WSAEACCES before any packet leaves
-// (AppContainers are cut off from loopback too). The second fails also in an AppContainer when
-// Windows does not filter its traffic (the Base Filtering Engine stopped). It sends nothing off
-// the machine.
+// connection to probeAddr must be refused with WSAEACCES. The second fails also in an
+// AppContainer when Windows does not filter its traffic.
 func Verify() error {
 	token := windows.GetCurrentProcessToken()
 	var isAC uint32
@@ -41,15 +46,13 @@ func Verify() error {
 	} else if caps != 0 {
 		return fmt.Errorf("%w: the AppContainer has %d capabilities", ErrNotIsolated, caps)
 	}
-	for _, addr := range []string{"127.0.0.1:9", "[::1]:9"} {
-		c, err := net.DialTimeout("tcp", addr, 5*time.Second)
-		if err == nil {
-			_ = c.Close()
-			return fmt.Errorf("%w: a loopback connection was made", ErrNotIsolated)
-		}
-		if !errors.Is(err, windows.WSAEACCES) {
-			return fmt.Errorf("%w: in an AppContainer, but a loopback connection was not refused by it, so Windows does not filter its network (%v)", ErrNotIsolated, err)
-		}
+	c, err := net.DialTimeout("tcp4", probeAddr, 3*time.Second)
+	if err == nil {
+		_ = c.Close()
+		return fmt.Errorf("%w: a connection to %s was made", ErrNotIsolated, probeAddr)
+	}
+	if !errors.Is(err, windows.WSAEACCES) {
+		return fmt.Errorf("%w: in an AppContainer, but a connection to %s was not refused by it, so Windows does not filter its network (%v)", ErrNotIsolated, probeAddr, err)
 	}
 	return nil
 }

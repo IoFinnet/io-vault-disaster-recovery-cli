@@ -3,22 +3,25 @@
 // Full license text available in LICENSE file in repository root.
 
 // The Windows isolation check of the main process: cmd/dr-launch starts the app in an AppContainer
-// with no network capability, which refuses even a connection to the loopback address (EACCES,
-// from WSAEACCES) before any packet leaves. Outside one it fails with ECONNREFUSED, or connects.
-// The sidecar makes the same check (internal/netjail).
+// with no network capability, which refuses a connection at once (EACCES, from WSAEACCES). The
+// probe goes to a documentation address (RFC 5737) that is never routed on the internet, so
+// outside an AppContainer at most one packet goes nowhere and the check fails on a timeout. A
+// loopback probe would not do: Windows answers one to a closed port with a reset even from an
+// AppContainer. The sidecar also checks its token (internal/netjail).
 
 import { probe } from './probe.js';
+
+/** TEST-NET-1 (RFC 5737). */
+export const PROBE_HOST = '192.0.2.1';
 
 /**
  * @param {{probe?: (host: string) => Promise<string>}} [deps] for tests
  * @returns {Promise<{isolated: boolean, reason?: string}>}
  */
 export async function checkWin32(deps = {}) {
-  for (const host of ['127.0.0.1', '::1']) {
-    const code = await (deps.probe ?? probe)(host);
-    if (code !== 'EACCES') {
-      return { isolated: false, reason: `a connection to ${host} was not refused by the AppContainer (${code})` };
-    }
+  const code = await (deps.probe ?? probe)(PROBE_HOST);
+  if (code !== 'EACCES') {
+    return { isolated: false, reason: `a connection to ${PROBE_HOST} was not refused by the AppContainer (${code})` };
   }
   return { isolated: true };
 }

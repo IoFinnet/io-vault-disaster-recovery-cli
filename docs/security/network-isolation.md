@@ -40,7 +40,7 @@ back to running without them.
   creating an IPv4 and an IPv6 socket fails with the filter's `EACCES`. The main process starts the
   sidecar before it opens the window, so a sidecar that exits with code 3 stops the app too.
 
-Neither check sends anything off the machine. Outside the jail the loopback connection fails with
+Neither check sends anything off the machine (on Windows see below). Outside the jail the loopback connection fails with
 `ECONNREFUSED` (or connects), and in a namespace without the filter with `ENETUNREACH`; both fail
 the check. So a build or a start with the block removed refuses to start.
 
@@ -100,9 +100,14 @@ starts, the sidecar included, inherits it. The launcher also puts the app in a j
 the launcher ends, and moves its temporary and application data folders into the AppContainer's
 own folder. If a step fails, it exits with code 3 and the app never starts.
 
-**How it is checked.** The main process (`desktop/main/checks/win32.js`) and the sidecar
-(`netjail.Verify`) each connect to `127.0.0.1` and `::1`, and require the AppContainer's
-`WSAEACCES`. Outside it the connection fails with `WSAECONNREFUSED` or connects.
+**How it is checked.** The sidecar (`netjail.Verify`) first reads its own token: it must be an
+AppContainer token with no capability. Then it, and the main process
+(`desktop/main/checks/win32.js`), connect to `192.0.2.1`, a documentation address (RFC 5737) that
+is never routed on the internet, and require the AppContainer's `WSAEACCES`. That also proves that
+Windows filters the AppContainer's traffic (the Base Filtering Engine runs). Outside an AppContainer
+the attempt is not refused: at most one packet goes to an address that leads nowhere, and the check
+fails on a timeout. The loopback address cannot be the probe here: Windows answers a connection to
+a closed loopback port with a reset even from an AppContainer.
 
 **Limits:**
 
