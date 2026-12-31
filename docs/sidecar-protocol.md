@@ -15,7 +15,9 @@ JavaScript: `desktop/sidecar` (the relay used by the main process).
   is passed as an argument or an environment variable (SR-28). The environment is empty, except
   `SystemRoot` on Windows, which a Windows process needs to start.
 - stdin carries requests from the main process. stdout carries responses. Nothing else is
-  written to stdout.
+  written to stdout: at start the sidecar points `os.Stdout` at stderr and, on Unix, moves the
+  real stdout to a new descriptor and makes fd 1 a copy of stderr, so a stray write from a library,
+  cgo or a child process lands on stderr.
 - stderr carries diagnostic lines for developers. They never contain a secret. The main process
   may drop them.
 - The sidecar opens no socket and no listener.
