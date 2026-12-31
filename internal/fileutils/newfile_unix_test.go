@@ -7,6 +7,7 @@
 package fileutils
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -89,6 +90,34 @@ func TestPublishLinkEEXISTAfterSuccess(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "key material", string(got))
 	require.Equal(t, []string{"wallet.json"}, onlyEntries(t, dir))
+}
+
+// The export is 0600 from the moment it exists, whatever the umask: open never grants group or
+// other bits, and the owner's bits a umask takes away are put back.
+func TestWriteToNewFileModeWhateverTheUmask(t *testing.T) {
+	for _, umask := range []int{0, 0o022, 0o077, 0o277} {
+		t.Run(fmt.Sprintf("umask %04o", umask), func(t *testing.T) {
+			dir := t.TempDir() // before the umask, which would make it unwritable
+			prev := syscall.Umask(umask)
+			t.Cleanup(func() { syscall.Umask(prev) })
+			var during os.FileMode
+			writeHook = func(f *os.File) error {
+				fi, err := f.Stat()
+				if err != nil {
+					return err
+				}
+				during = fi.Mode().Perm()
+				return nil
+			}
+			t.Cleanup(func() { writeHook = nil })
+			p := filepath.Join(dir, "wallet.json")
+			require.NoError(t, WriteToNewFile(p, []byte("key material"), PermissionOwnerRW))
+			require.Equal(t, os.FileMode(0o600), during, "mode while the data was written")
+			fi, err := os.Stat(p)
+			require.NoError(t, err)
+			require.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+		})
+	}
 }
 
 // On a volume without Unix owners (FAT mounted by root with umask=000) chmod fails with EPERM;

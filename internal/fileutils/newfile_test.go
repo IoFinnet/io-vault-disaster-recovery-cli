@@ -44,17 +44,6 @@ func TestWriteToNewFileWritesOwnerOnly(t *testing.T) {
 	}
 }
 
-func TestWriteToNewFileHasNoGroupOrOtherBits(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no Unix modes on Windows; see the ACL test")
-	}
-	p := filepath.Join(t.TempDir(), "out.csv")
-	require.NoError(t, WriteToNewFile(p, []byte("x"), 0o600))
-	fi, err := os.Stat(p)
-	require.NoError(t, err)
-	require.Zero(t, fi.Mode().Perm()&0o077, "group or other can access the export")
-}
-
 func TestWriteToNewFileRefusesWhatExists(t *testing.T) {
 	dir := t.TempDir()
 	existing := filepath.Join(dir, "existing.json")
