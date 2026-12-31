@@ -279,6 +279,13 @@ jobs:
           fi
           grep -q 'network isolation not confirmed' direct.log
 
+      # AppContainer network isolation is enforced by the Base Filtering Engine and the firewall.
+      - name: Windows filtering services
+        shell: pwsh
+        run: |
+          Get-Service BFE, mpssvc | Format-Table -AutoSize Name, Status, StartType
+          Get-NetFirewallProfile | Format-Table -AutoSize Name, Enabled
+
       # The launcher and the Go check on their own: the release sidecar, in the AppContainer,
       # confirms its isolation and ends normally when its stdin closes.
       - name: The sidecar in the AppContainer
