@@ -33,10 +33,10 @@ import (
 
 func main() {
 	code := run()
-	// A signal during a prompt ends the run through the normal path (so the deferred cleanup ran);
-	// exit as the signal would have.
+	// A signal during a prompt, or in browser UI mode, ends the run through the normal path (so
+	// the deferred cleanup ran); end the process as the signal would have.
 	if sig := ui.InterruptSignal(); sig != 0 {
-		code = 128 + sig
+		exitOnSignal(sig)
 	}
 	os.Exit(code)
 }
@@ -405,11 +405,11 @@ Flags:
 // cleanupOnSignal handles SIGINT, SIGTERM and SIGHUP at any point of a CLI run: it records the
 // signal with ui.Interrupt (which restores the terminal if a prompt is running, and keeps every
 // prompt from starting or returning an answer afterwards), removes any export being written (no new
-// one can start after that) and this run's temporary directory, then exits with 128 plus the signal
-// number, as the default handling would. It returns a function that stops listening.
+// one can start after that) and this run's temporary directory, then ends the process as the
+// signal would have (see exitOnSignal). It returns a function that stops listening.
 func cleanupOnSignal() func() {
 	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	notifyHandled(ch)
 	done := make(chan struct{})
 	go func() {
 		for {
@@ -428,7 +428,7 @@ func cleanupOnSignal() func() {
 					// Again: a prompt that was just starting may have made the terminal raw since.
 					restoreTerminal()
 				}
-				os.Exit(128 + num)
+				exitOnSignal(num)
 			case <-done:
 				return
 			}
@@ -437,6 +437,21 @@ func cleanupOnSignal() func() {
 	return func() {
 		signal.Stop(ch)
 		close(done)
+	}
+}
+
+// notifyHandled relays SIGINT, SIGTERM and SIGHUP to ch, except a signal the tool was started
+// with ignored: under nohup SIGHUP stays ignored, as it was before the tool handled signals.
+func notifyHandled(ch chan<- os.Signal) {
+	var sigs []os.Signal
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+		if !signal.Ignored(sig) {
+			sigs = append(sigs, sig)
+		}
+	}
+	// With no signal listed, Notify would relay every signal.
+	if len(sigs) > 0 {
+		signal.Notify(ch, sigs...)
 	}
 }
 
@@ -464,7 +479,7 @@ func launchWebInterface(port int, noBrowser bool) {
 
 	// Set up a clean shutdown
 	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	notifyHandled(sigChan)
 
 	// Start the server
 	url, err := server.Start()
@@ -489,7 +504,7 @@ func launchWebInterface(port int, noBrowser bool) {
 
 	// Wait for interrupt signal
 	sig := <-sigChan
-	// Exit with 128 plus the signal number once the deferred cleanup has run.
+	// End the process as the signal would have, once the deferred cleanup has run.
 	ui.Interrupt(signalNumber(sig))
 
 	fmt.Println("\nShutting down browser UI...")
@@ -526,15 +541,19 @@ func processHDAddressRecovery(csvPath string, ecdsaSK, eddsaSK []byte) error {
 		return err
 	}
 
-	// Write output CSV. It holds private keys in plain text: say so, and say louder when it is
-	// going to a folder that is likely to be copied off the machine.
+	// The output CSV holds private keys in plain text: say so before anything is written, and say
+	// louder when it is going to a folder that is likely to be copied off the machine.
 	outputPath := hd.DeriveOutputPath(csvPath)
-	if err := hd.WriteCSV(outputPath, derivedRecords); err != nil {
-		return fmt.Errorf("failed to write output CSV: %w", err)
+	shownPath := outputPath
+	if abs, err := filepath.Abs(outputPath); err == nil {
+		shownPath = abs
 	}
-	fmt.Println(ui.PlainTextf("⚠ %s holds the derived private keys in plain text. Keep it on this machine, move the funds, then delete it.", outputPath))
+	fmt.Println(ui.PlainTextf("⚠ %s will hold the derived private keys in plain text. Keep it on this machine, move the funds, then delete it.", shownPath))
 	if what, risky := fileutils.RiskyLocation(outputPath); risky {
 		fmt.Println(ui.PlainTextf("⚠ It is in what looks like %s, which may be copied off this machine. Move it to a folder that is not synced or shared.", what))
+	}
+	if err := hd.WriteCSV(outputPath, derivedRecords); err != nil {
+		return err // already says "failed to write output CSV"
 	}
 
 	fmt.Printf("%s%sSuccess!%s Recovered %d HD-derived keys to: %s\n",

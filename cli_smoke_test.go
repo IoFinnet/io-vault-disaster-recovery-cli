@@ -6,10 +6,8 @@ package main
 
 import (
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -27,34 +25,18 @@ const runCLIEnv = "RECOVERY_TOOL_RUN_CLI"
 func TestMain(m *testing.M) {
 	if os.Getenv(runCLIEnv) == "1" {
 		os.Args = append([]string{"recovery-tool"}, os.Args[1:]...)
-		os.Exit(run())
+		main() // exits
+		return
 	}
 	os.Exit(m.Run())
 }
 
 // runCLI starts the CLI with args and stdin redirected from an empty file, which is not a
-// console. It returns the combined output and the exit code.
+// console. It returns the combined output and the exit code. The run's temporary directory, and
+// the sweep of what earlier runs left, go to a scratch directory, never the real one.
 func runCLI(t *testing.T, dir string, args ...string) (string, int) {
 	t.Helper()
-	exe, err := os.Executable()
-	require.NoError(t, err)
-
-	stdin, err := os.Open(os.DevNull)
-	require.NoError(t, err)
-	defer stdin.Close()
-
-	cmd := exec.Command(exe, args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), runCLIEnv+"=1")
-	cmd.Stdin = stdin
-	out, err := cmd.CombinedOutput()
-
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return string(out), exitErr.ExitCode()
-	}
-	require.NoError(t, err)
-	return string(out), 0
+	return runCLIWithTemp(t, dir, t.TempDir(), args...)
 }
 
 // TestCLI_MissingKeyFile runs on every OS in CI, including Windows, where BONY-3902 was seen:

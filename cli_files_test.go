@@ -19,6 +19,8 @@ import (
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/fileutils"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/tempdir"
 	"github.com/IoFinnet/io-vault-disaster-recovery-cli/internal/wif"
+	"github.com/ethereum/go-ethereum/accounts/keystore"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 )
 
@@ -80,8 +82,9 @@ func TestCLI_LeavesNoSecretOnDisk(t *testing.T) {
 	zipPath, privPEM, secret := oneVaultBundle(t, work, nil)
 	require.NoError(t, os.WriteFile(filepath.Join(work, "vs_priv.pem"), privPEM, 0o600))
 
-	stale := filepath.Join(tmp, tempdir.Prefix+strconv.Itoa(exitedPID(t))+"-feedface")
+	stale := filepath.Join(tmp, tempdir.Prefix+strconv.Itoa(exitedPID(t))+"-00000000feedface")
 	require.NoError(t, os.MkdirAll(filepath.Join(stale, "zip-1"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(stale, tempdir.MarkerName), nil, 0o600))
 	const canary = "CANARY-LEFT-BY-A-CRASHED-RUN"
 	require.NoError(t, os.WriteFile(filepath.Join(stale, "zip-1", "share.json"), []byte(canary), 0o600))
 
@@ -101,6 +104,12 @@ func TestCLI_LeavesNoSecretOnDisk(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, left, "a temporary directory was left behind")
 
+	// The export is there, on every OS, and is the recovered key, encrypted with the password.
+	exported, err := os.ReadFile(filepath.Join(work, "wallet.json"))
+	require.NoError(t, err)
+	walletKey, err := keystore.DecryptKey(exported, "kat-test-only-password")
+	require.NoError(t, err)
+	require.Equal(t, keyBytes, crypto.FromECDSA(walletKey.PrivateKey), "the wallet holds another key")
 	if runtime.GOOS != "windows" {
 		fi, err := os.Stat(filepath.Join(work, "wallet.json"))
 		require.NoError(t, err)

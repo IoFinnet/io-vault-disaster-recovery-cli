@@ -42,16 +42,20 @@ const PartialSuffix = ".partial"
 // for exports that hold key material. It never overwrites, follows or replaces anything already
 // at filename, and leaves no partial file behind on an error:
 //
-//   - the data goes to dr-export-<random>.partial in the same directory, created exclusively and
-//     owner-only from the start (on Windows with a protected DACL for the current user and no
-//     sharing), then flushed to disk;
+//   - on Linux, where the filesystem allows, the data goes to an unnamed file in the same
+//     directory (O_TMPFILE), flushed to disk, which is then linked as filename; that fails if
+//     filename exists. If the process dies first, even by SIGKILL, the system discards the file;
+//   - otherwise the data goes to dr-export-<random>.partial in the same directory, created
+//     exclusively and owner-only from the start (on Windows with a protected DACL for the current
+//     user and no sharing), then flushed to disk;
 //   - it is then published under filename with an operation that fails if filename exists: a
 //     no-replace rename (renameat2 on Linux, renamex_np on macOS, MoveFileEx on Windows), or else
 //     a hard link;
 //   - on a filesystem with neither (FAT, exFAT, some network and FUSE mounts) it falls back to
 //     writing filename directly, created exclusively, and removes it again if writing fails;
 //   - on any error the temporary file is removed and filename is left as it was. If the process
-//     is stopped halfway, RemovePartials deletes the temporary file.
+//     is stopped halfway by a signal it handles, RemovePartials deletes the temporary file; if it
+//     is killed outright, a named temporary file stays behind.
 //
 // perm is the Unix mode for the new file; anything beyond owner read/write is refused.
 func WriteToNewFile(filename string, data []byte, perm os.FileMode) error {
@@ -65,6 +69,11 @@ func WriteToNewFile(filename string, data []byte, perm os.FileMode) error {
 	}
 
 	dir := filepath.Dir(filename)
+	if openUnnamedFn != nil && publishHook == nil {
+		if done, err := writeUnnamed(dir, filename, data, perm); done {
+			return err
+		}
+	}
 	publish := publishNoReplace
 	if publishHook != nil {
 		publish = publishHook
