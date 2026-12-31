@@ -31,3 +31,7 @@ key.txt
 .claude/worktrees/
 
 sandbox/
+
+# Python bytecode, written when the known-answer scripts run.
+__pycache__/
+*.pyc
