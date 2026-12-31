@@ -298,7 +298,7 @@ func badArgs(op, format string, args ...any) *Error {
 }
 
 // parseInt accepts only a plain JSON integer in [lo, hi]: no sign, fraction, exponent or leading
-// zero.
+// zero. hi must be at most MaxRequestID.
 func parseInt(n node, lo, hi uint64) (uint64, bool) {
 	if n.kind != kindNumber {
 		return 0, false
@@ -315,7 +315,9 @@ func parseInt(n node, lo, hi uint64) (uint64, bool) {
 			return 0, false
 		}
 	}
-	v, err := strconv.ParseUint(string(s), 10, 64)
+	// Every bound used is at most MaxRequestID (2^31-1), so 31 bits hold every accepted value, and
+	// the callers' conversions to int and uint32 cannot overflow on any platform.
+	v, err := strconv.ParseUint(string(s), 10, 31)
 	if err != nil || v < lo || v > hi {
 		return 0, false
 	}
