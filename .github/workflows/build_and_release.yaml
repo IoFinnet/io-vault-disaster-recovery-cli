@@ -10,6 +10,9 @@ on:
 #   build    builds every release target once and keeps bin/ as an artifact;
 #   kat      runs the macOS, Windows and Linux ARM64 binaries from that artifact on their own OS;
 #   release  takes the same artifact, and publishes only when build and every kat run passed.
+# The build job records the SHA-256 of each binary as a job output, which no other job can change.
+# The kat and release jobs check the files they download against it, so they run and publish the
+# bytes the build job produced even if the artifact is replaced in between.
 # Only binaries that a hosted runner can run are published. FreeBSD is not: GitHub has no FreeBSD
 # runner, so it is built from source (make build-freebsd), as the README says.
 jobs:
@@ -19,6 +22,8 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+    outputs:
+      sha256sums: ${{ steps.hash.outputs.sha256sums }}
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
@@ -28,12 +33,24 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      # No Go cache: the published binaries are built from a clean module and build cache.
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
+          cache: false
 
       - name: Build the release binaries
         run: make build-release
+
+      - name: Hash the release binaries
+        id: hash
+        working-directory: bin
+        run: |
+          {
+            echo 'sha256sums<<SHA256SUMS_EOF'
+            sha256sum recovery-tool-linux-amd64 recovery-tool-linux-arm64 recovery-tool-mac recovery-tool.exe
+            echo 'SHA256SUMS_EOF'
+          } >> "$GITHUB_OUTPUT"
 
       # The linux-amd64 binary runs here, on the machine that built it. Standard library Python only.
       - name: Known-answer check of the linux-amd64 release binary
@@ -88,6 +105,25 @@ jobs:
           name: release-binaries
           path: bin
 
+      - name: Check the binary is the one the build job hashed
+        shell: bash
+        env:
+          SHA256SUMS: ${{ needs.build.outputs.sha256sums }}
+        run: |
+          python -I - "bin/${{ matrix.binary }}" <<'EOF'
+          import hashlib, os, sys
+          path = sys.argv[1]
+          want = {}
+          for line in os.environ["SHA256SUMS"].splitlines():
+              if line.strip():
+                  digest, name = line.split()
+                  want[name] = digest
+          with open(path, "rb") as f:
+              got = hashlib.sha256(f.read()).hexdigest()
+          if want.get(os.path.basename(path)) != got:
+              sys.exit(f"{path}: SHA-256 {got} is not the one the build job recorded")
+          EOF
+
       # Test tooling, built here and never part of the release artifact.
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         if: runner.os == 'Windows'
@@ -127,6 +163,12 @@ jobs:
         with:
           name: release-binaries
           path: bin
+
+      - name: Check the binaries are the ones the build job hashed
+        working-directory: bin
+        env:
+          SHA256SUMS: ${{ needs.build.outputs.sha256sums }}
+        run: printf '%s\n' "$SHA256SUMS" | sha256sum --strict --check -
 
       - name: Calculate SHA256
         run: |

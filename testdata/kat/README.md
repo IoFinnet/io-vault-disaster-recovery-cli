@@ -158,8 +158,9 @@ CI: the `Known-answer tests` workflow regenerates everything and fails on any di
 builds the Linux (amd64 and arm64), macOS and Windows release targets and runs each on its own OS.
 The release workflow builds every release target once, runs `run-binary.py` on the linux-amd64 binary
 in the build job and on the macOS, Windows and linux-arm64 binaries on their own runners, and
-publishes those same files only after every run passed, phrase cases included on every OS. It
-publishes no FreeBSD binary: GitHub has no FreeBSD runner to run one on.
+publishes those same files only after every run passed, phrase cases included on every OS. The
+other runners and the publishing job check each downloaded binary against the SHA-256 the build
+job recorded. It publishes no FreeBSD binary: GitHub has no FreeBSD runner to run one on.
 
 ## Regenerating
 
