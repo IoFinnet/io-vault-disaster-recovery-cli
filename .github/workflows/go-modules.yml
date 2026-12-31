@@ -208,7 +208,8 @@ jobs:
           gh label create "$LABEL" --color 0366D6 --description "Dependency updates and checks" >/dev/null 2>&1 || true
 
           open_issue() { # title
-            gh issue list --state open --label "$LABEL" --search "in:title "$1""               --json number,title --jq "map(select(.title == "$1")) | .[0].number // empty"
+            gh issue list --state open --label "$LABEL" --search "in:title \"$1\"" \
+              --json number,title --jq "map(select(.title == \"$1\")) | .[0].number // empty"
           }
 
           if [ "$RESULT" = "failure" ]; then
