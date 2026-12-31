@@ -525,8 +525,9 @@ While it runs, the tool holds secrets in memory: the mnemonics you type, the ML-
 keys, the decrypted shares and the recovered keys. It keeps them for as short a time as the
 recovery allows and overwrites the copies it controls once it is done with them:
 
-- the ML-KEM key seed and shared secret once a `.dr` file is decrypted, and the private key file
-  contents when the tool exits (CLI) or the request ends (browser UI)
+- the tool's copy of the ML-KEM key seed and the shared secret once a `.dr` file is decrypted
+  (the library's decapsulation key keeps its own copy of the seed, see below), and the private
+  key file contents when the tool exits (CLI) or the request ends (browser UI)
 - the key derived from a mnemonic, the decrypted backup and the share data decoded from it, once
   the shares are read, also when reading stops on an error
 - the shares, once the keys are reconstructed; shares that are not used (another vault, another
@@ -553,11 +554,12 @@ behind a `GOEXPERIMENT` setting, so the tool does not use it. What stays:
   records and in the browser UI), are strings.
 - The Go runtime may copy data on its own, for example when a slice grows or a stack moves, and
   libraries keep their own copies. The AES key schedule and the GCM state built from each ML-KEM
-  shared secret and mnemonic key, the ML-KEM decapsulation key, and the JSON and big-number
-  decoding of the shares are examples. The wallet v3 export encrypts the key from one buffer that
-  is cleared afterwards, and the AES-CTR step reads the key and writes only ciphertext, but the
-  scrypt state, the encryption key derived from the password and its AES key schedule are not
-  cleared: like the password, that key opens the exported file.
+  shared secret and mnemonic key, the ML-KEM decapsulation key (which holds the key seed; one is
+  built for each `.dr` file decrypted, and the CLI decrypts each file twice), and the JSON and
+  big-number decoding of the shares are examples. The wallet v3 export encrypts the key from one
+  buffer that is cleared afterwards, and the AES-CTR step reads the key and writes only
+  ciphertext, but the scrypt state, the encryption key derived from the password and its AES
+  key schedule are not cleared: like the password, that key opens the exported file.
 - The secp256k1 and edwards25519 libraries copy the private key, or a recoding of it, into their
   own stack frames when they compute a public key. Right after each such call the tool overwrites
   2 KiB of the stack below it. This is best effort: whenever the runtime moves a stack, the old
