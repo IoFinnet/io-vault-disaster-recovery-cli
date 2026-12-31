@@ -279,18 +279,42 @@ jobs:
           fi
           grep -q 'network isolation not confirmed' direct.log
 
+      # The launcher and the Go check on their own: the release sidecar, in the AppContainer,
+      # confirms its isolation and ends normally when its stdin closes.
+      - name: The sidecar in the AppContainer
+        working-directory: desktop
+        run: |
+          set +e
+          ./build/dr-launch.exe ./build/dr-sidecar.exe < /dev/null > sidecar.log 2>&1
+          code=$?
+          set -e
+          cat sidecar.log
+          if [ "$code" -ne 0 ]; then
+            echo "expected exit code 0, got $code"
+            exit 1
+          fi
+
       - name: Start the app in the AppContainer
         working-directory: desktop
+        env:
+          ELECTRON_ENABLE_LOGGING: "1"
         run: |
           node scripts/start.mjs > contained.log 2>&1 &
           pid=$!
           sleep 30
           alive=yes
           kill -0 "$pid" 2>/dev/null || alive=no
+          code=running
+          if [ "$alive" = no ]; then
+            set +e
+            wait "$pid"
+            code=$?
+            set -e
+          fi
           taskkill //T //F //IM electron.exe > /dev/null 2>&1 || true
           cat contained.log
           if [ "$alive" = no ]; then
-            echo "the app exited early"
+            echo "the app exited early, code $code"
             exit 1
           fi
           if grep -q 'not confirmed\|did not start\|DEVELOPMENT\|dr-launch:' contained.log; then
