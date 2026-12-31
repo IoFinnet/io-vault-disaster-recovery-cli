@@ -313,4 +313,3 @@ func utf16Env(env []string) []uint16 {
 	}
 	return append(block, 0)
 }
-
