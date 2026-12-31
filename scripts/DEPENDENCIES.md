@@ -18,7 +18,7 @@ The SOL and XRP tools in this directory handle a raw private key, so their depen
 | `@noble/ed25519` | 2.2.3 | Ed25519 point arithmetic: computes the public key and `R` from the scalar. Audited, no dependencies. |
 | `@noble/curves` | 1.8.1 | Byte and big-integer helpers used by the signing code (`bytesToNumberBE` and similar). Same author as `@noble/ed25519`. |
 | `readline-sync` | 1.4.10 | Interactive prompts, including the hidden key prompt. No dependencies. |
-| `ws` (override) | 8.23.0 | Transitive, via `@solana/web3.js`. Forced to the first release that fixes GHSA-37g9-w4hg-h9qr. |
+| `ws` (override) | 8.23.4 | Transitive, via `@solana/web3.js`. Forced to the first release that fixes GHSA-37g9-w4hg-h9qr, GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525. |
 | `uuid` (override) | 11.1.1 | Transitive, via `jayson` and `rpc-websockets` (both from `@solana/web3.js`), which pin `uuid` 8.x. Forced to a release that fixes GHSA-w5hq-g745-h8pq (moderate). Those packages only call `v1` and `v4`, which `uuid` 11 still exports through its CommonJS build. |
 | `esbuild` (override) | 0.28.1 | Transitive, via `tsx`. Kept at a release without known advisories. |
 
@@ -32,7 +32,7 @@ Development only: `typescript` 5.7.3 (type check), `tsx` 4.19.3 (runs the TypeSc
 | `@noble/ed25519` | 2.1.0 | Ed25519 point arithmetic, as above. |
 | `@noble/curves` | 1.7.0 | Byte and big-integer helpers used by the signing code. Was used without being declared; now a direct dependency. |
 | `readline-sync` | 1.4.10 | Interactive prompts, including the hidden key prompt. |
-| `ws` (override) | 8.23.0 | Transitive, via `xrpl`. Forced to the first release that fixes GHSA-37g9-w4hg-h9qr. |
+| `ws` (override) | 8.23.4 | Transitive, via `xrpl`. Forced to the first release that fixes GHSA-37g9-w4hg-h9qr, GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525. |
 | `esbuild` (override) | 0.28.1 | Transitive, via `tsx`. |
 
 Development only: `typescript` 5.7.3, `tsx` 4.19.3, `@types/node` 22.10.2.
