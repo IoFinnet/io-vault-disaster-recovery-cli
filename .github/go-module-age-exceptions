@@ -1,3 +1,4 @@
 # Go module versions allowed into go.sum before they are 7 days old (scripts/check-module-age.sh).
-# One per line: <module> <version> <reason, e.g. the advisory it fixes>. Remove a line once the
-# version is old enough. A line here is reviewed with the pull request that adds it.
+# One per line: <module> <version> <reason, e.g. the advisory it fixes or a tss-lib pin update>.
+# A line without a reason does not count. Remove a line once the version is old enough. A line
+# here is reviewed with the pull request that adds it.
