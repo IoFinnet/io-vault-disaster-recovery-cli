@@ -110,7 +110,9 @@ func TestSweepStale(t *testing.T) {
 		mk("something-else", 48*time.Hour, false),
 		mk(Prefix+"notapid", 48*time.Hour, false),
 		mk(session(dead, "notes"), 48*time.Hour, true),
-		mk(session(dead, "00000000000000AA"), 48*time.Hour, true),
+		// Upper-case hex. Not "...AA": on a case-insensitive filesystem (Windows, macOS) that is
+		// the stale directory above.
+		mk(session(dead, "00000000000000AB"), 48*time.Hour, true),
 		mk(session(dead, "00000000000000ee")+"-x", 48*time.Hour, true),
 		mk("vault-recovery-zip-backups", 48*time.Hour, false),
 		mk("vault-recovery-web-export-old", 48*time.Hour, false),
