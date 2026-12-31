@@ -7,10 +7,12 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -219,17 +221,18 @@ func startAndWait(program string, args []string, sid *windows.SID, env []string)
 	si := new(windows.StartupInfoEx)
 	si.Cb = uint32(unsafe.Sizeof(*si))
 	si.ProcThreadAttributeList = attrs.List()
-	handles := stdHandles()
-	inherit := len(handles) > 0
-	if inherit {
-		if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&handles[0]), uintptr(len(handles))*unsafe.Sizeof(handles[0])); err != nil {
-			return 0, fmt.Errorf("handle list: %w", err)
-		}
-		si.Flags |= windows.STARTF_USESTDHANDLES
-		si.StdInput, _ = windows.GetStdHandle(windows.STD_INPUT_HANDLE)
-		si.StdOutput, _ = windows.GetStdHandle(windows.STD_OUTPUT_HANDLE)
-		si.StdErr, _ = windows.GetStdHandle(windows.STD_ERROR_HANDLE)
+	pipes, err := newStdPipes()
+	if err != nil {
+		return 0, err
 	}
+	defer pipes.closeChildEnds()
+	handles := []windows.Handle{pipes.in, pipes.out, pipes.err}
+	if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&handles[0]), uintptr(len(handles))*unsafe.Sizeof(handles[0])); err != nil {
+		return 0, fmt.Errorf("handle list: %w", err)
+	}
+	si.Flags |= windows.STARTF_USESTDHANDLES
+	si.StdInput, si.StdOutput, si.StdErr = pipes.in, pipes.out, pipes.err
+	inherit := true
 
 	cmdLine, _ := windows.UTF16PtrFromString(windows.ComposeCommandLine(append([]string{program}, args...)))
 	appName, _ := windows.UTF16PtrFromString(program)
@@ -256,6 +259,9 @@ func startAndWait(program string, args []string, sid *windows.SID, env []string)
 		_ = windows.TerminateProcess(pi.Process, exitNotIsolated)
 		return 0, err
 	}
+	// The child has its copies now; with ours closed, its output ends when it does.
+	pipes.closeChildEnds()
+	copied := pipes.forward()
 	if _, err := windows.WaitForSingleObject(pi.Process, windows.INFINITE); err != nil {
 		return 0, err
 	}
@@ -263,25 +269,75 @@ func startAndWait(program string, args []string, sid *windows.SID, env []string)
 	if err := windows.GetExitCodeProcess(pi.Process, &code); err != nil {
 		return 0, err
 	}
+	// The last of the output; processes the app started may hold the pipes a little longer.
+	select {
+	case <-copied:
+	case <-time.After(2 * time.Second):
+	}
 	return code, nil
 }
 
-// stdHandles are the standard handles that exist, made inheritable for the child.
-func stdHandles() []windows.Handle {
-	seen := map[windows.Handle]bool{}
-	var out []windows.Handle
-	for _, n := range []uint32{windows.STD_INPUT_HANDLE, windows.STD_OUTPUT_HANDLE, windows.STD_ERROR_HANDLE} {
-		h, err := windows.GetStdHandle(n)
-		if err != nil || h == 0 || h == windows.InvalidHandle || seen[h] {
-			continue
-		}
-		if windows.SetHandleInformation(h, windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT) != nil {
-			continue
-		}
-		seen[h] = true
-		out = append(out, h)
+// stdPipes are the child's standard handles: pipes, never the console or a file of the
+// launcher's. Node in Electron opens the NUL device for a standard handle it is not given, and an
+// AppContainer cannot open NUL, so a missing handle (an app started from a shortcut has none)
+// would end it at once. stdin gives end of input at once; stdout and stderr are copied to the
+// launcher's own.
+type stdPipes struct {
+	in, out, err     windows.Handle // the child's ends, inheritable
+	outRead, errRead windows.Handle // the launcher's ends
+	closed           bool
+}
+
+func newStdPipes() (*stdPipes, error) {
+	sa := &windows.SecurityAttributes{InheritHandle: 1}
+	sa.Length = uint32(unsafe.Sizeof(*sa))
+	p := &stdPipes{}
+	var inWrite windows.Handle
+	if err := windows.CreatePipe(&p.in, &inWrite, sa, 0); err != nil {
+		return nil, fmt.Errorf("stdin pipe: %w", err)
 	}
-	return out
+	_ = windows.CloseHandle(inWrite) // nothing to read: end of input at once
+	if err := windows.CreatePipe(&p.outRead, &p.out, sa, 0); err != nil {
+		return nil, fmt.Errorf("stdout pipe: %w", err)
+	}
+	if err := windows.CreatePipe(&p.errRead, &p.err, sa, 0); err != nil {
+		return nil, fmt.Errorf("stderr pipe: %w", err)
+	}
+	// Only the child's ends are inherited.
+	_ = windows.SetHandleInformation(p.outRead, windows.HANDLE_FLAG_INHERIT, 0)
+	_ = windows.SetHandleInformation(p.errRead, windows.HANDLE_FLAG_INHERIT, 0)
+	return p, nil
+}
+
+func (p *stdPipes) closeChildEnds() {
+	if p.closed {
+		return
+	}
+	p.closed = true
+	_ = windows.CloseHandle(p.in)
+	_ = windows.CloseHandle(p.out)
+	_ = windows.CloseHandle(p.err)
+}
+
+// forward copies the child's stdout and stderr to the launcher's; the channel closes when both
+// have ended.
+func (p *stdPipes) forward() <-chan struct{} {
+	done := make(chan struct{})
+	copyTo := func(from windows.Handle, to *os.File, finished chan<- struct{}) {
+		f := os.NewFile(uintptr(from), "child")
+		_, _ = io.Copy(to, f)
+		_ = f.Close()
+		finished <- struct{}{}
+	}
+	finished := make(chan struct{}, 2)
+	go copyTo(p.outRead, os.Stdout, finished)
+	go copyTo(p.errRead, os.Stderr, finished)
+	go func() {
+		<-finished
+		<-finished
+		close(done)
+	}()
+	return done
 }
 
 // killOnCloseJob is a job that ends its processes when its last handle closes: the app does not
